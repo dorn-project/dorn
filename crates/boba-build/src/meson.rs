@@ -389,6 +389,53 @@ fn meson_array<'a>(flags: impl IntoIterator<Item = &'a String>) -> String {
     format!("[{}]", quoted.join(", "))
 }
 
+fn parse_meson_array(value: &str) -> Option<Vec<String>> {
+    let mut chars = value.strip_prefix('[')?.chars().peekable();
+    let mut flags = Vec::new();
+    loop {
+        let quote = match chars.find(|ch| !ch.is_whitespace())? {
+            ']' => return chars.all(char::is_whitespace).then_some(flags),
+            quote @ ('\'' | '"') => quote,
+            _ => return None,
+        };
+        let mut flag = String::new();
+        loop {
+            match chars.next()? {
+                ch if ch == quote => break,
+                '\\' => flag.push(match chars.next()? {
+                    ch @ ('\\' | '\'' | '"') => ch,
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    'b' => '\u{8}',
+                    'f' => '\u{c}',
+                    'a' => '\u{7}',
+                    'v' => '\u{b}',
+                    kind @ ('x' | 'u' | 'U') => {
+                        let count = match kind {
+                            'x' => 2,
+                            'u' => 4,
+                            _ => 8,
+                        };
+                        let hex = (0..count)
+                            .try_fold(0, |n, _| Some(n * 16 + chars.next()?.to_digit(16)?))?;
+                        char::from_u32(hex)?
+                    }
+                    _ => return None,
+                }),
+                '\n' | '\r' => return None,
+                ch => flag.push(ch),
+            }
+        }
+        flags.push(flag);
+        match chars.find(|ch| !ch.is_whitespace())? {
+            ',' => {}
+            ']' => return chars.all(char::is_whitespace).then_some(flags),
+            _ => return None,
+        }
+    }
+}
+
 fn checked_darwin_flags(
     option: &str,
     value: &str,
@@ -401,17 +448,7 @@ fn checked_darwin_flags(
         reason,
     };
     let flags = if value.starts_with('[') {
-        format!("args = {value}")
-            .parse::<toml::Table>()
-            .ok()
-            .and_then(|table| {
-                table
-                    .get("args")?
-                    .as_array()?
-                    .iter()
-                    .map(|flag| flag.as_str().map(str::to_owned))
-                    .collect::<Option<Vec<_>>>()
-            })
+        parse_meson_array(value)
     } else {
         shlex::split(value)
     }
@@ -611,6 +648,23 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn reads_meson_arrays_with_escaped_apostrophes() {
+        let min_os = Version::new(12, 3, 0);
+        let flags = r#"['-DQ=\'x\'', "-DS=hello, world", '-mmacosx-version-min=12.3',]"#;
+        let checked =
+            |flags: &str| checked_darwin_flags("meson.c_args", flags, "arm64", &min_os, None);
+        let parsed = checked(flags).unwrap();
+        assert_eq!(
+            parsed,
+            ["-DQ='x'", "-DS=hello, world", "-mmacosx-version-min=12.3"]
+        );
+        assert_eq!(checked(&meson_array(&parsed)).unwrap(), parsed);
+        assert!(checked(r#"['-DQ=\'x\'', '\x2darch', 'x86_64']"#).is_err());
+        assert!(checked(r#"['-DQ=\'x\'' '-arch', 123]"#).is_err());
+        assert!(checked(r#"['-DQ=\'x\''] junk"#).is_err());
     }
 
     #[test]

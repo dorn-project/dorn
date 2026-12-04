@@ -588,7 +588,7 @@ fn meson_dylibs_load_from_the_installed_prefix() {
 version = "1.0.0"
 checksum = "{digest}"
 archive = "probe.tar.gz"
-build = {{ backend = "meson", options = {{ shared = "ON", "meson.c_link_args" = "-Wl,-dead_strip", "meson.objcpp_link_args" = "-Wl,-dead_strip" }} }}
+build = {{ backend = "meson", options = {{ shared = "ON", "meson.c_link_args" = """['-Wl,-dead_strip', '-DBOBA_QUOTED=\\'x\\'']""", "meson.objcpp_link_args" = "-Wl,-dead_strip" }} }}
 "#
         ),
     )
