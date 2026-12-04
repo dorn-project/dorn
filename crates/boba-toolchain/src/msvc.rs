@@ -193,9 +193,9 @@ mod discovery {
     }
 
     fn cl_version(output: &str) -> Option<Version> {
-        output.lines().find_map(|line| {
-            let (_, version) = line.split_once("Compiler Version ")?;
-            version.split_whitespace().next()?.parse().ok()
+        output.split_whitespace().find_map(|token| {
+            let version: Version = token.parse().ok()?;
+            (version.pre.is_empty() && version.build.is_empty()).then_some(version)
         })
     }
 
@@ -449,6 +449,20 @@ pub(super) mod tests {
         );
         assert!(matches!(
             probe("garbage banner"),
+            Err(Error::Probe { probe: NAME, .. })
+        ));
+        for banner in [
+            "Microsoft (R) C/C++-Optimierungscompiler Version 19.44.35230 für x64",
+            "Microsoft (R) C/C++ Optimizing Compiler バージョン 19.44.35230 (x64)",
+        ] {
+            let candidates = probe(banner).unwrap();
+            assert_eq!(
+                candidates[0].toolchain.compiler.version,
+                Version::new(19, 44, 35230)
+            );
+        }
+        assert!(matches!(
+            probe("Copyright (C) Microsoft Corporation. All rights reserved.\nCopyright 1985-2026"),
             Err(Error::Probe { probe: NAME, .. })
         ));
     }
