@@ -56,7 +56,12 @@ pub(super) fn register(paths: &CachePaths, manifest: &Path, lock: &Lockfile) -> 
         .map_err(io::Error::other)
         .map_err(io_error)?;
     temp.write_all(text.as_bytes()).map_err(io_error)?;
-    temp.persist(dir.join(format!("{key}.toml")))
+    let name = if cfg!(windows) {
+        key.hex()
+    } else {
+        key.to_string()
+    };
+    temp.persist(dir.join(format!("{name}.toml")))
         .map_err(|e| io_error(e.error))?;
     Ok(())
 }
