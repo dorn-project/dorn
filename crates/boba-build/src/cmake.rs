@@ -7,7 +7,7 @@ use std::{
 };
 
 use boba_abi::CRuntime;
-use boba_core::{Env, Os};
+use boba_core::Os;
 
 use crate::{BuildBackend, BuildContext, Error};
 
@@ -105,14 +105,12 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
     if let CRuntime::Darwin { min_os } = &ctx.abi.c_runtime {
         args.push(define("CMAKE_OSX_DEPLOYMENT_TARGET", min_os.to_string()));
     }
-    if ctx.toolchain.target.env != Env::Msvc || ctx.env.vars.contains_key("VSCMD_VER") {
-        if let Some(ninja) = ctx.env.find_program(Path::new("ninja")) {
-            args.extend([
-                "-G".into(),
-                "Ninja".into(),
-                define("CMAKE_MAKE_PROGRAM", ninja),
-            ]);
-        }
+    if let Some(ninja) = ctx.env.find_program(Path::new("ninja")) {
+        args.extend([
+            "-G".into(),
+            "Ninja".into(),
+            define("CMAKE_MAKE_PROGRAM", ninja),
+        ]);
     }
     args.extend(
         ctx.options

@@ -4,6 +4,7 @@ use std::{
     path::PathBuf,
 };
 
+use boba_abi::CompilerFamily;
 use boba_core::{Target, Version};
 
 use crate::{Error, ProbeEnv, Toolchain, ToolchainProbe};
@@ -59,6 +60,51 @@ pub fn installations(_env: &ProbeEnv, _host: &Target) -> Result<Vec<MsvcInstalla
     Ok(Vec::new())
 }
 
+pub fn msvc_build_env(env: ProbeEnv, toolchain: &Toolchain) -> Result<ProbeEnv, Error> {
+    build_env(env, toolchain, |env| installations(env, &Target::host()))
+}
+
+fn build_env(
+    mut env: ProbeEnv,
+    toolchain: &Toolchain,
+    installations: impl FnOnce(&ProbeEnv) -> Result<Vec<MsvcInstallation>, Error>,
+) -> Result<ProbeEnv, Error> {
+    let family = toolchain.compiler.family;
+    if !matches!(family, CompilerFamily::Msvc | CompilerFamily::ClangCl) {
+        return Ok(env);
+    }
+    let installation = installations(&env)?
+        .into_iter()
+        .find(|item| {
+            item.toolchain.target == toolchain.target
+                && (family == CompilerFamily::ClangCl || item.toolchain.cc == toolchain.cc)
+        })
+        .ok_or_else(|| Error::Probe {
+            probe: NAME,
+            message: format!(
+                "no matching build environment for {}",
+                toolchain.cc.display()
+            ),
+        })?;
+    let vars = installation
+        .environment
+        .variables()
+        .map_err(|error| Error::Probe {
+            probe: NAME,
+            message: error.to_string(),
+        })?;
+    for (key, value) in vars.into_iter().filter(|(key, _)| *key != "PATH") {
+        let value = value.into_string().map_err(|_| Error::Probe {
+            probe: NAME,
+            message: format!("{key} contains non-Unicode paths"),
+        })?;
+        env.vars.retain(|name, _| !name.eq_ignore_ascii_case(key));
+        env.vars.insert(key.into(), value);
+    }
+    env.path_dirs.splice(..0, installation.environment.path);
+    Ok(env)
+}
+
 #[cfg(any(windows, test))]
 pub(super) fn env_path(env: &ProbeEnv, name: &str) -> Option<PathBuf> {
     env.vars
@@ -102,7 +148,7 @@ pub(super) fn run(
 mod discovery {
     use std::{cmp::Reverse, fs, path::Path};
 
-    use boba_abi::{CRuntime, CompilerFamily, CompilerId};
+    use boba_abi::{CRuntime, CompilerId};
     use boba_core::{Arch, Env, Os};
 
     use super::*;
@@ -379,7 +425,10 @@ pub(super) mod tests {
         assert_eq!(x64.vc_tools_version, Version::new(14, 44, 35207));
         assert_eq!(x64.toolchain.compiler.version, Version::new(19, 44, 35230));
         assert_eq!(
-            x64.toolchain.abi_profile("release", None).unwrap().c_runtime,
+            x64.toolchain
+                .abi_profile("release", None)
+                .unwrap()
+                .c_runtime,
             boba_abi::CRuntime::Msvcrt {
                 static_link: false,
                 debug: false,
@@ -437,6 +486,63 @@ pub(super) mod tests {
             assert_eq!(name, expected.0);
             assert!(std::env::split_paths(&value).eq(expected.1.iter().cloned()));
         }
+    }
+
+    #[test]
+    fn overlays_only_the_matching_msvc_environment() {
+        let target = "aarch64-windows-msvc".parse().unwrap();
+        let mut toolchain = Toolchain {
+            compiler: boba_abi::CompilerId {
+                family: CompilerFamily::Msvc,
+                version: Version::new(19, 40, 0),
+            },
+            cc: "cl.exe".into(),
+            cxx: None,
+            linker: None,
+            archiver: None,
+            target,
+            runtime: None,
+            cxx_stdlib: None,
+        };
+        let mut installation = MsvcInstallation {
+            toolchain: toolchain.clone(),
+            vc_tools_version: Version::new(14, 40, 0),
+            environment: MsvcEnvironment {
+                include: vec!["vc/include".into()],
+                lib: vec!["vc/lib".into()],
+                path: vec!["vc/bin".into()],
+            },
+        };
+        let env = ProbeEnv {
+            vars: [
+                ("Include".into(), "old".into()),
+                ("lib".into(), "old".into()),
+            ]
+            .into(),
+            path_dirs: vec!["original".into()],
+        };
+        let matched =
+            build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).unwrap();
+        assert_eq!(matched.vars.len(), 2);
+        assert_eq!(matched.vars["INCLUDE"], "vc/include");
+        assert_eq!(matched.vars["LIB"], "vc/lib");
+        assert_eq!(
+            matched.path_dirs,
+            [PathBuf::from("vc/bin"), PathBuf::from("original")]
+        );
+        installation.toolchain.cc = "other/cl.exe".into();
+        assert!(build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).is_err());
+        toolchain.compiler.family = CompilerFamily::ClangCl;
+        assert!(build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).is_ok());
+        installation.toolchain.target = "x86_64-windows-msvc".parse().unwrap();
+        assert!(build_env(env.clone(), &toolchain, |_| Ok(vec![installation])).is_err());
+        toolchain.compiler.family = CompilerFamily::Clang;
+        assert_eq!(
+            build_env(env.clone(), &toolchain, |_| unreachable!())
+                .unwrap()
+                .vars,
+            env.vars
+        );
     }
 
     #[test]

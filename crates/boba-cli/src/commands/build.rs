@@ -61,7 +61,8 @@ pub(super) fn build(
     let (candidates, errors) = boba_toolchain::detect(&env);
     let toolchain = candidates
         .into_iter()
-        .find(|toolchain| toolchain.target == target)
+        .filter(|toolchain| toolchain.target == target)
+        .min_by_key(|toolchain| toolchain.runtime.is_none())
         .ok_or_else(|| Error::NoToolchain {
             target: target.clone(),
             details: errors
@@ -71,6 +72,7 @@ pub(super) fn build(
                 .collect(),
         })?;
     let abi = toolchain.abi_profile(profile, None)?;
+    let env = boba_toolchain::msvc_build_env(env, &toolchain)?;
     let mut configs = std::collections::BTreeMap::new();
     let mut backends = std::collections::BTreeMap::<_, &dyn BuildBackend>::new();
     for (package, checksum) in &sources {

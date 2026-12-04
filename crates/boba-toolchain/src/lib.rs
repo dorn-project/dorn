@@ -17,7 +17,10 @@ use boba_core::Target;
 pub use clang_cl::ClangClProbe;
 pub use env::EnvProbe;
 pub use gnu::{ClangProbe, GccProbe};
-pub use msvc::{MsvcEnvironment, MsvcInstallation, MsvcProbe, installations as msvc_installations};
+pub use msvc::{
+    MsvcEnvironment, MsvcInstallation, MsvcProbe, installations as msvc_installations,
+    msvc_build_env,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
