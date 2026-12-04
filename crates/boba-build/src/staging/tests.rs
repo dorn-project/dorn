@@ -12,6 +12,7 @@ fn tar(entries: &[(&str, EntryType, &[u8])]) -> Vec<u8> {
         let mut header = Header::new_gnu();
         header.set_entry_type(kind);
         header.set_mode(0o755);
+        header.set_mtime(1_620_000_000);
         header.as_mut_bytes()[..path.len()].copy_from_slice(path.as_bytes());
         let data = if kind.is_symlink() || kind.is_hard_link() {
             header.as_mut_bytes()[157..157 + content.len()].copy_from_slice(content);
@@ -54,6 +55,13 @@ fn stages_both_formats_and_strips_only_the_enclosing_directory() {
         assert!(!dest.join("wrapper").exists());
         if name == "tar" {
             assert_eq!(fs::read(dest.join("copy.c")).unwrap(), b"source");
+            assert_eq!(
+                fs::metadata(dest.join("src/main.c"))
+                    .unwrap()
+                    .modified()
+                    .unwrap(),
+                UNIX_EPOCH + Duration::from_secs(1_620_000_000),
+            );
         }
         assert!(matches!(
             stage_source(&cas, &digest, &dest),

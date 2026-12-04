@@ -30,6 +30,7 @@ pub(crate) fn run(
 pub(super) struct LockedProject {
     pub lock: Lockfile,
     registries: Registries,
+    pub cache: Option<boba_manifest::Cache>,
 }
 
 impl LockedProject {
@@ -48,8 +49,12 @@ impl LockedProject {
             }
         })?;
         let lock = Lockfile::from_str(&input)?;
-        let registries = load_project(manifest_path, Some(paths), offline)?.registries;
-        Ok(Self { lock, registries })
+        let project = load_project(manifest_path, Some(paths), offline)?;
+        Ok(Self {
+            lock,
+            registries: project.registries,
+            cache: project.cache,
+        })
     }
 
     pub fn sources(&self, target: &Target) -> Result<BTreeMap<PackageId, Digest>, Error> {

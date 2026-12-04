@@ -37,6 +37,7 @@ fn add(
                 dependencies,
                 features: BTreeMap::new(),
                 build: Default::default(),
+                language: None,
             },
             Vec::new(),
         )
@@ -94,6 +95,7 @@ fn unifies_features_by_target_and_backtracks_when_a_version_lacks_one() {
                     ("extra".into(), vec!["plain".into(), "dep:leaf".into()]),
                 ]),
                 build: Default::default(),
+                language: None,
             },
             Vec::new(),
         )

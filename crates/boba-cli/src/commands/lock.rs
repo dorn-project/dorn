@@ -38,7 +38,9 @@ pub(crate) fn run(
         Err(boba_lockfile::Error::UnsupportedVersion(2)) => None,
         result => result?,
     };
-    let Project { registries, roots } = load_project(manifest_path, paths, offline)?;
+    let Project {
+        registries, roots, ..
+    } = load_project(manifest_path, paths, offline)?;
     let policy = if old_lock.is_some() {
         VersionPolicy::PreferLocked
     } else {
@@ -109,6 +111,7 @@ pub(crate) fn workspace_manifest(manifest: &Path) -> std::path::PathBuf {
 
 pub(super) struct Project {
     pub registries: Registries,
+    pub cache: Option<boba_manifest::Cache>,
     roots: Vec<ResolveRoot>,
 }
 
@@ -138,9 +141,9 @@ pub(super) fn load_project(
                 SourceId::path(".")?,
                 (dir.to_path_buf(), Manifest::from_str(&input)?),
             );
-        } else if doc.len() != 1 {
+        } else if doc.keys().any(|key| key != "workspace" && key != "cache") {
             return Err(Error::RegistryConfig(
-                "virtual workspace manifests may only declare [workspace]".into(),
+                "virtual workspace manifests may only declare [workspace] and [cache]".into(),
             ));
         }
         let boundary = dir.canonicalize().map_err(|source| Error::Io {
@@ -229,7 +232,16 @@ pub(super) fn load_project(
     Ok(Project {
         registries: adapters,
         roots,
+        cache: cache_config(&doc)?,
     })
+}
+
+pub(super) fn cache_config(doc: &toml::Table) -> Result<Option<boba_manifest::Cache>, Error> {
+    doc.get("cache")
+        .cloned()
+        .map(toml::Value::try_into)
+        .transpose()
+        .map_err(|err| boba_manifest::Error::from(err).into())
 }
 
 fn registries(

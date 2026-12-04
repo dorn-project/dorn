@@ -3,7 +3,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::Error;
 
-pub(super) fn keys(pins: &[String]) -> Result<Vec<VerifyingKey>, Error> {
+pub fn keys(pins: &[String]) -> Result<Vec<VerifyingKey>, Error> {
     pins.iter()
         .map(|pin| {
             let key = pin
@@ -17,7 +17,7 @@ pub(super) fn keys(pins: &[String]) -> Result<Vec<VerifyingKey>, Error> {
         .collect()
 }
 
-pub(super) fn verify(
+pub fn verify(
     keys: &[VerifyingKey],
     path: &str,
     bytes: &[u8],

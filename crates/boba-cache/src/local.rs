@@ -5,22 +5,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use boba_abi::{AbiProfile, CRuntime};
 use boba_cas::LocalCas;
 use boba_core::{Digest, SourceId};
 use serde::{Deserialize, Serialize};
 
-use crate::{ArtifactFile, ArtifactManifest, BinaryCache, BuildKey, Error};
+use crate::{ArtifactFile, ArtifactManifest, BinaryCache, BuildKey, BuildKeyInput, Error};
 
 const SCHEMA: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Document {
+pub(super) struct Document {
     schema: u32,
     non_hermetic: bool,
     #[serde(default)]
     relocation_prefixes: Vec<String>,
-    files: Vec<ArtifactFile>,
+    pub files: Vec<ArtifactFile>,
 }
 
 pub struct LocalBinaryCache<'a> {
@@ -82,66 +83,31 @@ impl LocalBinaryCache<'_> {
         Ok(())
     }
 
-    fn index_path(&self, key: &BuildKey) -> PathBuf {
+    pub(super) fn index_path(&self, key: &BuildKey) -> PathBuf {
         let hex = key.0.hex();
         let (shard, name) = hex.split_at(2);
         self.root.join("index-v3").join(shard).join(name)
     }
-}
 
-impl BinaryCache for LocalBinaryCache<'_> {
-    fn lookup(&self, key: &BuildKey) -> Result<Option<ArtifactManifest>, Error> {
-        let digest: Digest = match fs::read_to_string(self.index_path(key)) {
-            Ok(text) => text.trim().parse()?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let bytes = match self.cas.read(&digest) {
-            Ok(bytes) => bytes,
-            Err(boba_cas::Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(None);
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-        let Document {
-            schema,
-            non_hermetic,
-            relocation_prefixes,
-            mut files,
-        } = toml::from_str(text)?;
-        if schema != SCHEMA {
-            return Err(Error::Schema(schema));
-        }
-        canonicalize(&mut files)?;
-        for file in &files {
-            match fs::metadata(self.cas.path(&file.digest)) {
-                Ok(metadata) if metadata.is_file() => {}
-                Ok(_) => return Ok(None),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(Some(ArtifactManifest {
-            non_hermetic,
-            relocation_prefixes,
-            files,
-        }))
+    fn candidates(&self, input: &BuildKeyInput) -> PathBuf {
+        let mut group = input.clone();
+        group.abi_fingerprint = Digest::of(b"abi-candidate-group-v1");
+        self.root
+            .join("abi-v1")
+            .join(BuildKey::compute(&group).hex())
     }
 
-    fn store(&self, key: &BuildKey, manifest: &ArtifactManifest) -> Result<(), Error> {
-        let mut files = manifest.files.clone();
-        canonicalize(&mut files)?;
-        let text = toml::to_string(&Document {
-            schema: SCHEMA,
-            non_hermetic: manifest.non_hermetic,
-            relocation_prefixes: manifest.relocation_prefixes.clone(),
-            files,
-        })?;
-        let digest = Digest::of(text.as_bytes());
-        self.cas.put_reader_expect(text.as_bytes(), &digest)?;
-        self.cas.verify(&digest)?;
+    pub fn record_abi(&self, input: &BuildKeyInput, abi: &AbiProfile) -> Result<(), Error> {
+        let dir = self.candidates(input);
+        fs::create_dir_all(&dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+        temp.write_all(toml::to_string(abi)?.as_bytes())?;
+        temp.persist(dir.join(BuildKey::compute(input).hex()))
+            .map_err(|err| err.error)?;
+        Ok(())
+    }
 
+    pub(super) fn publish(&self, key: &BuildKey, digest: Digest) -> Result<(), Error> {
         let path = self.index_path(key);
         let dir = path
             .parent()
@@ -166,6 +132,111 @@ impl BinaryCache for LocalBinaryCache<'_> {
             Err(error) => Err(error.error.into()),
         }
     }
+}
+
+impl BinaryCache for LocalBinaryCache<'_> {
+    fn lookup(&self, key: &BuildKey) -> Result<Option<ArtifactManifest>, Error> {
+        let digest: Digest = match fs::read_to_string(self.index_path(key)) {
+            Ok(text) => text.trim().parse()?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let bytes = match self.cas.read(&digest) {
+            Ok(bytes) => bytes,
+            Err(boba_cas::Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let manifest = decode(&bytes)?;
+        for file in &manifest.files {
+            match fs::metadata(self.cas.path(&file.digest)) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => return Ok(None),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(Some(manifest))
+    }
+
+    fn compatible_key(
+        &self,
+        input: &BuildKeyInput,
+        abi: &AbiProfile,
+        c_only: bool,
+    ) -> Result<Option<BuildKey>, Error> {
+        let entries = match fs::read_dir(self.candidates(input)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let mut best = None;
+        let mut candidate = input.clone();
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(indexed_key) = name.to_str().and_then(|name| name.parse::<BuildKey>().ok())
+            else {
+                continue;
+            };
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let provided: AbiProfile = toml::from_str(&fs::read_to_string(entry.path())?)?;
+            if !abi.compatible_for_language(&provided, c_only) {
+                continue;
+            }
+            candidate.abi_fingerprint = provided.fingerprint();
+            let key = BuildKey::compute(&candidate);
+            let min = match provided.c_runtime {
+                CRuntime::Darwin { min_os } => Some(min_os),
+                _ => None,
+            };
+            let rank = (min, std::cmp::Reverse(key));
+            if indexed_key == key
+                && best.as_ref().is_none_or(|best| rank > *best)
+                && self.lookup(&key)?.is_some()
+            {
+                best = Some(rank);
+            }
+        }
+        Ok(best.map(|(_, std::cmp::Reverse(key))| key))
+    }
+
+    fn store(&self, key: &BuildKey, manifest: &ArtifactManifest) -> Result<(), Error> {
+        let mut files = manifest.files.clone();
+        canonicalize(&mut files)?;
+        let text = toml::to_string(&Document {
+            schema: SCHEMA,
+            non_hermetic: manifest.non_hermetic,
+            relocation_prefixes: manifest.relocation_prefixes.clone(),
+            files,
+        })?;
+        let digest = Digest::of(text.as_bytes());
+        self.cas.put_reader_expect(text.as_bytes(), &digest)?;
+        self.cas.verify(&digest)?;
+        self.publish(key, digest)
+    }
+}
+
+pub(super) fn decode(bytes: &[u8]) -> Result<ArtifactManifest, Error> {
+    let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+    let Document {
+        schema,
+        non_hermetic,
+        relocation_prefixes,
+        mut files,
+    } = toml::from_str(text)?;
+    if schema != SCHEMA {
+        return Err(Error::Schema(schema));
+    }
+    canonicalize(&mut files)?;
+    Ok(ArtifactManifest {
+        non_hermetic,
+        relocation_prefixes,
+        files,
+    })
 }
 
 impl ArtifactManifest {

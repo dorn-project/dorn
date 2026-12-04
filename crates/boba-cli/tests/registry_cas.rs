@@ -28,6 +28,7 @@ fn memory_registry_fetch_uses_full_identity_and_stores_verified_bytes() {
                 dependencies: Vec::new(),
                 features: BTreeMap::new(),
                 build: Default::default(),
+                language: None,
             },
             bytes.to_vec(),
         )

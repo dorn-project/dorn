@@ -54,6 +54,7 @@ pub struct PlannedUnit {
     pub key: BuildKey,
     pub action: Action,
     pub deps: Vec<usize>,
+    pub key_input: BuildKeyInput,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -171,7 +172,7 @@ impl Planner for GreedyPlanner {
                 })
                 .collect();
             options.insert("profile".into(), config.profile.clone());
-            let key = BuildKey::compute(&BuildKeyInput {
+            let key_input = BuildKeyInput {
                 package: package.clone(),
                 source_checksum: locked
                     .checksum
@@ -179,12 +180,24 @@ impl Planner for GreedyPlanner {
                 abi_fingerprint,
                 options,
                 dependency_keys: deps.iter().map(|&dep| units[dep].key).collect(),
-            });
-            let action = if cache.lookup(&key)?.is_some() {
-                Action::FetchBinary { key }
-            } else {
-                Action::BuildFromSource { key }
             };
+            let exact = BuildKey::compute(&key_input);
+            let hit = if cache.lookup(&exact)?.is_some() {
+                Some(exact)
+            } else {
+                cache.compatible_key(
+                    &key_input,
+                    &req.abi,
+                    config
+                        .options
+                        .get("boba.language")
+                        .is_some_and(|value| value == "c"),
+                )?
+            };
+            let key = hit.unwrap_or(exact);
+            let action = hit.map_or(Action::BuildFromSource { key }, |key| Action::FetchBinary {
+                key,
+            });
             unit_index[index] = Some(units.len());
             units.push(PlannedUnit {
                 package,
@@ -192,6 +205,7 @@ impl Planner for GreedyPlanner {
                 key,
                 action,
                 deps,
+                key_input,
             });
         }
         Ok(Plan {

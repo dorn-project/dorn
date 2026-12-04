@@ -45,6 +45,7 @@ pub(super) struct Entry {
     pub archive: String,
     #[serde(default)]
     pub yanked: bool,
+    pub language: Option<String>,
     #[serde(default)]
     dependency: Vec<Dependency>,
     #[serde(default)]
@@ -231,6 +232,7 @@ impl Entry {
                 .collect(),
             features: self.features,
             build: self.build,
+            language: self.language,
         }
     }
 }

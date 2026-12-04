@@ -1,5 +1,6 @@
 //! Models build graphs and backend phases. Does not resolve versions or install artifacts into the user prefix.
 
+mod autotools;
 mod cmake;
 mod executor;
 mod meson;
@@ -17,6 +18,7 @@ use boba_cache::BuildKey;
 use boba_core::PackageId;
 use boba_toolchain::{ProbeEnv, Toolchain};
 
+pub use autotools::AutotoolsBackend;
 pub use cmake::CMakeBackend;
 pub use executor::{ExecutionContext, execute};
 pub use meson::MesonBackend;
@@ -32,6 +34,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("{0} was not found on PATH")]
     ProgramNotFound(&'static str),
+    #[error("{0} is not supported on this platform")]
+    UnsupportedPlatform(&'static str),
     #[error("could not run {program} {phase}; log: {log:?}: {source}")]
     CommandIo {
         program: &'static str,
@@ -159,7 +163,6 @@ macro_rules! stub_backend {
     };
 }
 
-stub_backend!(AutotoolsBackend, "autotools");
 stub_backend!(MsBuildBackend, "msbuild");
 
 #[cfg(test)]

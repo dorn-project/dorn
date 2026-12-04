@@ -30,6 +30,15 @@ pub struct Manifest {
     pub target: BTreeMap<CfgExpr, TargetDependencies>,
     pub build: Option<Build>,
     pub workspace: Option<Workspace>,
+    pub cache: Option<Cache>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Cache {
+    pub remote: String,
+    #[serde(default)]
+    pub trusted_keys: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,6 +61,7 @@ struct ManifestData {
     target: BTreeMap<String, TargetData>,
     build: Option<Build>,
     workspace: Option<Workspace>,
+    cache: Option<Cache>,
 }
 
 #[derive(Deserialize)]
@@ -216,6 +226,7 @@ impl TryFrom<ManifestData> for Manifest {
             registry_indexes,
             registry_keys,
             workspace: data.workspace,
+            cache: data.cache,
             dependencies,
             features: data.features,
             target,

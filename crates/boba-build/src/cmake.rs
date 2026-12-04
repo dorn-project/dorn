@@ -260,6 +260,24 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn autotools_rejects_windows_targets_before_running_programs() {
+        let mut ctx = context(Path::new("somewhere"));
+        ctx.toolchain.target = "x86_64-windows-msvc".parse().unwrap();
+        let backend = crate::AutotoolsBackend;
+        for result in [
+            backend.configure(&ctx),
+            backend.build(&ctx),
+            backend.install(&ctx),
+        ] {
+            assert!(matches!(
+                result,
+                Err(Error::UnsupportedPlatform("autotools"))
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn preserves_complete_log_and_limits_the_error_tail() {
         use std::os::unix::fs::PermissionsExt;
 

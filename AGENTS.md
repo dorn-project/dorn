@@ -69,6 +69,9 @@ To run the networked zlib build/cache fixture, use
 - Write tests for implemented behaviors, including empty and error cases where applicable.
 - Trust registry signing keys only when pinned in the manifest, not when advertised by
   the registry. Keep resolved features target-specific, separate from cfg evaluation.
+- Remote cache imports require a pinned key signature binding the digest to the build
+  key. ABI relaxation never changes the producer key or drops source, options or
+  dependency keys from candidate matching.
   Keep serialized output and tie-breaking deterministic. Test platform-neutral logic with
   explicit target data. Gate native-only tests and implementations with `#[cfg(...)]`
   on behavior, not shared types; report native platform checks separately.

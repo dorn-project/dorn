@@ -216,7 +216,9 @@ pub fn run() -> ExitCode {
             })
         }
         Command::Toolchain { action } => commands::toolchain::run(action, cli.verbose),
-        Command::Cache { action } => commands::cache::run(action, cache_paths()),
+        Command::Cache { action } => {
+            commands::cache::run(action, cache_paths(), manifest_path, cli.offline)
+        }
         Command::Abi { action } => commands::abi::run(action),
     };
     match result {

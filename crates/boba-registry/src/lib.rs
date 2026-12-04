@@ -1,7 +1,8 @@
 //! Provides package metadata and imports source blobs into CAS. Does not resolve versions or unpack sources.
 
+pub mod foreign;
 mod local;
-mod signing;
+pub mod signing;
 mod sparse;
 
 use std::collections::BTreeMap;
@@ -137,6 +138,7 @@ mod tests {
             dependencies: Vec::new(),
             features: BTreeMap::new(),
             build: Default::default(),
+            language: None,
         };
         assert!(registry.versions(&summary.id.name).unwrap().is_empty());
         assert!(matches!(

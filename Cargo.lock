@@ -154,6 +154,7 @@ name = "boba-abi"
 version = "0.0.0"
 dependencies = [
  "boba-core",
+ "serde",
  "thiserror",
 ]
 
@@ -182,14 +183,19 @@ dependencies = [
 name = "boba-cache"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "boba-abi",
  "boba-cas",
  "boba-core",
+ "boba-registry",
+ "ed25519-dalek",
  "goblin",
  "serde",
  "tempfile",
  "thiserror",
  "toml",
+ "ureq",
+ "url",
 ]
 
 [[package]]
@@ -282,9 +288,11 @@ version = "0.0.0"
 dependencies = [
  "boba-abi",
  "boba-cache",
+ "boba-cas",
  "boba-core",
  "boba-lockfile",
  "boba-toolchain",
+ "tempfile",
  "thiserror",
 ]
 

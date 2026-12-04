@@ -1,9 +1,10 @@
 use std::{num::NonZeroUsize, path::Path};
 
 use boba_build::{
-    BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend, execute,
+    AutotoolsBackend, BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend,
+    execute,
 };
-use boba_cache::LocalBinaryCache;
+use boba_cache::{BinaryCache, LocalBinaryCache, RemoteBinaryCache};
 use boba_cas::LocalCas;
 use boba_core::Target;
 use boba_planner::{
@@ -86,6 +87,7 @@ pub(super) fn build(
             "cmake" => &CMakeBackend,
             "meson" => &MesonBackend,
             "recipe" => &RecipeBackend,
+            "autotools" => &AutotoolsBackend,
             _ => {
                 return Err(Error::UnsupportedBackend {
                     package: Box::new(package.clone()),
@@ -95,6 +97,10 @@ pub(super) fn build(
         };
         backends.insert(package.clone(), backend);
         let mut options = summary.build.options;
+        options.remove("boba.language");
+        if let Some(language) = summary.language {
+            options.insert("boba.language".into(), language);
+        }
         options.insert("boba.backend".into(), summary.build.backend);
         if matches!(backend.name(), "cmake" | "meson") && target.os == boba_core::Os::Linux {
             options.insert("boba.elf-rpath".into(), "origin-v1".into());
@@ -107,6 +113,17 @@ pub(super) fn build(
             }],
         );
     }
+    let remote = project
+        .cache
+        .as_ref()
+        .filter(|_| !offline)
+        .map(|config| RemoteBinaryCache::open(cache, &config.remote, &config.trusted_keys))
+        .transpose()
+        .map_err(boba_build::Error::from)
+        .map_err(Box::new)?;
+    let lookup: &dyn BinaryCache = remote
+        .as_ref()
+        .map_or(cache as &dyn BinaryCache, |remote| remote);
     let plan = GreedyPlanner
         .plan(
             &PlanRequest {
@@ -115,7 +132,7 @@ pub(super) fn build(
                 abi: abi.clone(),
                 configs,
             },
-            cache,
+            lookup,
             &NoCosts,
         )
         .map_err(Box::new)?;
