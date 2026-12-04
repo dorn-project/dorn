@@ -46,20 +46,20 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GCC/Clang compile, archive, and link flags. |
 | [ ] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang flags, SDK, and deployment target. |
 | [ ] **N5** Windows compile driver | build | N2, T4 | Windows | MSVC/clang-cl flags, libraries, and exports. |
-| [ ] **I1** Destination validation | install | F1 | Any | **Ready.** Validate paths, collisions, and package ownership before writes. |
-| [ ] **I2** Copy and receipts | install | I1 | Any | Verify sources, copy to private storage, and record installed digests. |
-| [ ] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only; test fallback on all three OSes. |
+| [x] **I1** Destination validation | install | F1 | Any | Validate absolute prefixes, cache exclusions, collisions, and package ownership before writes. |
+| [x] **I2** Copy and receipts | install | I1 | Any | Verify source blobs, materialize private copies, and record post-relocation digests. |
+| [x] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only. Windows falls back to safe copies. |
 | [ ] **I4** Reflink | install | I2 | Ubuntu | Linux FICLONE; fall back to Copy by default. |
 | [ ] **I5** Reflink | install | I2 | macOS | Use clonefile; fall back to Copy by default. |
 | [ ] **I6** Reflink | install | I2 | Windows | ReFS block clone; fall back to Copy on unsupported volumes. |
 | [ ] **I7** ELF relocation | install | I2 | Ubuntu | Rewrite RUNPATH on private files; verify CAS remains unchanged. |
 | [ ] **I8** Mach-O relocation | install | I2 | macOS | Rewrite install names/rpaths on private files; account for signing. |
 | [ ] **I9** DLL placement | install | I2 | Windows | Stage DLLs beside executables and detect conflicts without symlinks. |
-| [ ] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
+| [x] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
 | [x] **C1** Lock command | cli | G1, R1 | Any | Resolve local registries; safely replace the universal lock or check it with `--locked`. |
 | [x] **C2** Fetch command | cli | C1, P1 | Any | Project the selected target and fetch against locked digests. |
 | [x] **C3** Build command | cli | A1, B4, C2, T1 | Any | Select the toolchain and profile, plan and execute; zlib fixture checks source build and binary cache reuse. |
-| [ ] **C4** Install command | cli | C3, I2 | Any | Emit package-owned receipts; verify each OS as relocation tasks land. |
+| [x] **C4** Install command | cli | C3, I2 | Any | Build/cache → prefix with receipts. Linux static zlib consumer fixture; native macOS and Windows e2e still to verify. |
 
 ### Phase 2 — Distribution and richer planning
 

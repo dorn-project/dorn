@@ -177,6 +177,7 @@ mod tests {
             .store(
                 &key,
                 &ArtifactManifest {
+                    relocation_prefixes: vec![],
                     files: vec![ArtifactFile {
                         path: "lib/test.a".into(),
                         digest,

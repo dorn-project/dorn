@@ -55,6 +55,8 @@ pub enum Error {
     Planner(#[from] Box<boba_planner::Error>),
     #[error(transparent)]
     Build(#[from] Box<boba_build::Error>),
+    #[error(transparent)]
+    Install(#[from] Box<boba_install::Error>),
 }
 
 #[derive(Parser)]
@@ -97,7 +99,23 @@ enum Command {
         profile: Profile,
     },
     /// Materialize package artifacts.
-    Install,
+    Install {
+        /// Absolute destination (default: .boba/prefix in the project).
+        #[arg(long)]
+        prefix: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = Profile::Release)]
+        profile: Profile,
+        /// Verify installed files against their receipts without building.
+        #[arg(long)]
+        verify: bool,
+    },
+    /// Remove unmodified files owned by a package's receipts.
+    Uninstall {
+        package: boba_core::PackageName,
+        /// Absolute destination (default: .boba/prefix in the project).
+        #[arg(long)]
+        prefix: Option<PathBuf>,
+    },
     /// Inspect available toolchains.
     Toolchain {
         #[command(subcommand)]
@@ -166,7 +184,25 @@ pub fn run() -> ExitCode {
                 &paths,
             )
         }),
-        Command::Install => commands::install::run(),
+        Command::Install {
+            prefix,
+            profile,
+            verify,
+        } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
+            commands::install::run(
+                &cli.manifest_path,
+                prefix,
+                &paths,
+                cli.target.unwrap_or(host),
+                profile.as_str(),
+                verify,
+            )
+        }),
+        Command::Uninstall { package, prefix } => {
+            cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
+                commands::install::uninstall(&cli.manifest_path, prefix, &paths, &package)
+            })
+        }
         Command::Toolchain { action } => commands::toolchain::run(action, cli.verbose),
         Command::Cache { action } => commands::cache::run(action, cache_paths()),
         Command::Abi { action } => commands::abi::run(action),

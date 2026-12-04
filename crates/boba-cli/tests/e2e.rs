@@ -61,6 +61,98 @@ fixture = {{ protocol = "boba", url = "{url}", index = "registry" }}
     digest
 }
 
+fn cas_objects(cas: &boba_cas::LocalCas) -> Vec<Digest> {
+    let mut digests = Vec::new();
+    for shard in fs::read_dir(cas.root().join("objects")).unwrap() {
+        let shard = shard.unwrap();
+        let prefix = shard.file_name().into_string().unwrap();
+        for object in fs::read_dir(shard.path()).unwrap() {
+            let name = object.unwrap().file_name().into_string().unwrap();
+            digests.push(format!("blake3:{prefix}{name}").parse().unwrap());
+        }
+    }
+    digests.sort_unstable();
+    digests
+}
+
+fn command_output(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn compile_consumer(root: &Path, prefix: &Path) {
+    fs::write(root.join("CMakeLists.txt"), r#"
+cmake_minimum_required(VERSION 3.24)
+project(zlib_consumer C)
+set(ZLIB_USE_STATIC_LIBS ON)
+find_package(ZLIB REQUIRED)
+cmake_path(IS_PREFIX CMAKE_PREFIX_PATH "${ZLIB_LIBRARY_RELEASE}" NORMALIZE installed_zlib)
+if(NOT installed_zlib)
+  message(FATAL_ERROR "ZLIB must be linked from the Boba prefix: ${ZLIB_LIBRARY_RELEASE}")
+endif()
+add_executable(consumer main.c)
+target_link_libraries(consumer PRIVATE ZLIB::ZLIB)
+set_target_properties(consumer PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin")
+"#).unwrap();
+    fs::write(
+        root.join("main.c"),
+        r#"
+#include <stdio.h>
+#include <string.h>
+#include <zlib.h>
+
+int main(void) {
+    const unsigned char input[] = "boba zlib round trip";
+    unsigned char compressed[128], restored[sizeof input];
+    uLongf compressed_size = sizeof compressed, restored_size = sizeof restored;
+    if (compress(compressed, &compressed_size, input, sizeof input) != Z_OK ||
+        uncompress(restored, &restored_size, compressed, compressed_size) != Z_OK ||
+        restored_size != sizeof input || memcmp(input, restored, sizeof input) != 0)
+        return 1;
+    puts(zlibVersion());
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let mut prefix_arg = std::ffi::OsString::from("-DCMAKE_PREFIX_PATH=");
+    prefix_arg.push(prefix);
+    command_output(
+        Command::new("cmake")
+            .current_dir(root)
+            .args([
+                "-S",
+                ".",
+                "-B",
+                "consumer-build",
+                "-DCMAKE_BUILD_TYPE=Release",
+            ])
+            .arg(prefix_arg),
+    );
+    command_output(Command::new("cmake").current_dir(root).args([
+        "--build",
+        "consumer-build",
+        "--config",
+        "Release",
+    ]));
+    let program = format!(
+        "consumer-build/bin/consumer{}",
+        std::env::consts::EXE_SUFFIX
+    );
+    let version = command_output(&mut Command::new(root.join(program)));
+    assert!(
+        version.contains("1.3.1"),
+        "unexpected zlib version: {version}"
+    );
+    print!("consumer zlibVersion(): {version}");
+}
+
 #[test]
 #[ignore = "requires network access, curl, CMake, and a native C compiler"]
 fn zlib_build_reuses_the_binary_cache() {
@@ -97,4 +189,26 @@ fn zlib_build_reuses_the_binary_cache() {
         .trim();
     assert!(key.len() == 12 && key.bytes().all(|byte| byte.is_ascii_hexdigit()));
     assert_eq!(run(&["build"]), format!("cached madler/zlib 1.3.1 {key}\n"));
+
+    let before = cas_objects(&cas);
+    assert!(run(&["install"]).starts_with("installed madler/zlib 1.3.1 -> "));
+    let prefix = temp.path().join(".boba/prefix");
+    assert!(
+        prefix
+            .join(".boba/receipts/madler__zlib-1.3.1.toml")
+            .is_file()
+    );
+    compile_consumer(temp.path(), &prefix);
+    run(&["install", "--verify"]);
+    assert_eq!(cas_objects(&cas), before);
+    for digest in before {
+        cas.verify(&digest).unwrap();
+        assert!(
+            fs::metadata(cas.path(&digest))
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
+    }
+    println!("verified installed files and original read-only CAS objects");
 }

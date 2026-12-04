@@ -64,6 +64,29 @@ fn fetch_and_build_require_a_lock() {
 }
 
 #[test]
+fn install_verification_and_uninstall_do_not_require_a_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let command = |args: &[&str]| {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("boba"));
+        command
+            .current_dir(temp.path())
+            .args(["--cache-dir", "cache"])
+            .args(args);
+        command
+    };
+    command(&["install", "--verify"]).assert().success();
+    command(&["uninstall", "madler/zlib"]).assert().success();
+    command(&["install"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("run boba lock"));
+    command(&["install", "--prefix", "relative"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("invalid install path"));
+}
+
+#[test]
 fn lock_resolves_a_local_index_and_locked_never_changes_the_file() {
     use std::fs;
 
