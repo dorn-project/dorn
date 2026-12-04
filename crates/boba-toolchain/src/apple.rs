@@ -122,7 +122,11 @@ fn discover(
     }
     archs.sort_by_key(|arch| default_arch.as_ref() != Some(arch));
 
-    let deployment_target = match env.vars.get(DEPLOYMENT_TARGET) {
+    let override_target = env
+        .vars
+        .get(DEPLOYMENT_TARGET)
+        .filter(|value| !value.trim().is_empty());
+    let deployment_target = match override_target {
         Some(value) => macos_version(value),
         None => setting("Print :DefaultDeploymentTarget").and_then(|value| macos_version(&value)),
     }
@@ -289,6 +293,22 @@ mod tests {
             discover(&env, Path::new(XCRUN), probe),
             Err(Error::Apple("missing or invalid macOS deployment target"))
         ));
+    }
+
+    #[test]
+    fn falls_back_to_sdk_default_for_blank_deployment_override() {
+        for value in ["", " \t "] {
+            let mut env = ProbeEnv::default();
+            env.vars.insert(DEPLOYMENT_TARGET.into(), value.into());
+            let found = discover(&env, Path::new(XCRUN), |cmd| {
+                canned(cmd, "Array {\n    arm64\n}\n")
+            })
+            .unwrap();
+            assert_eq!(
+                found[0].apple_sdk.as_ref().unwrap().deployment_target,
+                Version::new(26, 0, 0)
+            );
+        }
     }
 
     #[test]
