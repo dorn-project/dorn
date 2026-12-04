@@ -387,7 +387,7 @@ impl Driver<'_> {
                 if self.ctx.toolchain.target.os != Os::Windows {
                     args.push("-fPIC".into());
                 }
-                self.deployment(&mut args);
+                args.extend(darwin_args(self.ctx.darwin_target()));
             }
             if let Some(standard) = standards[usize::from(cxx)] {
                 args.push(prefixed(
@@ -408,12 +408,6 @@ impl Driver<'_> {
             objects.push(object);
         }
         Ok((objects, any_cxx))
-    }
-
-    fn deployment(&self, args: &mut Vec<OsString>) {
-        if let boba_abi::CRuntime::Darwin { min_os } = &self.ctx.abi.c_runtime {
-            args.push(prefixed("-mmacosx-version-min=", min_os.to_string()));
-        }
     }
 
     fn archive(&self, objects: &[PathBuf], output: &Path) -> Result<(), Error> {
@@ -474,7 +468,7 @@ impl Driver<'_> {
             if darwin {
                 args.push("-Wl,-rpath,@loader_path/../lib".into());
             }
-            self.deployment(&mut args);
+            args.extend(darwin_args(self.ctx.darwin_target()));
             args.extend(["-o".into(), output.as_os_str().into()]);
         }
         for prefix in &self.ctx.dependency_prefixes {
@@ -502,6 +496,16 @@ impl Driver<'_> {
                 .any(|link| matches!(link, Link::Local(_, true)));
         process(self.ctx, self.compiler(cxx)?, &args, None)
     }
+}
+
+fn darwin_args(target: Option<(&str, &boba_core::Version)>) -> impl Iterator<Item = OsString> {
+    target.into_iter().flat_map(|(arch, min_os)| {
+        [
+            "-arch".into(),
+            arch.into(),
+            prefixed("-mmacosx-version-min=", min_os.to_string()),
+        ]
+    })
 }
 
 enum Link {
@@ -595,6 +599,16 @@ fn build_library(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darwin_driver_flags_include_architecture_and_minimum_os() {
+        let version = boba_core::Version::new(11, 0, 0);
+        assert_eq!(
+            darwin_args(Some(("arm64", &version))).collect::<Vec<_>>(),
+            ["-arch", "arm64", "-mmacosx-version-min=11.0.0"]
+        );
+        assert_eq!(darwin_args(None).count(), 0);
+    }
 
     #[test]
     fn expands_sorted_sources_and_rejects_empty_matches() {

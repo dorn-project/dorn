@@ -291,6 +291,57 @@ fn zlib_shared_library_is_relocatable() {
     run(&["install", "--verify"]);
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires network access, curl, CMake, and the macOS SDK"]
+fn zlib_macos_targets_build_distinct_architectures() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(root);
+    let run = |args: &[&str]| {
+        let output = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env_remove("CC")
+                .env_remove("CXX")
+                .args(["--cache-dir", "cache"])
+                .args(args),
+        );
+        print!("{output}");
+        output
+    };
+    run(&["lock"]);
+
+    let keys = [("aarch64-macos", "arm64"), ("x86_64-macos", "x86_64")].map(|(target, arch)| {
+        let output = run(&["--target", target, "build"]);
+        let short_key = output
+            .strip_prefix("built madler/zlib 1.3.1 ")
+            .unwrap()
+            .trim();
+        assert_eq!(short_key.len(), 12);
+        assert_eq!(
+            run(&["--target", target, "build"]),
+            format!("cached madler/zlib 1.3.1 {short_key}\n")
+        );
+        let build = fs::read_dir(root.join("cache/build"))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(short_key))
+            .unwrap();
+        let library = build.path().join("install/lib/libz.dylib");
+        let actual = command_output(Command::new("lipo").arg("-archs").arg(library));
+        assert_eq!(actual.trim(), arch);
+        let key = build.file_name();
+        println!(
+            "{target}: lipo -archs = {}; build key = {}",
+            actual.trim(),
+            key.to_string_lossy()
+        );
+        key
+    });
+    assert_ne!(keys[0], keys[1]);
+}
+
 #[test]
 #[ignore = "requires network access, curl, Meson, Ninja, and a native C compiler"]
 fn inih_meson_installs_and_links_a_consumer() {

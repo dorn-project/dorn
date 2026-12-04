@@ -1,4 +1,8 @@
-use std::{ffi::OsString, io, path::PathBuf};
+use std::{
+    ffi::OsString,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use boba_core::Os;
 
@@ -23,7 +27,20 @@ impl BuildBackend for MesonBackend {
                     .into_iter()
                     .flat_map(|path| std::env::split_paths(path).collect::<Vec<PathBuf>>()),
             );
-        run(ctx, "meson", "configure", setup_args(ctx), |command| {
+        let mut args = setup_args(ctx);
+        let darwin = ctx.darwin_target();
+        if let Some((arch, min_os)) = darwin {
+            let file = ctx.build_dir.with_extension("darwin.ini");
+            let c = darwin_compiler(&ctx.toolchain.cc, arch, min_os)?;
+            let cpp = darwin_compiler(
+                ctx.toolchain.cxx.as_deref().unwrap_or(Path::new("c++")),
+                arch,
+                min_os,
+            )?;
+            fs::write(&file, format!("[binaries]\nc = {c}\ncpp = {cpp}\n"))?;
+            args.extend(["--native-file".into(), file.into_os_string()]);
+        }
+        run(ctx, "meson", "configure", args, |command| {
             command.env("CC", &ctx.toolchain.cc).env(
                 "PKG_CONFIG_PATH",
                 std::env::join_paths(pkg_paths).map_err(io::Error::other)?,
@@ -31,7 +48,7 @@ impl BuildBackend for MesonBackend {
             if let Some(cxx) = &ctx.toolchain.cxx {
                 command.env("CXX", cxx);
             }
-            if let boba_abi::CRuntime::Darwin { min_os } = &ctx.abi.c_runtime {
+            if let Some((_, min_os)) = darwin {
                 command.env("MACOSX_DEPLOYMENT_TARGET", min_os.to_string());
             }
             let rpath = match ctx.toolchain.target.os {
@@ -82,6 +99,19 @@ impl BuildBackend for MesonBackend {
     }
 }
 
+fn darwin_compiler(compiler: &Path, arch: &str, min_os: &boba_core::Version) -> io::Result<String> {
+    let compiler = compiler
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "non-UTF-8 Meson compiler path"))?
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r");
+    Ok(format!(
+        "['{compiler}', '-arch', '{arch}', '-mmacosx-version-min={min_os}']"
+    ))
+}
+
 fn setup_args(ctx: &BuildContext) -> Vec<OsString> {
     let library = if ctx.options.get("shared").is_some_and(|value| {
         matches!(
@@ -113,4 +143,22 @@ fn setup_args(ctx: &BuildContext) -> Vec<OsString> {
             .map(|key| format!("-D{key}={value}").into())
     }));
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn darwin_native_file_compiler_keeps_path_and_target_arguments_separate() {
+        assert_eq!(
+            darwin_compiler(
+                Path::new("/sdk path/it's clang"),
+                "x86_64",
+                &boba_core::Version::new(13, 2, 0)
+            )
+            .unwrap(),
+            "['/sdk path/it\\'s clang', '-arch', 'x86_64', '-mmacosx-version-min=13.2.0']"
+        );
+    }
 }

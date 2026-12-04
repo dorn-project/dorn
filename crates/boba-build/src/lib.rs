@@ -12,9 +12,9 @@ use std::{
     path::PathBuf,
 };
 
-use boba_abi::AbiProfile;
+use boba_abi::{AbiProfile, CRuntime};
 use boba_cache::BuildKey;
-use boba_core::PackageId;
+use boba_core::{Arch, Os, PackageId, Version};
 use boba_toolchain::{ProbeEnv, Toolchain};
 
 pub use cmake::CMakeBackend;
@@ -126,6 +126,23 @@ pub struct BuildContext {
     pub dependency_prefixes: Vec<PathBuf>,
     pub env: ProbeEnv,
     pub jobs: usize,
+}
+
+impl BuildContext {
+    fn darwin_target(&self) -> Option<(&'static str, &Version)> {
+        if self.toolchain.target.os != Os::Macos {
+            return None;
+        }
+        let arch = match self.toolchain.target.arch {
+            Arch::Aarch64 => "arm64",
+            Arch::X86_64 => "x86_64",
+            Arch::Other(_) => return None,
+        };
+        let CRuntime::Darwin { min_os } = self.toolchain.runtime.as_ref()? else {
+            return None;
+        };
+        Some((arch, min_os))
+    }
 }
 
 pub trait BuildBackend {

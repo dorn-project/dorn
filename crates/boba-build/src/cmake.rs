@@ -6,7 +6,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-use boba_abi::CRuntime;
 use boba_core::{Env, Os};
 
 use crate::{BuildBackend, BuildContext, Error};
@@ -108,9 +107,6 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
         ]),
         _ => {}
     }
-    if let CRuntime::Darwin { min_os } = &ctx.abi.c_runtime {
-        args.push(define("CMAKE_OSX_DEPLOYMENT_TARGET", min_os.to_string()));
-    }
     if ctx.toolchain.target.env != Env::Msvc || ctx.env.vars.contains_key("VSCMD_VER") {
         if let Some(ninja) = ctx.env.find_program(Path::new("ninja")) {
             args.extend([
@@ -125,6 +121,12 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
             .iter()
             .filter_map(|(key, value)| key.strip_prefix("cmake.").map(|name| define(name, value))),
     );
+    if let Some((arch, min_os)) = ctx.darwin_target() {
+        args.extend([
+            define("CMAKE_OSX_ARCHITECTURES", arch),
+            define("CMAKE_OSX_DEPLOYMENT_TARGET", min_os.to_string()),
+        ]);
+    }
     args
 }
 
@@ -183,7 +185,7 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod tests {
-    use boba_abi::{AbiProfile, CompilerFamily, CompilerId, CxxStdlib};
+    use boba_abi::{AbiProfile, CRuntime, CompilerFamily, CompilerId, CxxStdlib};
     use boba_core::{Target, Version};
     use boba_toolchain::{ProbeEnv, Toolchain};
 
@@ -254,6 +256,26 @@ mod tests {
             CMakeBackend.configure(&ctx),
             Err(Error::ProgramNotFound("cmake"))
         ));
+    }
+
+    #[test]
+    fn darwin_argv_uses_the_selected_candidate() {
+        let mut ctx = context(Path::new("somewhere"));
+        assert!(ctx.darwin_target().is_none());
+        ctx.toolchain.runtime = Some(CRuntime::Darwin {
+            min_os: Version::new(12, 3, 0),
+        });
+        for (target, arch) in [("aarch64-macos", "arm64"), ("x86_64-macos", "x86_64")] {
+            ctx.toolchain.target = target.parse().unwrap();
+            let args = configure_args(&ctx);
+            assert_eq!(
+                args[args.len() - 2..],
+                [
+                    OsString::from(format!("-DCMAKE_OSX_ARCHITECTURES={arch}")),
+                    OsString::from("-DCMAKE_OSX_DEPLOYMENT_TARGET=12.3.0"),
+                ]
+            );
+        }
     }
 
     #[cfg(unix)]
