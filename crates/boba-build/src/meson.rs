@@ -33,11 +33,13 @@ impl BuildBackend for MesonBackend {
         let darwin = ctx.darwin_target();
         if let Some((arch, min_os)) = darwin {
             let file = ctx.build_dir.with_extension("darwin.ini");
-            let c = darwin_compiler(&ctx.toolchain.cc, arch, min_os)?;
+            let sdk = ctx.darwin_sdk_path();
+            let c = darwin_compiler(&ctx.toolchain.cc, arch, min_os, sdk)?;
             let cpp = darwin_compiler(
                 ctx.toolchain.cxx.as_deref().unwrap_or(Path::new("c++")),
                 arch,
                 min_os,
+                sdk,
             )?;
             fs::write(&file, format!("[binaries]\nc = {c}\ncpp = {cpp}\n"))?;
             args.extend(["--native-file".into(), file.into_os_string()]);
@@ -202,16 +204,34 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
     Ok(())
 }
 
-fn darwin_compiler(compiler: &Path, arch: &str, min_os: &boba_core::Version) -> io::Result<String> {
-    let compiler = compiler
+fn native_file_path(path: &Path) -> io::Result<String> {
+    Ok(path
         .to_str()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "non-UTF-8 Meson compiler path"))?
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "non-UTF-8 Meson native file path",
+            )
+        })?
         .replace('\\', "\\\\")
         .replace('\'', "\\'")
         .replace('\n', "\\n")
-        .replace('\r', "\\r");
+        .replace('\r', "\\r"))
+}
+
+fn darwin_compiler(
+    compiler: &Path,
+    arch: &str,
+    min_os: &boba_core::Version,
+    sdk: Option<&Path>,
+) -> io::Result<String> {
+    let compiler = native_file_path(compiler)?;
+    let sdk = match sdk {
+        Some(path) => format!(", '-isysroot', '{}'", native_file_path(path)?),
+        None => String::new(),
+    };
     Ok(format!(
-        "['{compiler}', '-arch', '{arch}', '-mmacosx-version-min={min_os}']"
+        "['{compiler}', '-arch', '{arch}', '-mmacosx-version-min={min_os}'{sdk}]"
     ))
 }
 
@@ -258,10 +278,21 @@ mod tests {
             darwin_compiler(
                 Path::new("/sdk path/it's clang"),
                 "x86_64",
-                &boba_core::Version::new(13, 2, 0)
+                &boba_core::Version::new(13, 2, 0),
+                None,
             )
             .unwrap(),
             "['/sdk path/it\\'s clang', '-arch', 'x86_64', '-mmacosx-version-min=13.2.0']"
+        );
+        assert_eq!(
+            darwin_compiler(
+                Path::new("clang++"),
+                "arm64",
+                &boba_core::Version::new(13, 2, 0),
+                Some(Path::new("/SDKs/It's macOS.sdk")),
+            )
+            .unwrap(),
+            "['clang++', '-arch', 'arm64', '-mmacosx-version-min=13.2.0', '-isysroot', '/SDKs/It\\'s macOS.sdk']"
         );
     }
 }

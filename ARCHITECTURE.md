@@ -62,6 +62,7 @@ The greedy planner encodes the selected profile as `profile` and namespaces user
 keys with `option.` in its build-key inputs, so user options cannot shadow the profile.
 Darwin build backends record an argument revision in the keyed options so artifacts
 from older backend defaults are cache misses without changing the key encoding.
+For SDK-backed Apple toolchains, the selected SDK path and version are also keyed.
 
 ### ADR-4 — Accepted: separate version resolution from binary compatibility
 

@@ -538,7 +538,6 @@ fixture = { url = "registry" }
 "#,
     )
     .unwrap();
-    let sdk = command_output(Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]));
     for args in [["lock"].as_slice(), ["install"].as_slice()] {
         print!(
             "{}",
@@ -547,7 +546,7 @@ fixture = { url = "registry" }
                     .current_dir(root)
                     .env_remove("CC")
                     .env_remove("CXX")
-                    .env("SDKROOT", sdk.trim())
+                    .env("SDKROOT", root.join("not-the-selected.sdk"))
                     .args(["--cache-dir", "cache"])
                     .args(args)
             )

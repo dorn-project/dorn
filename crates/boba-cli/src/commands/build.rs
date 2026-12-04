@@ -9,7 +9,7 @@ use boba_core::{Os, Target};
 use boba_planner::{
     Action, BuildConfig, Cost, CostModel, GreedyPlanner, PlanRequest, PlannedUnit, Planner,
 };
-use boba_toolchain::ProbeEnv;
+use boba_toolchain::{AppleSdk, ProbeEnv};
 
 use crate::{Error, paths::CachePaths};
 
@@ -97,6 +97,7 @@ pub(super) fn build(
         let mut options = summary.build.options;
         options.insert("boba.backend".into(), summary.build.backend);
         record_backend_options(&mut options, backend.name(), &target.os);
+        record_sdk_options(&mut options, &target.os, toolchain.apple_sdk.as_ref());
         configs.insert(
             package.key(),
             vec![BuildConfig {
@@ -138,6 +139,18 @@ pub(super) fn build(
     )
     .map_err(Box::new)?;
     Ok(plan.units)
+}
+
+fn record_sdk_options(options: &mut BTreeMap<String, String>, os: &Os, sdk: Option<&AppleSdk>) {
+    options.remove("boba.apple-sdk-path");
+    options.remove("boba.apple-sdk-version");
+    if let (Os::Macos, Some(sdk)) = (os, sdk) {
+        options.insert(
+            "boba.apple-sdk-path".into(),
+            sdk.path.to_string_lossy().into_owned(),
+        );
+        options.insert("boba.apple-sdk-version".into(), sdk.version.to_string());
+    }
 }
 
 fn record_backend_options(options: &mut BTreeMap<String, String>, backend: &str, os: &Os) {
@@ -188,5 +201,27 @@ mod tests {
             record_backend_options(&mut input.options, backend, &Os::Macos);
             assert_ne!(BuildKey::compute(&input), stale_key);
         }
+    }
+
+    #[test]
+    fn selected_sdk_path_and_version_change_keyed_options_independently() {
+        let mut options = BTreeMap::new();
+        let mut sdk = AppleSdk {
+            path: "/SDKs/macOS.sdk".into(),
+            version: "26.5.0".parse().unwrap(),
+            deployment_target: "11.0.0".parse().unwrap(),
+            libtool: None,
+        };
+        record_sdk_options(&mut options, &Os::Macos, Some(&sdk));
+        let previous = options.clone();
+        sdk.path = "/other/macOS.sdk".into();
+        record_sdk_options(&mut options, &Os::Macos, Some(&sdk));
+        assert_ne!(options, previous);
+        let previous = options.clone();
+        sdk.version = "26.6.0".parse().unwrap();
+        record_sdk_options(&mut options, &Os::Macos, Some(&sdk));
+        assert_ne!(options, previous);
+        record_sdk_options(&mut options, &Os::Macos, None);
+        assert!(options.is_empty());
     }
 }

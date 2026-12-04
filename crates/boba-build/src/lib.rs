@@ -9,7 +9,7 @@ pub mod staging;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BinaryHeap},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use boba_abi::{AbiProfile, CRuntime};
@@ -129,6 +129,16 @@ pub struct BuildContext {
 }
 
 impl BuildContext {
+    fn darwin_sdk_path(&self) -> Option<&Path> {
+        if self.toolchain.target.os != Os::Macos {
+            return None;
+        }
+        self.toolchain
+            .apple_sdk
+            .as_ref()
+            .map(|sdk| sdk.path.as_path())
+    }
+
     fn darwin_target(&self) -> Option<(&'static str, &Version)> {
         if self.toolchain.target.os != Os::Macos {
             return None;

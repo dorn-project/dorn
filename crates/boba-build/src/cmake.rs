@@ -134,6 +134,9 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
             define("CMAKE_OSX_DEPLOYMENT_TARGET", min_os.to_string()),
         ]);
     }
+    if let Some(sdk) = ctx.darwin_sdk_path() {
+        args.push(define("CMAKE_OSX_SYSROOT", sdk));
+    }
     args
 }
 
@@ -169,6 +172,9 @@ pub(super) fn run(
         .env("PATH", search_path)
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(stderr));
+    if let Some(sdk) = ctx.darwin_sdk_path() {
+        command.env("SDKROOT", sdk);
+    }
     configure_env(&mut command).map_err(io_error)?;
     let status = command.status().map_err(io_error)?;
     if !status.success() {
@@ -285,6 +291,18 @@ mod tests {
                 ]
             );
         }
+        ctx.options
+            .insert("cmake.CMAKE_OSX_SYSROOT".into(), "other.sdk".into());
+        ctx.toolchain.apple_sdk = Some(boba_toolchain::AppleSdk {
+            path: "/SDKs/macOS Test.sdk".into(),
+            version: Version::new(26, 5, 0),
+            deployment_target: Version::new(12, 3, 0),
+            libtool: None,
+        });
+        assert_eq!(
+            configure_args(&ctx).last().unwrap(),
+            "-DCMAKE_OSX_SYSROOT=/SDKs/macOS Test.sdk"
+        );
     }
 
     #[cfg(unix)]
