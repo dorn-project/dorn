@@ -276,6 +276,13 @@ entirely of origin-relative entries and no absolute or relative path in DT_NEEDE
 Using the build system instead of `patchelf` keeps published bytes immutable. Boba
 does not patch that metadata after capture; other ELF layouts may still need work.
 
+On macOS, backends use `@rpath` install names and loader-relative search paths.
+Meson repairs staged dylib IDs and dependencies on private outputs when needed,
+then ad-hoc signs only the Mach-O files it modified. Capture checks each parsed Mach-O
+slice and clears the relocation flag only for dyld-relative paths and platform
+libraries or loaders in system locations; malformed or unsupported images remain
+flagged. Installation preserves the captured Mach-O bytes and their signatures.
+
 ## 4. Crate map (14 workspace crates)
 
 Arrows point from a Cargo workspace member to its direct workspace dependencies, including

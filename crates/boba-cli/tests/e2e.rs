@@ -104,6 +104,47 @@ fn assert_dylib_paths(prefix: &Path, name: &str) {
         "{commands}"
     );
     println!("{name} has an @rpath install name and an @loader_path-relative rpath");
+    assert_macho_paths(&library);
+}
+
+#[cfg(target_os = "macos")]
+fn assert_macho_paths(image: &Path) {
+    let loads = command_output(Command::new("otool").arg("-L").arg(image));
+    let commands = command_output(Command::new("otool").arg("-l").arg(image));
+    let mut paths = Vec::new();
+    for line in loads.lines().skip(1).map(str::trim) {
+        paths.push(line.split_once(" (compatibility version ").unwrap().0);
+    }
+    for line in commands.lines().map(str::trim) {
+        if let Some((path, _)) = line
+            .strip_prefix("path ")
+            .or_else(|| line.strip_prefix("name "))
+            .and_then(|line| line.rsplit_once(" (offset "))
+        {
+            paths.push(path);
+        }
+    }
+    let name = image.file_name().unwrap().to_string_lossy();
+    assert!(!paths.is_empty(), "{name}: {loads}");
+    for path in &paths {
+        assert!(
+            [
+                "@rpath/",
+                "@loader_path/",
+                "@executable_path/",
+                "/usr/lib/",
+                "/System/Library/"
+            ]
+            .iter()
+            .any(|prefix| path.starts_with(prefix)),
+            "{name}: unexpected Mach-O load path {path}"
+        );
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    println!("otool -L/-l {name}: {}", paths.join(", "));
+    command_output(Command::new("codesign").arg("-v").arg(image));
+    println!("codesign -v {name}: OK");
 }
 
 fn compile_consumer(root: &Path, prefix: &Path, shared: bool) {
@@ -1099,6 +1140,9 @@ fn lz4_recipe_builds_and_links_without_cmake() {
         );
         for file in ["lib/liblz4.dylib", "bin/lz4-consumer"] {
             let image = prefix.join(file);
+            if file.starts_with("bin/") {
+                assert_macho_paths(&image);
+            }
             let actual = command_output(Command::new("lipo").arg("-archs").arg(&image));
             assert_eq!(actual.trim(), arch);
             let version = command_output(
@@ -1125,6 +1169,18 @@ fn lz4_recipe_builds_and_links_without_cmake() {
             );
         }
         fs::remove_dir_all(root.join("cache/build")).unwrap();
+        let cas = boba_cas::LocalCas::open(root.join("cache/cas")).unwrap();
+        let artifact = boba_cache::ArtifactManifest::capture(&cas, &prefix).unwrap();
+        for path in ["lib/liblz4.dylib", "bin/lz4-consumer"] {
+            assert!(
+                !artifact
+                    .files
+                    .iter()
+                    .find(|file| file.path == path)
+                    .unwrap()
+                    .needs_relocation
+            );
+        }
         let installed = command_output(&mut Command::new(prefix.join("bin/lz4-consumer")));
         assert_eq!(installed.trim(), "1.10.0");
         print!("installed lz4-consumer: {installed}");
