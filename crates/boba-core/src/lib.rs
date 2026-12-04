@@ -531,6 +531,23 @@ pub struct PackageSummary {
     pub checksum: Digest,
     pub dependencies: Vec<DependencySpec>,
     pub features: BTreeMap<String, Vec<String>>,
+    pub build: PackageBuild,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PackageBuild {
+    pub backend: String,
+    pub options: BTreeMap<String, String>,
+}
+
+impl Default for PackageBuild {
+    fn default() -> Self {
+        Self {
+            backend: "cmake".into(),
+            options: BTreeMap::new(),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -14,10 +14,7 @@ use crate::Error;
 
 pub(crate) fn run(manifest_path: &Path, locked: bool) -> Result<(), Error> {
     let manifest = Manifest::from_path(manifest_path)?;
-    let dir = manifest_path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let dir = project_dir(manifest_path);
     let lock_path = dir.join("boba.lock");
     let io_error = |action, source| Error::Io {
         action,
@@ -63,7 +60,14 @@ pub(crate) fn run(manifest_path: &Path, locked: bool) -> Result<(), Error> {
     Ok(())
 }
 
-fn registries(manifest: &Manifest, dir: &Path) -> Result<Registries, Error> {
+pub(super) fn project_dir(manifest_path: &Path) -> &Path {
+    manifest_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+pub(super) fn registries(manifest: &Manifest, dir: &Path) -> Result<Registries, Error> {
     let mut locations = std::collections::BTreeMap::new();
     for (alias, index) in &manifest.registry_indexes {
         let source = &manifest.registries[alias];

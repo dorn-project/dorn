@@ -5,7 +5,10 @@ mod apple;
 mod env;
 mod gnu;
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use boba_abi::{CRuntime, CompilerId, CxxStdlib};
 use boba_core::Target;
@@ -62,6 +65,10 @@ impl ProbeEnv {
         Self { path_dirs, vars }
     }
 
+    pub fn find_program(&self, program: &Path) -> Option<PathBuf> {
+        gnu::lookup(program, self)
+    }
+
     pub(crate) fn var(&self, key: &str) -> Option<&str> {
         self.vars
             .get(key)
@@ -105,9 +112,9 @@ pub fn default_probes() -> Vec<Box<dyn ToolchainProbe>> {
     vec![
         Box::new(EnvProbe),
         Box::new(GccProbe),
+        Box::new(AppleProbe),
         Box::new(ClangProbe),
         Box::new(MsvcProbe),
-        Box::new(AppleProbe),
     ]
 }
 
@@ -147,6 +154,23 @@ mod tests {
             assert!(env.vars.contains_key("CC"));
             Ok(vec![self.0.clone()])
         }
+    }
+
+    #[test]
+    fn probes_explicit_compilers_first_and_apple_sdk_before_path_clang() {
+        assert_eq!(
+            default_probes()
+                .iter()
+                .map(|probe| probe.name())
+                .collect::<Vec<_>>(),
+            [
+                "env-vars (CC/CXX)",
+                "gcc",
+                "apple (xcrun)",
+                "clang",
+                "msvc (vswhere)"
+            ]
+        );
     }
 
     #[test]

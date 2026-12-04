@@ -36,6 +36,7 @@ fn add(
                 checksum: Digest::of(b""),
                 dependencies,
                 features: BTreeMap::new(),
+                build: Default::default(),
             },
             Vec::new(),
         )

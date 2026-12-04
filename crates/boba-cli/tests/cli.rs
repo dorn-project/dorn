@@ -51,12 +51,16 @@ fn init_writes_a_valid_manifest_and_does_not_overwrite() {
 }
 
 #[test]
-fn fetch_exits_with_unimplemented_error() {
-    Command::new(assert_cmd::cargo::cargo_bin!("boba"))
-        .arg("fetch")
-        .assert()
-        .code(2)
-        .stderr("error: fetch is not implemented yet\n");
+fn fetch_and_build_require_a_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    for operation in ["fetch", "build"] {
+        Command::new(assert_cmd::cargo::cargo_bin!("boba"))
+            .current_dir(temp.path())
+            .args([operation, "--cache-dir", "cache"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("run boba lock"));
+    }
 }
 
 #[test]
@@ -122,6 +126,28 @@ index = "registry"
     assert_eq!(linux.packages.len(), 1);
     assert_eq!(windows.packages.len(), 2);
     assert_eq!(windows.packages[1].checksum, Some(digest));
+    let cache = path.join("cache");
+    let cas = boba_cas::LocalCas::open(cache.join("cas")).unwrap();
+    let fetch = |target: &str| {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("boba"));
+        command
+            .args(["fetch", "--target", target, "--manifest-path"])
+            .arg(&manifest)
+            .arg("--cache-dir")
+            .arg(&cache);
+        command
+    };
+    fetch("x86_64-linux-gnu").assert().success();
+    assert!(!cas.contains(&digest));
+    fs::write(path.join("registry/zlib.tar"), b"wrong archive").unwrap();
+    fetch("x86_64-windows-msvc")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("checksum mismatch"));
+    assert!(!cas.contains(&digest));
+    fs::write(path.join("registry/zlib.tar"), b"fixture archive").unwrap();
+    fetch("x86_64-windows-msvc").assert().success();
+    cas.verify(&digest).unwrap();
     run().arg("--locked").assert().success();
     fs::write(&manifest, MANIFEST.replace("1.0.0", "1.1.0")).unwrap();
     run()

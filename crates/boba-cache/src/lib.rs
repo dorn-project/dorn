@@ -1,14 +1,35 @@
 //! Defines build keys and artifact indexes over CAS blobs. Does not produce artifacts or install them.
 
-use std::{collections::BTreeMap, path::PathBuf};
+mod local;
+
+use std::collections::BTreeMap;
 
 use boba_core::{Digest, PackageId};
+pub use local::LocalBinaryCache;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("unimplemented: {0}")]
-    Unimplemented(&'static str),
+    #[error("binary cache I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Cas(#[from] boba_cas::Error),
+    #[error("invalid cache index digest: {0}")]
+    Digest(#[from] boba_core::Error),
+    #[error("invalid artifact manifest: {0}")]
+    Decode(#[from] toml::de::Error),
+    #[error("could not encode artifact manifest: {0}")]
+    Encode(#[from] toml::ser::Error),
+    #[error("unsupported artifact manifest schema {0}")]
+    Schema(u32),
+    #[error("invalid, duplicate, or unsupported artifact path: {0:?}")]
+    ArtifactPath(std::path::PathBuf),
+    #[error("binary cache key {key} already maps to {existing}, not {new}")]
+    Conflict {
+        key: Digest,
+        existing: Digest,
+        new: Digest,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -25,6 +46,10 @@ pub struct BuildKeyInput {
 }
 
 impl BuildKey {
+    pub fn hex(&self) -> String {
+        self.0.hex()
+    }
+
     pub fn compute(input: &BuildKeyInput) -> Self {
         let mut text = String::from("buildkey-v2\n");
         let mut line = |key: &str, value: &str| {
@@ -71,22 +96,11 @@ pub trait BinaryCache {
     fn store(&self, key: &BuildKey, manifest: &ArtifactManifest) -> Result<(), Error>;
 }
 
-pub struct LocalBinaryCache {
-    pub root: PathBuf,
-}
-
-impl BinaryCache for LocalBinaryCache {
-    fn lookup(&self, _key: &BuildKey) -> Result<Option<ArtifactManifest>, Error> {
-        Err(Error::Unimplemented("local binary cache lookup"))
-    }
-
-    fn store(&self, _key: &BuildKey, _manifest: &ArtifactManifest) -> Result<(), Error> {
-        Err(Error::Unimplemented("local binary cache store"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use boba_cas::LocalCas;
     use boba_core::{SourceId, Version};
 
     use super::*;
@@ -138,5 +152,132 @@ mod tests {
             mutate(&mut changed);
             assert_ne!(key, BuildKey::compute(&changed));
         }
+    }
+
+    #[test]
+    fn captures_and_publishes_canonical_manifests() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+        let cache = LocalBinaryCache {
+            root: dir.path().join("binary-cache"),
+            cas: &cas,
+        };
+        let staging = dir.path().join("stage");
+        fs::create_dir_all(staging.join("lib")).unwrap();
+        assert!(
+            ArtifactManifest::capture(&cas, &staging)
+                .unwrap()
+                .files
+                .is_empty()
+        );
+        let binary = staging.join("lib/z.exe");
+        fs::write(&binary, b"\x7fELFcode").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(
+            staging.join("lib/a.pc"),
+            format!("prefix={}", staging.display()),
+        )
+        .unwrap();
+        fs::write(staging.join("lib/b.cmake"), "no staging prefix").unwrap();
+        let manifest = ArtifactManifest::capture(&cas, &staging).unwrap();
+        assert_eq!(
+            manifest
+                .files
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect::<Vec<_>>(),
+            ["lib/a.pc", "lib/b.cmake", "lib/z.exe"]
+        );
+        assert!(manifest.files[0].needs_relocation);
+        assert!(!manifest.files[1].needs_relocation);
+        assert!(manifest.files[2].needs_relocation);
+        assert!(manifest.files[2].executable);
+        assert_eq!(cas.read(&manifest.files[2].digest).unwrap(), b"\x7fELFcode");
+
+        let key = BuildKey::compute(&input());
+        assert_eq!(cache.lookup(&key).unwrap(), None);
+        let mut unsorted = manifest.clone();
+        unsorted.files.reverse();
+        cache.store(&key, &unsorted).unwrap();
+        cache.store(&key, &manifest).unwrap();
+        assert_eq!(cache.lookup(&key).unwrap(), Some(manifest.clone()));
+        let hex = key.0.hex();
+        let index = cache.root.join("index").join(&hex[..2]).join(&hex[2..]);
+        let digest: Digest = fs::read_to_string(&index).unwrap().trim().parse().unwrap();
+        assert!(cas.read(&digest).unwrap().starts_with(b"schema = 1\n"));
+        unsorted.files[0].executable = false;
+        assert!(matches!(
+            cache.store(&key, &unsorted),
+            Err(Error::Conflict { .. })
+        ));
+        assert_eq!(cache.lookup(&key).unwrap(), Some(manifest));
+    }
+
+    #[test]
+    fn missing_blobs_are_misses_but_invalid_paths_and_corruption_are_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+        let cache = LocalBinaryCache {
+            root: dir.path().join("binary-cache"),
+            cas: &cas,
+        };
+        let key = BuildKey::compute(&input());
+        let mut manifest = ArtifactManifest {
+            files: vec![ArtifactFile {
+                path: "lib/missing.a".into(),
+                digest: Digest::of(b"missing"),
+                executable: false,
+                needs_relocation: false,
+            }],
+        };
+        cache.store(&key, &manifest).unwrap();
+        assert_eq!(cache.lookup(&key).unwrap(), None);
+        for path in [
+            "../bad",
+            "C:/bad",
+            "lib\\bad",
+            "/bad",
+            "lib/NUL.txt",
+            "lib/bad.",
+        ] {
+            manifest.files[0].path = path.into();
+            assert!(matches!(
+                cache.store(&key, &manifest),
+                Err(Error::ArtifactPath(_))
+            ));
+        }
+        let hex = key.0.hex();
+        let index = cache.root.join("index").join(&hex[..2]).join(&hex[2..]);
+        let bogus = Digest::of(b"missing manifest");
+        fs::write(&index, bogus.to_string()).unwrap();
+        assert_eq!(cache.lookup(&key).unwrap(), None);
+        fs::create_dir_all(cas.path(&bogus).parent().unwrap()).unwrap();
+        fs::copy(
+            cas.path(&cas.put_bytes(b"wrong bytes").unwrap()),
+            cas.path(&bogus),
+        )
+        .unwrap();
+        assert!(matches!(
+            cache.lookup(&key),
+            Err(Error::Cas(boba_cas::Error::Corrupt { .. }))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn capture_rejects_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+        let staging = dir.path().join("stage");
+        fs::create_dir(&staging).unwrap();
+        std::os::unix::fs::symlink("missing", staging.join("link")).unwrap();
+        assert!(matches!(
+            ArtifactManifest::capture(&cas, &staging),
+            Err(Error::ArtifactPath(_))
+        ));
     }
 }

@@ -1,0 +1,187 @@
+use boba_abi::{CRuntime, CompilerFamily, CompilerId, CxxStdlib};
+use boba_cache::ArtifactManifest;
+use boba_core::{Digest, Version};
+use boba_lockfile::{FORMAT_VERSION, LockedDependency, LockedPackage};
+
+use super::*;
+
+#[derive(Default)]
+struct Cache {
+    entries: BTreeSet<BuildKey>,
+    fail: bool,
+}
+
+impl BinaryCache for Cache {
+    fn lookup(&self, key: &BuildKey) -> Result<Option<ArtifactManifest>, boba_cache::Error> {
+        if self.fail {
+            return Err(boba_cache::Error::Schema(0));
+        }
+        Ok(self
+            .entries
+            .contains(key)
+            .then_some(ArtifactManifest { files: vec![] }))
+    }
+
+    fn store(&self, _: &BuildKey, _: &ArtifactManifest) -> Result<(), boba_cache::Error> {
+        unreachable!()
+    }
+}
+
+impl CostModel for Cache {
+    fn estimate(&self, _: &PlannedUnit, _: bool) -> Cost {
+        unreachable!()
+    }
+}
+
+fn fixture() -> (Lockfile, AbiProfile) {
+    let target: Target = "x86_64-linux-gnu".parse().unwrap();
+    let registry = SourceId::default_registry();
+    let version = Version::new(1, 0, 0);
+    let dependency = |name: &str| LockedDependency {
+        name: name.parse().unwrap(),
+        version: version.clone(),
+        source: registry.clone(),
+        cfg: None,
+    };
+    let package = |name: &str, dependencies| LockedPackage {
+        name: name.parse().unwrap(),
+        version: version.clone(),
+        source: registry.clone(),
+        checksum: Some(Digest::of(name.as_bytes())),
+        dependencies,
+    };
+    let root = LockedPackage {
+        source: SourceId::path(".").unwrap(),
+        checksum: None,
+        ..package("consumer", vec![dependency("alpha")])
+    };
+    let lock = Lockfile {
+        version: FORMAT_VERSION,
+        targets: vec![target.clone()],
+        packages: vec![
+            package("alpha", vec![dependency("zeta")]),
+            root,
+            package("zeta", vec![]),
+        ],
+    };
+    let abi = AbiProfile {
+        target,
+        compiler: CompilerId {
+            family: CompilerFamily::Gcc,
+            version,
+        },
+        cxx_stdlib: CxxStdlib::Libstdcxx,
+        c_runtime: CRuntime::Glibc {
+            min: Version::new(2, 35, 0),
+        },
+        cxx_standard: None,
+        build_profile: "release".into(),
+        flags: BTreeMap::new(),
+    };
+    (lock, abi)
+}
+
+fn request<'a>(lock: &'a Lockfile, abi: &AbiProfile) -> PlanRequest<'a> {
+    PlanRequest {
+        lock,
+        abi: abi.clone(),
+        target: abi.target.clone(),
+        configs: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn plans_dependency_first_and_reuses_cached_keys() {
+    let (mut lock, abi) = fixture();
+    let mut req = request(&lock, &abi);
+    let package = &lock.packages[2];
+    let key = PackageKey {
+        name: package.name.clone(),
+        source: package.source.clone(),
+    };
+    let custom = BuildConfig {
+        profile: "debug".into(),
+        options: BTreeMap::from([("profile".into(), "option".into())]),
+    };
+    req.configs.insert(
+        key.clone(),
+        vec![
+            custom.clone(),
+            BuildConfig {
+                profile: "ignored".into(),
+                options: BTreeMap::new(),
+            },
+        ],
+    );
+    let mut cache = Cache::default();
+    let first = GreedyPlanner.plan(&req, &cache, &cache).unwrap();
+    let [zeta, alpha] = first.units.as_slice() else {
+        panic!("expected two build units");
+    };
+    assert_eq!(zeta.package.name.leaf(), "zeta");
+    assert!(zeta.deps.is_empty());
+    assert_eq!(zeta.config, custom);
+    assert_eq!(alpha.package.name.leaf(), "alpha");
+    assert_eq!(alpha.deps, [0]);
+    assert_eq!(alpha.config.profile, "release");
+    assert_eq!(zeta.action, Action::BuildFromSource { key: zeta.key });
+    cache.entries.insert(zeta.key);
+    let second = GreedyPlanner.plan(&req, &cache, &cache).unwrap();
+    assert_eq!(
+        second.units[0].action,
+        Action::FetchBinary { key: zeta.key }
+    );
+    assert_eq!(second.units[1], *alpha);
+    req.configs.get_mut(&key).unwrap()[0].profile = "release".into();
+    let changed = GreedyPlanner.plan(&req, &cache, &cache).unwrap();
+    assert_ne!(changed.units[0].key, zeta.key);
+    assert_ne!(changed.units[1].key, alpha.key);
+    let configs = req.configs;
+    lock.packages.reverse();
+    let reordered = PlanRequest {
+        configs,
+        ..request(&lock, &abi)
+    };
+    assert_eq!(
+        GreedyPlanner.plan(&reordered, &cache, &cache).unwrap(),
+        changed
+    );
+}
+
+#[test]
+fn empty_and_invalid_graphs_are_distinct_from_cache_errors() {
+    let (mut lock, abi) = fixture();
+    let cache = Cache {
+        fail: true,
+        ..Cache::default()
+    };
+    assert!(matches!(
+        GreedyPlanner.plan(&request(&lock, &abi), &cache, &cache),
+        Err(Error::Cache(_))
+    ));
+    let first = &lock.packages[0];
+    let edge = LockedDependency {
+        name: first.name.clone(),
+        version: first.version.clone(),
+        source: first.source.clone(),
+        cfg: None,
+    };
+    lock.packages[2].dependencies.push(edge);
+    assert!(matches!(
+        GreedyPlanner.plan(&request(&lock, &abi), &cache, &cache),
+        Err(Error::Cycle)
+    ));
+    lock.packages.clear();
+    assert!(
+        GreedyPlanner
+            .plan(&request(&lock, &abi), &cache, &cache)
+            .unwrap()
+            .units
+            .is_empty()
+    );
+    lock.targets.clear();
+    assert!(matches!(
+        GreedyPlanner.plan(&request(&lock, &abi), &cache, &cache),
+        Err(Error::Lock(_))
+    ));
+}

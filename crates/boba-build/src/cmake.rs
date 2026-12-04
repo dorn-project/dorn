@@ -1,0 +1,269 @@
+use std::{
+    ffi::{OsStr, OsString},
+    fs::{self, File},
+    io,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+use boba_abi::CRuntime;
+use boba_core::Env;
+
+use crate::{BuildBackend, BuildContext, Error};
+
+pub struct CMakeBackend;
+
+impl BuildBackend for CMakeBackend {
+    fn name(&self) -> &'static str {
+        "cmake"
+    }
+
+    fn configure(&self, ctx: &BuildContext) -> Result<(), Error> {
+        run(ctx, "configure", configure_args(ctx))
+    }
+
+    fn build(&self, ctx: &BuildContext) -> Result<(), Error> {
+        run(
+            ctx,
+            "build",
+            [
+                "--build".into(),
+                ctx.build_dir.as_os_str().into(),
+                "--config".into(),
+                profile(ctx).into(),
+                "--parallel".into(),
+                ctx.jobs.to_string().into(),
+            ],
+        )
+    }
+
+    fn install(&self, ctx: &BuildContext) -> Result<(), Error> {
+        run(
+            ctx,
+            "install",
+            [
+                "--install".into(),
+                ctx.build_dir.as_os_str().into(),
+                "--config".into(),
+                profile(ctx).into(),
+            ],
+        )
+    }
+}
+
+fn profile(ctx: &BuildContext) -> &'static str {
+    if ctx.profile.eq_ignore_ascii_case("debug") {
+        "Debug"
+    } else {
+        "Release"
+    }
+}
+
+fn define(key: &str, value: impl AsRef<OsStr>) -> OsString {
+    let mut arg = OsString::from(format!("-D{key}="));
+    arg.push(value);
+    arg
+}
+
+fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
+    let prefixes = ctx
+        .dependency_prefixes
+        .iter()
+        .map(|path| {
+            if cfg!(windows) {
+                path.to_string_lossy()
+                    .replace('\\', "/")
+                    .replace(';', "\\;")
+            } else {
+                path.to_string_lossy().replace(';', "\\;")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(";");
+    let shared = ctx.options.get("shared").map_or("OFF", String::as_str);
+    let mut args = vec![
+        "-S".into(),
+        ctx.source_dir.as_os_str().into(),
+        "-B".into(),
+        ctx.build_dir.as_os_str().into(),
+        define("CMAKE_BUILD_TYPE", profile(ctx)),
+        define("CMAKE_INSTALL_PREFIX", &ctx.install_dir),
+        define("CMAKE_C_COMPILER", &ctx.toolchain.cc),
+        define("CMAKE_PREFIX_PATH", prefixes),
+        define("BUILD_SHARED_LIBS", shared),
+    ];
+    if let Some(cxx) = &ctx.toolchain.cxx {
+        args.push(define("CMAKE_CXX_COMPILER", cxx));
+    }
+    if let CRuntime::Darwin { min_os } = &ctx.abi.c_runtime {
+        args.push(define("CMAKE_OSX_DEPLOYMENT_TARGET", min_os.to_string()));
+    }
+    if ctx.toolchain.target.env != Env::Msvc || ctx.env.vars.contains_key("VSCMD_VER") {
+        if let Some(ninja) = ctx.env.find_program(Path::new("ninja")) {
+            args.extend([
+                "-G".into(),
+                "Ninja".into(),
+                define("CMAKE_MAKE_PROGRAM", ninja),
+            ]);
+        }
+    }
+    args.extend(
+        ctx.options
+            .iter()
+            .filter_map(|(key, value)| key.strip_prefix("cmake.").map(|name| define(name, value))),
+    );
+    args
+}
+
+fn run(
+    ctx: &BuildContext,
+    phase: &'static str,
+    args: impl IntoIterator<Item = OsString>,
+) -> Result<(), Error> {
+    let cmake = ctx
+        .env
+        .find_program(Path::new("cmake"))
+        .ok_or(Error::CMakeNotFound)?;
+    let path = ctx.build_dir.join(format!("boba-{phase}.log"));
+    let io_error = |source| Error::CMakeIo {
+        phase,
+        log: path.clone(),
+        source,
+    };
+    fs::create_dir_all(&ctx.build_dir).map_err(io_error)?;
+    let log = File::create(&path).map_err(io_error)?;
+    let stderr = log.try_clone().map_err(io_error)?;
+    let search_path = std::env::join_paths(&ctx.env.path_dirs)
+        .map_err(io::Error::other)
+        .map_err(io_error)?;
+    let status = Command::new(cmake)
+        .args(args)
+        .env_clear()
+        .envs(&ctx.env.vars)
+        .env("PATH", search_path)
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(stderr))
+        .status()
+        .map_err(io_error)?;
+    if !status.success() {
+        let bytes = fs::read(&path).map_err(io_error)?;
+        let text = String::from_utf8_lossy(&bytes);
+        let tail = text
+            .lines()
+            .skip(text.lines().count().saturating_sub(40))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(Error::CMakeFailed {
+            phase,
+            log: path,
+            status,
+            tail,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use boba_abi::{AbiProfile, CompilerFamily, CompilerId, CxxStdlib};
+    use boba_core::{Target, Version};
+    use boba_toolchain::{ProbeEnv, Toolchain};
+
+    use super::*;
+
+    fn context(dir: &Path) -> BuildContext {
+        let compiler = CompilerId {
+            family: CompilerFamily::Gcc,
+            version: Version::new(14, 0, 0),
+        };
+        let target: Target = "x86_64-linux-gnu".parse().unwrap();
+        let runtime = CRuntime::Glibc {
+            min: Version::new(2, 35, 0),
+        };
+        BuildContext {
+            source_dir: dir.join("src with spaces"),
+            build_dir: dir.join("build"),
+            install_dir: dir.join("install"),
+            toolchain: Toolchain {
+                compiler: compiler.clone(),
+                cc: "gcc".into(),
+                cxx: Some("g++".into()),
+                linker: None,
+                archiver: None,
+                target: target.clone(),
+                runtime: Some(runtime.clone()),
+                cxx_stdlib: None,
+                apple_sdk: None,
+            },
+            abi: AbiProfile {
+                target,
+                compiler,
+                cxx_stdlib: CxxStdlib::Libstdcxx,
+                c_runtime: runtime,
+                cxx_standard: None,
+                build_profile: "debug".into(),
+                flags: Default::default(),
+            },
+            profile: "debug".into(),
+            options: [("cmake.X".into(), "two words".into())].into(),
+            dependency_prefixes: ["prefix a".into(), "prefix b".into()].into(),
+            env: ProbeEnv::default(),
+            jobs: 3,
+        }
+    }
+
+    #[test]
+    fn builds_cmake_argv_without_shell_parsing() {
+        let ctx = context(Path::new("somewhere"));
+        let args = configure_args(&ctx);
+        for arg in [
+            "-DCMAKE_BUILD_TYPE=Debug",
+            "-DCMAKE_C_COMPILER=gcc",
+            "-DCMAKE_CXX_COMPILER=g++",
+            "-DBUILD_SHARED_LIBS=OFF",
+            "-DCMAKE_PREFIX_PATH=prefix a;prefix b",
+            "-DX=two words",
+        ] {
+            assert!(args.contains(&OsString::from(arg)), "{arg}");
+        }
+        assert_eq!(args[1], ctx.source_dir.as_os_str());
+        assert!(matches!(
+            CMakeBackend.configure(&ctx),
+            Err(Error::CMakeNotFound)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_complete_log_and_limits_the_error_tail() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let cmake = temp.path().join("cmake");
+        let mut script = String::from("#!/bin/sh\n");
+        for line in 1..=43 {
+            script.push_str(&format!("echo 'line {line}'\n"));
+        }
+        script.push_str("echo failure >&2\nexit 3\n");
+        fs::write(&cmake, script).unwrap();
+        fs::set_permissions(cmake, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut ctx = context(temp.path());
+        ctx.env.path_dirs.push(temp.path().into());
+        match CMakeBackend.build(&ctx) {
+            Err(Error::CMakeFailed {
+                phase: "build",
+                log,
+                status,
+                tail,
+            }) => {
+                assert_eq!(status.code(), Some(3));
+                assert_eq!(log, ctx.build_dir.join("boba-build.log"));
+                assert!(fs::read_to_string(log).unwrap().starts_with("line 1\n"));
+                assert!(tail.starts_with("line 5\n"));
+                assert!(tail.ends_with("\nfailure"));
+                assert_eq!(tail.lines().count(), 40);
+            }
+            result => panic!("expected command failure: {result:?}"),
+        }
+    }
+}
