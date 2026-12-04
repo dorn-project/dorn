@@ -31,8 +31,8 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **T1** Environment probe | toolchain | F1 | Any | **Ready.** Resolve CC/CXX; test native executable lookup. |
 | [ ] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | **Ready.** Implement `GccProbe` and `ClangProbe`; discover version and target. |
 | [ ] **T3** Apple clang | toolchain | F1 | macOS | **Ready.** Implement `AppleProbe` with xcrun and SDK discovery. |
-| [ ] **T4** MSVC | toolchain | F1 | Windows | **Ready.** Implement `MsvcProbe` with vswhere and Visual Studio tool selection. |
-| [ ] **T5** clang-cl | toolchain | F1 | Windows | **Ready.** Add a dedicated probe for MSVC-compatible targets. |
+| [x] **T4** MSVC | toolchain | F1 | Windows | Discover VC tools via vswhere and derive a build environment. Native x64 host tested locally; ARM64 host covered by the `windows-11-arm` CI runner. |
+| [x] **T5** clang-cl | toolchain | F1 | Windows | Discover MSVC-compatible clang-cl and pair it with the matching MSVC environment. Native x64 host tested locally; ARM64 host covered by the `windows-11-arm` CI runner. |
 | [ ] **A1** ABI derivation | abi, toolchain | F1 | Any | **Ready.** Derive `AbiProfile`; cover glibc, CRT, and Darwin deployment targets. |
 | [ ] **P1** Cache root | cli | F1 | Any | **Ready.** Resolve XDG, Library/Caches, and Local AppData from injectable inputs. |
 | [ ] **K1** Local cache | cache | F1 | Any | **Ready.** Implement `BinaryCache` index; test dependency-sensitive keys and atomic publication. |

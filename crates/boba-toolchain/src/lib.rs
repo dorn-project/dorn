@@ -5,10 +5,21 @@ use std::{collections::BTreeMap, env, path::PathBuf};
 use boba_abi::CompilerId;
 use boba_core::Target;
 
+mod clang_cl;
+mod msvc;
+
+pub use clang_cl::ClangClProbe;
+pub use msvc::{MsvcEnvironment, MsvcInstallation, MsvcProbe, installations as msvc_installations};
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("unimplemented: {0}")]
     Unimplemented(&'static str),
+    #[error("{probe}: {message}")]
+    Probe {
+        probe: &'static str,
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -62,7 +73,6 @@ macro_rules! stub_probe {
 stub_probe!(EnvProbe, "env-vars (CC/CXX)");
 stub_probe!(GccProbe, "gcc");
 stub_probe!(ClangProbe, "clang");
-stub_probe!(MsvcProbe, "msvc (vswhere)");
 stub_probe!(AppleProbe, "apple (xcrun)");
 
 pub fn default_probes() -> Vec<Box<dyn ToolchainProbe>> {
@@ -71,6 +81,7 @@ pub fn default_probes() -> Vec<Box<dyn ToolchainProbe>> {
         Box::new(GccProbe),
         Box::new(ClangProbe),
         Box::new(MsvcProbe),
+        Box::new(ClangClProbe),
         Box::new(AppleProbe),
     ]
 }
@@ -135,7 +146,7 @@ mod tests {
         assert!(matches!(errors.as_slice(), [Error::Unimplemented("gcc")]));
         let (found, errors) = detect(&env);
         assert!(found.is_empty());
-        assert_eq!(errors.len(), 5);
+        assert_eq!(errors.len(), 4);
         let (found, errors) = detect_with(&env, &[]);
         assert!(found.is_empty() && errors.is_empty());
     }
