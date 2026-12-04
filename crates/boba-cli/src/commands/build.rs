@@ -1,11 +1,11 @@
-use std::{num::NonZeroUsize, path::Path};
+use std::{collections::BTreeMap, num::NonZeroUsize, path::Path};
 
 use boba_build::{
     BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend, execute,
 };
 use boba_cache::LocalBinaryCache;
 use boba_cas::LocalCas;
-use boba_core::Target;
+use boba_core::{Os, Target};
 use boba_planner::{
     Action, BuildConfig, Cost, CostModel, GreedyPlanner, PlanRequest, PlannedUnit, Planner,
 };
@@ -96,9 +96,7 @@ pub(super) fn build(
         backends.insert(package.clone(), backend);
         let mut options = summary.build.options;
         options.insert("boba.backend".into(), summary.build.backend);
-        if matches!(backend.name(), "cmake" | "meson") && target.os == boba_core::Os::Linux {
-            options.insert("boba.elf-rpath".into(), "origin-v1".into());
-        }
+        record_backend_options(&mut options, backend.name(), &target.os);
         configs.insert(
             package.key(),
             vec![BuildConfig {
@@ -142,6 +140,18 @@ pub(super) fn build(
     Ok(plan.units)
 }
 
+fn record_backend_options(options: &mut BTreeMap<String, String>, backend: &str, os: &Os) {
+    match (os, backend) {
+        (Os::Linux, "cmake" | "meson") => {
+            options.insert("boba.elf-rpath".into(), "origin-v1".into());
+        }
+        (Os::Macos, "cmake" | "meson" | "recipe") => {
+            options.insert("boba.darwin-backend-args".into(), "1".into());
+        }
+        _ => {}
+    }
+}
+
 struct NoCosts;
 
 impl CostModel for NoCosts {
@@ -149,6 +159,34 @@ impl CostModel for NoCosts {
         Cost {
             build_seconds: 0.0,
             download_bytes: 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use boba_cache::{BuildKey, BuildKeyInput};
+    use boba_core::{Digest, PackageId, SourceId};
+
+    use super::*;
+
+    #[test]
+    fn darwin_backend_revision_invalidates_old_cache_keys() {
+        for backend in ["cmake", "meson", "recipe"] {
+            let mut input = BuildKeyInput {
+                package: PackageId {
+                    name: "test".parse().unwrap(),
+                    version: "1.0.0".parse().unwrap(),
+                    source: SourceId::default_registry(),
+                },
+                source_checksum: Digest::of(b"same source"),
+                abi_fingerprint: Digest::of(b"same ABI"),
+                options: BTreeMap::from([("boba.backend".into(), backend.into())]),
+                dependency_keys: Vec::new(),
+            };
+            let stale_key = BuildKey::compute(&input);
+            record_backend_options(&mut input.options, backend, &Os::Macos);
+            assert_ne!(BuildKey::compute(&input), stale_key);
         }
     }
 }
