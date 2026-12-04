@@ -11,8 +11,13 @@ use crate::{Error, paths::CachePaths};
 
 use super::lock::{project_dir, registries};
 
-pub(crate) fn run(manifest_path: &Path, target: &Target, paths: &CachePaths) -> Result<(), Error> {
-    let project = LockedProject::open(manifest_path)?;
+pub(crate) fn run(
+    manifest_path: &Path,
+    target: &Target,
+    paths: &CachePaths,
+    offline: bool,
+) -> Result<(), Error> {
+    let project = LockedProject::open(manifest_path, paths, offline)?;
     let packages = project.sources(target)?;
     let cas = LocalCas::open(&paths.cas)?;
     for (package, checksum) in packages {
@@ -27,7 +32,7 @@ pub(super) struct LockedProject {
 }
 
 impl LockedProject {
-    pub fn open(manifest_path: &Path) -> Result<Self, Error> {
+    pub fn open(manifest_path: &Path, paths: &CachePaths, offline: bool) -> Result<Self, Error> {
         let dir = project_dir(manifest_path);
         let path = dir.join("boba.lock");
         let input = fs::read_to_string(&path).map_err(|source| {
@@ -42,7 +47,12 @@ impl LockedProject {
             }
         })?;
         let lock = Lockfile::from_str(&input)?;
-        let registries = registries(&Manifest::from_path(manifest_path)?, dir)?;
+        let (registries, _) = registries(
+            &Manifest::from_path(manifest_path)?,
+            dir,
+            Some(paths),
+            offline,
+        )?;
         Ok(Self { lock, registries })
     }
 

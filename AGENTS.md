@@ -53,7 +53,7 @@ To run the networked zlib build/cache fixture, use
 3. Update ARCHITECTURE.md for public `boba-core` type changes and encoding changes.
    Changing an encoding requires bumping its version and updating compatibility tests
    and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v2, recipe v1,
-   artifact manifest v2.
+   artifact manifest v3.
 4. Mark the ROADMAP checkbox only after the behavior and checks are complete; record
    unverified platforms explicitly. Split unrelated work rather than absorbing its scope.
 
@@ -73,6 +73,8 @@ To run the networked zlib build/cache fixture, use
 - The workspace is MIT OR Apache-2.0. Per-file license headers are not required.
 - Keep local-registry test fixtures offline and check both lock determinism and CAS
   digest failures when changing resolver or registry behavior.
+- Test sparse HTTP behavior with a loopback listener. Recipe steps are not sandboxed;
+  `--offline` disables registry requests, not build-time network access.
 - Use Conventional Commits (e.g. `feat: add local binary cache lookup`). Keep commits
   focused on the claimed roadmap item.
 

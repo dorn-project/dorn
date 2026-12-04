@@ -181,6 +181,11 @@ mod tests {
             min: Version::new(2, 35, 0),
         };
         BuildContext {
+            package: boba_core::PackageId {
+                name: "test".parse().unwrap(),
+                version: boba_core::Version::new(1, 0, 0),
+                source: boba_core::SourceId::default_registry(),
+            },
             source_dir: dir.join("src with spaces"),
             build_dir: dir.join("build"),
             install_dir: dir.join("install"),

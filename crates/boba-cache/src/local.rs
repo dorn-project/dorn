@@ -10,12 +10,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ArtifactFile, ArtifactManifest, BinaryCache, BuildKey, Error};
 
-const SCHEMA: u32 = 2;
+const SCHEMA: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
     schema: u32,
+    non_hermetic: bool,
     #[serde(default)]
     relocation_prefixes: Vec<String>,
     files: Vec<ArtifactFile>,
@@ -30,7 +31,7 @@ impl LocalBinaryCache<'_> {
     fn index_path(&self, key: &BuildKey) -> PathBuf {
         let hex = key.0.hex();
         let (shard, name) = hex.split_at(2);
-        self.root.join("index-v2").join(shard).join(name)
+        self.root.join("index-v3").join(shard).join(name)
     }
 }
 
@@ -51,6 +52,7 @@ impl BinaryCache for LocalBinaryCache<'_> {
         let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
         let Document {
             schema,
+            non_hermetic,
             relocation_prefixes,
             mut files,
         } = toml::from_str(text)?;
@@ -67,6 +69,7 @@ impl BinaryCache for LocalBinaryCache<'_> {
             }
         }
         Ok(Some(ArtifactManifest {
+            non_hermetic,
             relocation_prefixes,
             files,
         }))
@@ -77,6 +80,7 @@ impl BinaryCache for LocalBinaryCache<'_> {
         canonicalize(&mut files)?;
         let text = toml::to_string(&Document {
             schema: SCHEMA,
+            non_hermetic: manifest.non_hermetic,
             relocation_prefixes: manifest.relocation_prefixes.clone(),
             files,
         })?;
@@ -178,6 +182,7 @@ impl ArtifactManifest {
         prefixes.sort_unstable_by_key(|prefix| (std::cmp::Reverse(prefix.len()), prefix.clone()));
         prefixes.dedup();
         Ok(Self {
+            non_hermetic: false,
             relocation_prefixes: if includes_prefix {
                 prefixes
             } else {

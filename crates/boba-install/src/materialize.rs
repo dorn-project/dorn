@@ -489,6 +489,7 @@ mod tests {
         req.packages.push((
             package.clone(),
             ArtifactManifest {
+                non_hermetic: false,
                 relocation_prefixes: vec!["/build/demo".into()],
                 files: vec![text.clone(), archive.clone()],
             },

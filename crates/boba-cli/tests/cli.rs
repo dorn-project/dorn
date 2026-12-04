@@ -11,6 +11,7 @@ fn help_lists_commands_and_global_flags() {
         .stdout(predicate::str::contains("Usage: boba"))
         .stdout(predicate::str::contains("toolchain"))
         .stdout(predicate::str::contains("--manifest-path"))
+        .stdout(predicate::str::contains("--offline"))
         .stdout(predicate::str::contains("--cache-dir"))
         .stdout(predicate::str::contains("--target"));
 }
@@ -172,6 +173,16 @@ index = "registry"
     fetch("x86_64-windows-msvc").assert().success();
     cas.verify(&digest).unwrap();
     run().arg("--locked").assert().success();
+    let file_url = url::Url::from_directory_path(path.join("registry")).unwrap();
+    fs::write(
+        &manifest,
+        MANIFEST.replace(
+            "protocol = \"boba\"\nurl = \"https://fixtures.example/\"\nindex = \"registry\"",
+            &format!("url = \"{file_url}\""),
+        ),
+    )
+    .unwrap();
+    run().args(["--offline", "--locked"]).assert().success();
     fs::write(&manifest, MANIFEST.replace("1.0.0", "1.1.0")).unwrap();
     run()
         .arg("--locked")

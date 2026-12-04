@@ -41,9 +41,9 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **B2** Meson | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
-| [ ] **N1** Recipe parser fixtures | recipe | F1 | Any | **Ready.** Exercise v1 parsing and target projection across package shapes. |
-| [ ] **N2** Native recipe executor | build, recipe | B3 | Any | Implement `boba-native` against fake compile drivers; keep escape-hatch steps disabled until sandboxing. |
-| [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GCC/Clang compile, archive, and link flags. |
+| [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v1 parsing and target tests plus the pinned LZ4 source fixture. |
+| [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; sandboxing remains N6. |
+| [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GNU flags implemented; extend native validation beyond the static LZ4 fixture. |
 | [ ] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang flags, SDK, and deployment target. |
 | [ ] **N5** Windows compile driver | build | N2, T4 | Windows | MSVC/clang-cl flags, libraries, and exports. |
 | [x] **I1** Destination validation | install | F1 | Any | Validate absolute prefixes, cache exclusions, collisions, and package ownership before writes. |
@@ -65,7 +65,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [ ] **G2** Sparse HTTP | registry | F1 | Any | **Ready.** Specify index layout and test `SparseHttpRegistry` against local fixtures. |
+| [x] **G2** Sparse HTTP | registry | F1 | Any | HTTPS index v1 with ETag revalidation, offline cache, and verified archive streaming. |
 | [ ] **G3** Registry trust | registry, cli | G2, C2 | Any | Index signing, trust policy, key rotation, and verified downloads. |
 | [ ] **G4** Foreign version mapping | registry | F1 | Any | **Ready.** Specify upstream string retention and deterministic ordering; fixture Conan revisions and vcpkg port-version. |
 | [ ] **G5** Conan adapter | registry | G4 | Any | Translate names, metadata, and build information into the Conan source scope. |
@@ -74,7 +74,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **K3** CAS GC | cas, cache | K1, C4 | Any | Track references and writes; clear read-only before deletion on Windows. |
 | [ ] **B5** Autotools | build | B4 | Any | Verify Linux/macOS builds; specify Windows shell/tool limits. |
 | [ ] **B6** MSBuild | build | B4, T4 | Windows | Verify configurations on x86-64 and ARM64. |
-| [ ] **N6** Recipe steps | build, cache | N2 | Any | Opt-in argv execution, declared inputs only, no network, non-hermetic metadata; verify native isolation. |
+| [ ] **N6** Recipe steps | build, cache | N2 | Any | Declared argv steps run with filtered environment and non-hermetic metadata; isolate filesystem and network access. |
 | [ ] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional compatibility and candidate lookup without weakening keys. |
 | [ ] **M2** Workspaces | manifest, cli | C1 | Any | Deterministic member selection and shared locking. |
 | [ ] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features; test target splits without extending cfg keys. |

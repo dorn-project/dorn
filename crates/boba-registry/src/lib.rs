@@ -1,6 +1,7 @@
 //! Provides package metadata and imports source blobs into CAS. Does not resolve versions or unpack sources.
 
 mod local;
+mod sparse;
 
 use std::collections::BTreeMap;
 
@@ -8,6 +9,7 @@ use boba_cas::LocalCas;
 use boba_core::{Digest, PackageId, PackageName, PackageSummary};
 
 pub use local::LocalRegistry;
+pub use sparse::SparseHttpRegistry;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -23,6 +25,10 @@ pub enum Error {
     Checksum { expected: Digest, actual: Digest },
     #[error(transparent)]
     Cas(#[from] boba_cas::Error),
+    #[error("registry request for {url}: {message}")]
+    Http { url: String, message: String },
+    #[error("registry metadata or source is unavailable offline: {0}")]
+    Offline(String),
     #[error("unimplemented: {0}")]
     Unimplemented(&'static str),
 }
@@ -104,29 +110,6 @@ impl Registry for MemoryRegistry {
         }
         cas.put_reader_expect(bytes.as_slice(), expected)?;
         Ok(summary.checksum)
-    }
-}
-
-pub struct SparseHttpRegistry {
-    pub base_url: String,
-}
-
-impl Registry for SparseHttpRegistry {
-    fn name(&self) -> &str {
-        &self.base_url
-    }
-
-    fn versions(&self, _name: &PackageName) -> Result<Vec<PackageSummary>, Error> {
-        Err(Error::Unimplemented("sparse HTTP index"))
-    }
-
-    fn fetch_source(
-        &self,
-        _id: &PackageId,
-        _expected: &Digest,
-        _cas: &LocalCas,
-    ) -> Result<Digest, Error> {
-        Err(Error::Unimplemented("sparse HTTP source fetch"))
     }
 }
 

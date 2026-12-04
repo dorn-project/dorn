@@ -68,6 +68,9 @@ struct Cli {
     /// Override the per-user cache root.
     #[arg(long, global = true, value_name = "PATH")]
     cache_dir: Option<PathBuf>,
+    /// Use cached registry metadata and fetched sources; do not request HTTP resources.
+    #[arg(long, global = true)]
+    offline: bool,
     /// Increase logging verbosity.
     #[arg(short, long, global = true, action = ArgAction::Count)]
     verbose: u8,
@@ -168,12 +171,18 @@ pub fn run() -> ExitCode {
     };
     let result = match cli.command {
         Command::Init { path } => commands::init::run(&path),
-        Command::Lock { locked } => commands::lock::run(&cli.manifest_path, locked),
+        Command::Lock { locked } => commands::lock::run(
+            &cli.manifest_path,
+            locked,
+            cache_paths().as_ref(),
+            cli.offline,
+        ),
         Command::Fetch => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::fetch::run(
                 &cli.manifest_path,
                 cli.target.as_ref().unwrap_or(&host),
                 &paths,
+                cli.offline,
             )
         }),
         Command::Build { profile } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
@@ -182,6 +191,7 @@ pub fn run() -> ExitCode {
                 cli.target.clone().unwrap_or_else(|| host.clone()),
                 profile.as_str(),
                 &paths,
+                cli.offline,
             )
         }),
         Command::Install {
@@ -196,6 +206,7 @@ pub fn run() -> ExitCode {
                 cli.target.unwrap_or(host),
                 profile.as_str(),
                 verify,
+                cli.offline,
             )
         }),
         Command::Uninstall { package, prefix } => {

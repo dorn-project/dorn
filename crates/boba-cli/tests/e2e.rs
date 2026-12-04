@@ -6,6 +6,8 @@ use sha2::{Digest as _, Sha256};
 const ARCHIVE: &str = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz";
 // Nixpkgs 24.11 publishes this SHA-256 for the upstream release asset and zlib.net mirror.
 const SHA256: &str = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23";
+const LZ4_ARCHIVE: &str = "https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz";
+const LZ4_SHA256: &str = "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b";
 
 fn fixture(root: &Path) -> Digest {
     let registry = root.join("registry");
@@ -211,4 +213,176 @@ fn zlib_build_reuses_the_binary_cache() {
         );
     }
     println!("verified installed files and original read-only CAS objects");
+}
+
+fn lz4_fixture(root: &Path) {
+    let output = Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--max-time",
+            "120",
+            LZ4_ARCHIVE,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(format!("{:x}", Sha256::digest(&output.stdout)), LZ4_SHA256);
+    let upstream = Digest::of(&output.stdout);
+    let mut source = tar::Archive::new(flate2::read::GzDecoder::new(output.stdout.as_slice()));
+    let mut archives = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    for entry in source.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let path = entry.path().unwrap().into_owned();
+        if path.starts_with("lz4-1.10.0/lib") && entry.header().entry_type().is_file() {
+            let mut header = tar::Header::new_gnu();
+            header.set_mode(0o644);
+            header.set_size(entry.size());
+            archives.append_data(&mut header, path, &mut entry).unwrap();
+        }
+    }
+    let recipe = format!(
+        r#"
+recipe = 1
+[package]
+name = "lz4/lz4"
+version = "1.10.0"
+[source]
+url = "{LZ4_ARCHIVE}"
+checksum = "{upstream}"
+[[library]]
+name = "lz4"
+kind = "static"
+sources = ["lib/lz4.c", "lib/lz4hc.c", "lib/lz4frame.c", "lib/xxhash.c"]
+public-include-dirs = ["lib"]
+[[install]]
+from = "lib/lz4.h"
+to = "include/lz4.h"
+[[install]]
+from = "lib/lz4hc.h"
+to = "include/lz4hc.h"
+[[install]]
+from = "lib/lz4frame.h"
+to = "include/lz4frame.h"
+"#
+    );
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o644);
+    header.set_size(recipe.len() as u64);
+    archives
+        .append_data(&mut header, "lz4-1.10.0/recipe.toml", recipe.as_bytes())
+        .unwrap();
+    let archive = archives.into_inner().unwrap().finish().unwrap();
+    let digest = Digest::of(&archive);
+    fs::create_dir_all(root.join("registry/index/lz4")).unwrap();
+    fs::write(root.join("registry/lz4.tar.gz"), archive).unwrap();
+    fs::write(
+        root.join("registry/config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://lz4.fixture.invalid/'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("registry/index/lz4/lz4.toml"),
+        format!(
+            r#"
+[[version]]
+version = "1.10.0"
+checksum = "{digest}"
+archive = "lz4.tar.gz"
+build = {{ backend = "recipe" }}
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("boba.toml"),
+        r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+[registries]
+fixture = { url = "registry" }
+[dependencies]
+"lz4/lz4" = { registry = "fixture", version = "1.10" }
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+#[ignore = "requires network access, curl, and a native C compiler"]
+fn lz4_recipe_builds_and_links_without_cmake() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    lz4_fixture(root);
+    let mut env = boba_toolchain::ProbeEnv::from_process();
+    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
+        env.vars.insert("CC".into(), "/usr/bin/clang".into());
+    }
+    let toolchain = boba_toolchain::detect(&env)
+        .0
+        .into_iter()
+        .find(|tc| tc.target == boba_core::Target::host())
+        .expect("native compiler");
+    let run = |args: &[&str]| {
+        let output = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env("CC", &toolchain.cc)
+                .args(["--cache-dir", "cache"])
+                .args(args),
+        );
+        print!("{output}");
+        output
+    };
+    run(&["lock"]);
+    assert!(run(&["build"]).starts_with("built lz4/lz4 1.10.0 "));
+    assert!(run(&["build"]).starts_with("cached lz4/lz4 1.10.0 "));
+    assert!(run(&["install"]).starts_with("installed lz4/lz4 1.10.0 -> "));
+    fs::write(root.join("consumer.c"), r#"
+#include <lz4.h>
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    const char input[] = "boba lz4 round trip";
+    char packed[128], output[sizeof input];
+    int size = LZ4_compress_default(input, packed, (int)sizeof input, (int)sizeof packed);
+    if (size <= 0 || LZ4_decompress_safe(packed, output, size, (int)sizeof output) != sizeof input ||
+        memcmp(input, output, sizeof input) != 0)
+        return 1;
+    puts(LZ4_versionString());
+    return 0;
+}
+"#).unwrap();
+    let prefix = root.join(".boba/prefix");
+    let out = root.join(format!("consumer{}", std::env::consts::EXE_SUFFIX));
+    let mut cc = Command::new(&toolchain.cc);
+    cc.current_dir(root);
+    if toolchain.target.env == boba_core::Env::Msvc {
+        cc.args(["/nologo", "/I"])
+            .arg(prefix.join("include"))
+            .arg("consumer.c")
+            .arg(prefix.join("lib/lz4.lib"))
+            .arg(format!("/Fe{}", out.display()));
+    } else {
+        cc.arg("-I")
+            .arg(prefix.join("include"))
+            .arg("consumer.c")
+            .arg(prefix.join("lib/liblz4.a"))
+            .arg("-o")
+            .arg(&out);
+    }
+    command_output(&mut cc);
+    let version = command_output(&mut Command::new(out));
+    assert_eq!(version.trim(), "1.10.0");
+    print!("consumer LZ4_versionString(): {version}");
 }

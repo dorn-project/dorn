@@ -2,6 +2,7 @@
 
 mod cmake;
 mod executor;
+mod recipe;
 pub mod staging;
 
 use std::{
@@ -17,6 +18,7 @@ use boba_toolchain::{ProbeEnv, Toolchain};
 
 pub use cmake::CMakeBackend;
 pub use executor::{ExecutionContext, execute};
+pub use recipe::RecipeBackend;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -51,6 +53,8 @@ pub enum Error {
     MissingSource(PackageId),
     #[error("dependency binary is no longer cached: {0:?}")]
     MissingBinary(PackageId),
+    #[error("native recipe: {0}")]
+    Recipe(String),
     #[error("unimplemented: {0}")]
     Unimplemented(&'static str),
 }
@@ -107,6 +111,7 @@ impl BuildGraph {
 }
 
 pub struct BuildContext {
+    pub package: PackageId,
     pub source_dir: PathBuf,
     pub build_dir: PathBuf,
     pub install_dir: PathBuf,
@@ -124,6 +129,9 @@ pub trait BuildBackend {
     fn configure(&self, context: &BuildContext) -> Result<(), Error>;
     fn build(&self, context: &BuildContext) -> Result<(), Error>;
     fn install(&self, context: &BuildContext) -> Result<(), Error>;
+    fn non_hermetic(&self, _context: &BuildContext) -> Result<bool, Error> {
+        Ok(false)
+    }
 }
 
 macro_rules! stub_backend {
