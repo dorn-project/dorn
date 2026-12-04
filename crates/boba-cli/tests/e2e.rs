@@ -67,7 +67,11 @@ fn zlib_build_reuses_the_binary_cache() {
     let temp = tempfile::tempdir().unwrap();
     let digest = fixture(temp.path());
     let run = |args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_boba"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_boba"));
+        if cfg!(target_os = "macos") && std::env::var_os("CC").is_none() {
+            command.env("CC", "/usr/bin/clang");
+        }
+        let output = command
             .current_dir(temp.path())
             .args(["--cache-dir", "cache"])
             .args(args)
