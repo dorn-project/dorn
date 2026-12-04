@@ -139,7 +139,6 @@ mod discovery {
         // shortcut: no KitsRoot10 registry lookup, add it if non-default SDK installs need discovery.
         let sdk_root = env_path(env, "WindowsSdkDir")
             .unwrap_or_else(|| program_files.join("Windows Kits").join("10"));
-        let sdk_version = sdk_version(&sdk_root);
         let host_bin = tools.join("bin").join(host_dir);
 
         let mut installations = Vec::new();
@@ -180,7 +179,7 @@ mod discovery {
                     &host_bin,
                     host_arch,
                     target_dir,
-                    sdk_version
+                    sdk_version(&sdk_root, target_dir)
                         .as_deref()
                         .map(|version| (sdk_root.as_path(), version)),
                 ),
@@ -233,7 +232,7 @@ mod discovery {
             .max()
     }
 
-    fn sdk_version(root: &Path) -> Option<String> {
+    fn sdk_version(root: &Path, target: &str) -> Option<String> {
         fs::read_dir(root.join("Include"))
             .ok()?
             .filter_map(Result::ok)
@@ -246,9 +245,12 @@ mod discovery {
                     version.next()?.ok()?,
                     version.next()?.ok()?,
                 ];
+                let lib = root.join("Lib").join(&name);
                 (key[0] == 10
                     && version.next().is_none()
-                    && entry.path().join("um").join("windows.h").is_file())
+                    && entry.path().join("um").join("windows.h").is_file()
+                    && lib.join("um").join(target).join("kernel32.lib").is_file()
+                    && lib.join("ucrt").join(target).join("ucrt.lib").is_file())
                 .then_some((key, name))
             })
             .max()
@@ -340,7 +342,12 @@ pub(super) mod tests {
             .insert("windowssdkdir".into(), sdk.to_str().unwrap().into());
         for version in ["10.0.9999.0", "10.0.22621.0"] {
             write(sdk.join("Include").join(version).join("um/windows.h"), "");
+            let lib = sdk.join("Lib").join(version);
+            write(lib.join("um/x64/kernel32.lib"), "");
+            write(lib.join("ucrt/x64/ucrt.lib"), "");
+            write(lib.join("um/arm64/kernel32.lib"), "");
         }
+        write(sdk.join("Lib/10.0.9999.0/ucrt/arm64/ucrt.lib"), "");
         fs::create_dir_all(sdk.join("Include/10.0.99999.0")).unwrap();
         let output = format!(
             "\u{feff}installationPath: {}\r\ninstallationPath: {}\r\ninstallationPath: {}\r\n",
@@ -400,7 +407,15 @@ pub(super) mod tests {
             arm64.environment.path,
             [
                 tools.join("bin/Hostarm64/arm64"),
-                sdk.join("bin/10.0.22621.0/arm64"),
+                sdk.join("bin/10.0.9999.0/arm64"),
+            ]
+        );
+        assert_eq!(
+            arm64.environment.lib,
+            [
+                tools.join("lib/arm64"),
+                sdk.join("Lib/10.0.9999.0/ucrt/arm64"),
+                sdk.join("Lib/10.0.9999.0/um/arm64"),
             ]
         );
         let [include, lib, path] = arm64.environment.variables().unwrap();
