@@ -38,12 +38,87 @@ fn init_writes_a_valid_manifest_and_does_not_overwrite() {
 }
 
 #[test]
-fn lock_exits_with_unimplemented_error() {
+fn fetch_exits_with_unimplemented_error() {
     Command::new(assert_cmd::cargo::cargo_bin!("boba"))
-        .arg("lock")
+        .arg("fetch")
         .assert()
         .code(2)
-        .stderr("error: lock is not implemented yet\n");
+        .stderr("error: fetch is not implemented yet\n");
+}
+
+#[test]
+fn lock_resolves_a_local_index_and_locked_never_changes_the_file() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::create_dir_all(path.join("registry/index/madler")).unwrap();
+    fs::write(
+        path.join("registry/config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://fixtures.example/'",
+    )
+    .unwrap();
+    let digest = boba_core::Digest::of(b"fixture archive");
+    fs::write(
+        path.join("registry/index/madler/zlib.toml"),
+        format!(
+            r#"
+[[version]]
+version = "1.3.1"
+checksum = "{digest}"
+archive = "zlib.tar"
+"#
+        ),
+    )
+    .unwrap();
+    const MANIFEST: &str = r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+targets = ["x86_64-linux-gnu", "x86_64-windows-msvc"]
+[registries.fixture]
+protocol = "boba"
+url = "https://fixtures.example/"
+index = "registry"
+[target.'cfg(windows)'.dependencies]
+"madler/zlib" = { version = "1.3", registry = "fixture" }
+"#;
+    let manifest = path.join("project.toml");
+    fs::write(&manifest, MANIFEST).unwrap();
+    let run = || {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("boba"));
+        command.arg("lock").arg("--manifest-path").arg(&manifest);
+        command
+    };
+    let lock_path = path.join("boba.lock");
+    run()
+        .arg("--locked")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("would change"));
+    assert!(!lock_path.exists());
+    run().assert().success();
+    let original = fs::read_to_string(&lock_path).unwrap();
+    let lock = boba_lockfile::Lockfile::from_str(&original).unwrap();
+    let linux = lock
+        .graph_for(&"x86_64-linux-gnu".parse().unwrap())
+        .unwrap();
+    let windows = lock
+        .graph_for(&"x86_64-windows-msvc".parse().unwrap())
+        .unwrap();
+    assert_eq!(linux.packages.len(), 1);
+    assert_eq!(windows.packages.len(), 2);
+    assert_eq!(windows.packages[1].checksum, Some(digest));
+    run().arg("--locked").assert().success();
+    fs::write(&manifest, MANIFEST.replace("1.0.0", "1.1.0")).unwrap();
+    run()
+        .arg("--locked")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("would change"));
+    assert_eq!(fs::read_to_string(&lock_path).unwrap(), original);
+    run().assert().success();
+    assert_ne!(fs::read_to_string(&lock_path).unwrap(), original);
 }
 
 #[test]

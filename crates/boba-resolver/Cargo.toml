@@ -14,3 +14,4 @@ boba-core.workspace = true
 boba-registry.workspace = true
 boba-lockfile.workspace = true
 thiserror.workspace = true
+pubgrub.workspace = true

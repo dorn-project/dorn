@@ -26,8 +26,8 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
 | [ ] **M1** Lock inputs | manifest, lockfile | F1 | Any | **Ready.** Integration fixtures for manifest targets, cfg forks, and deterministic v2 projection. |
-| [ ] **R1** PubGrub baseline | resolver | F1 | Any | **Ready.** Implement `Solver` with `MemoryRegistry` tests for all targets, lock preferences, minimal forks, and conflicts. |
-| [ ] **G1** Local registry | registry | F1 | Any | **Ready.** Fixture-backed adapter using expected CAS digests. |
+| [x] **R1** PubGrub baseline | resolver | F1 | Any | Resolve all requested targets with version reuse, lock preferences, and conflict reports. |
+| [x] **G1** Local registry | registry | F1 | Any | Read the v1 local index and import archives using expected CAS digests. |
 | [ ] **T1** Environment probe | toolchain | F1 | Any | **Ready.** Resolve CC/CXX; test native executable lookup. |
 | [ ] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | **Ready.** Implement `GccProbe` and `ClangProbe`; discover version and target. |
 | [ ] **T3** Apple clang | toolchain | F1 | macOS | **Ready.** Implement `AppleProbe` with xcrun and SDK discovery. |
@@ -56,7 +56,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **I8** Mach-O relocation | install | I2 | macOS | Rewrite install names/rpaths on private files; account for signing. |
 | [ ] **I9** DLL placement | install | I2 | Windows | Stage DLLs beside executables and detect conflicts without symlinks. |
 | [ ] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
-| [ ] **C1** Lock command | cli | G1, R1 | Any | Wire manifest and solver to safe lock replacement. |
+| [x] **C1** Lock command | cli | G1, R1 | Any | Resolve local registries; safely replace the universal lock or check it with `--locked`. |
 | [ ] **C2** Fetch command | cli | C1, P1 | Any | Project the selected target and fetch against locked digests. |
 | [ ] **C3** Build command | cli | A1, B4, C2, T1 | Any | Wire toolchain selection, planning, and execution; prove a native build and repeat cache hit. |
 | [ ] **C4** Install command | cli | C3, I2 | Any | Emit package-owned receipts; verify each OS as relocation tasks land. |

@@ -21,6 +21,18 @@ pub enum Error {
     ManifestExists(PathBuf),
     #[error(transparent)]
     PackageName(#[from] boba_core::Error),
+    #[error(transparent)]
+    Manifest(#[from] boba_manifest::Error),
+    #[error(transparent)]
+    Registry(#[from] boba_registry::Error),
+    #[error(transparent)]
+    Resolver(#[from] boba_resolver::Error),
+    #[error(transparent)]
+    Lock(#[from] boba_lockfile::Error),
+    #[error("{0}")]
+    RegistryConfig(String),
+    #[error("lockfile {0:?} would change; run boba lock without --locked")]
+    LockWouldChange(PathBuf),
 }
 
 #[derive(Parser)]
@@ -47,7 +59,11 @@ enum Command {
         path: PathBuf,
     },
     /// Resolve and lock dependencies.
-    Lock,
+    Lock {
+        /// Fail if the lockfile is missing or would need to change.
+        #[arg(long)]
+        locked: bool,
+    },
     /// Fetch locked package sources.
     Fetch,
     /// Build the project and its dependencies.
@@ -85,7 +101,7 @@ pub fn run() -> ExitCode {
     };
     let result = match cli.command {
         Command::Init { path } => commands::init::run(&path),
-        Command::Lock => commands::lock::run(),
+        Command::Lock { locked } => commands::lock::run(&cli.manifest_path, locked),
         Command::Fetch => commands::fetch::run(),
         Command::Build => commands::build::run(),
         Command::Install => commands::install::run(),

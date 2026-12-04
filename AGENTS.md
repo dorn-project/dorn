@@ -68,6 +68,8 @@ Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
   explicit target data. Gate native-only tests and implementations with `#[cfg(...)]`
   on behavior, not shared types; report native platform checks separately.
 - The workspace is MIT OR Apache-2.0. Per-file license headers are not required.
+- Keep local-registry test fixtures offline and check both lock determinism and CAS
+  digest failures when changing resolver or registry behavior.
 - Use Conventional Commits (e.g. `feat: add local binary cache lookup`). Keep commits
   focused on the claimed roadmap item.
 

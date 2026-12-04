@@ -28,6 +28,7 @@ blake3 = "1"
 clap = { version = "4", features = ["derive"] }
 criterion = { version = "0.7", default-features = false }
 predicates = "3"
+pubgrub = "=0.3.0"
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"

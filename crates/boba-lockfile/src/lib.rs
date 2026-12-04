@@ -21,6 +21,8 @@ pub enum Error {
     UncoveredTarget(Target),
     #[error("duplicate locked package: {0}")]
     DuplicatePackage(String),
+    #[error("checksum must be absent for path packages and present otherwise: {0}")]
+    InvalidChecksum(String),
     #[error("locked package {package} depends on missing package {dependency}")]
     DanglingDependency { package: String, dependency: String },
     #[error("unimplemented: {0}")]
@@ -42,7 +44,8 @@ pub struct LockedPackage {
     pub name: PackageName,
     pub version: Version,
     pub source: SourceId,
-    pub checksum: Digest,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<Digest>,
     #[serde(rename = "dependency", default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<LockedDependency>,
 }
@@ -200,6 +203,9 @@ impl Lockfile {
         }
         let mut index = BTreeMap::new();
         for (position, package) in self.packages.iter().enumerate() {
+            if package.checksum.is_none() != matches!(package.source, SourceId::Path(_)) {
+                return Err(Error::InvalidChecksum(describe(package.identity())));
+            }
             if index.insert(package.identity(), position).is_some() {
                 return Err(Error::DuplicatePackage(describe(package.identity())));
             }
@@ -230,11 +236,12 @@ mod tests {
     use super::*;
 
     fn package(name: &str, version: &str, source: SourceId) -> LockedPackage {
+        let checksum = (!matches!(source, SourceId::Path(_))).then(|| Digest::of(b"source"));
         LockedPackage {
             name: name.parse().unwrap(),
             version: version.parse().unwrap(),
             source,
-            checksum: Digest::of(b"source"),
+            checksum,
             dependencies: Vec::new(),
         }
     }
@@ -365,7 +372,7 @@ mod tests {
     fn rejects_inconsistent_locks_before_reading_or_writing() {
         let mut lock = universal_lock();
         type Case = (fn(&mut Lockfile), &'static str);
-        let cases: [Case; 3] = [
+        let cases: [Case; 5] = [
             (
                 |lock: &mut Lockfile| lock.targets.clear(),
                 "lockfile must cover at least one target",
@@ -379,6 +386,26 @@ mod tests {
                     lock.packages.pop();
                 },
                 "depends on missing package",
+            ),
+            (
+                |lock| {
+                    lock.packages
+                        .iter_mut()
+                        .find(|package| matches!(package.source, SourceId::Path(_)))
+                        .unwrap()
+                        .checksum = Some(Digest::of(b"root"))
+                },
+                "checksum must be absent for path packages and present otherwise",
+            ),
+            (
+                |lock| {
+                    lock.packages
+                        .iter_mut()
+                        .find(|package| matches!(package.source, SourceId::Registry { .. }))
+                        .unwrap()
+                        .checksum = None
+                },
+                "checksum must be absent for path packages and present otherwise",
             ),
         ];
         for (mutate, error) in cases {
