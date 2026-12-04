@@ -466,9 +466,11 @@ pub(crate) mod tests {
             )
         };
         let found = discover(&env, "gcc", CompilerFamily::Gcc, identify).unwrap();
+        let mut expected = [gcc, versioned];
+        expected.sort();
         assert_eq!(
             found.into_iter().map(|tc| tc.cc).collect::<Vec<_>>(),
-            [gcc, versioned]
+            expected
         );
         assert!(
             discover(&ProbeEnv::default(), "gcc", CompilerFamily::Gcc, identify)
