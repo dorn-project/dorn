@@ -7,8 +7,8 @@ use std::{
 
 use boba_cas::LocalCas;
 use boba_core::{
-    DependencySpec, Digest, PackageId, PackageName, PackageSummary, SourceId, Version, VersionReq,
-    cfg::CfgExpr,
+    DependencySpec, Digest, PackageBuild, PackageId, PackageName, PackageSummary, SourceId,
+    Version, VersionReq, cfg::CfgExpr,
 };
 use serde::Deserialize;
 
@@ -46,6 +46,8 @@ struct Entry {
     dependency: Vec<Dependency>,
     #[serde(default)]
     features: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    build: PackageBuild,
 }
 
 #[derive(Deserialize)]
@@ -146,41 +148,68 @@ impl Registry for LocalRegistry {
             .entries(name)?
             .into_iter()
             .filter(|entry| !entry.yanked)
-            .map(|entry| PackageSummary {
-                id: PackageId {
-                    name: name.clone(),
-                    version: entry.version,
-                    source: self.source.clone(),
-                },
-                checksum: entry.checksum,
-                dependencies: entry
-                    .dependency
-                    .into_iter()
-                    .map(|dep| DependencySpec {
-                        name: dep.name,
-                        source: dep.source.unwrap_or_else(|| self.source.clone()),
-                        req: dep.req,
-                        cfg: dep.cfg,
-                        features: dep.features,
-                        optional: dep.optional,
-                        default_features: dep.default_features,
-                    })
-                    .collect(),
-                features: entry.features,
-            })
+            .map(|entry| self.summary(name, entry))
             .collect())
     }
 
-    fn fetch_source(&self, id: &PackageId, cas: &LocalCas) -> Result<Digest, Error> {
+    fn package(&self, id: &PackageId) -> Result<PackageSummary, Error> {
+        Ok(self.summary(&id.name, self.exact(id)?))
+    }
+
+    fn fetch_source(
+        &self,
+        id: &PackageId,
+        expected: &Digest,
+        cas: &LocalCas,
+    ) -> Result<Digest, Error> {
+        let entry = self.exact(id)?;
+        if entry.checksum != *expected {
+            return Err(Error::Checksum {
+                expected: *expected,
+                actual: entry.checksum,
+            });
+        }
+        let file = File::open(inside(&self.root, &entry.archive)?)?;
+        cas.put_reader_expect(file, expected)?;
+        Ok(entry.checksum)
+    }
+}
+
+impl LocalRegistry {
+    fn summary(&self, name: &PackageName, entry: Entry) -> PackageSummary {
+        PackageSummary {
+            id: PackageId {
+                name: name.clone(),
+                version: entry.version,
+                source: self.source.clone(),
+            },
+            checksum: entry.checksum,
+            dependencies: entry
+                .dependency
+                .into_iter()
+                .map(|dep| DependencySpec {
+                    name: dep.name,
+                    source: dep.source.unwrap_or_else(|| self.source.clone()),
+                    req: dep.req,
+                    cfg: dep.cfg,
+                    features: dep.features,
+                    optional: dep.optional,
+                    default_features: dep.default_features,
+                })
+                .collect(),
+            features: entry.features,
+            build: entry.build,
+        }
+    }
+
+    fn exact(&self, id: &PackageId) -> Result<Entry, Error> {
         if id.source == self.source {
             if let Some(entry) = self
                 .entries(&id.name)?
                 .into_iter()
                 .find(|entry| entry.version == id.version)
             {
-                let file = File::open(inside(&self.root, &entry.archive)?)?;
-                cas.put_reader_expect(file, &entry.checksum)?;
-                return Ok(entry.checksum);
+                return Ok(entry);
             }
         }
         Err(Error::MissingSource(id.clone()))
@@ -209,6 +238,7 @@ mod tests {
 version = "2.0.0"
 checksum = "{digest}"
 archive = "zlib.tar"
+build = {{ backend = "cmake", options = {{ shared = "ON" }} }}
 [[version.dependency]]
 name = "vendor/dep"
 req = "1"
@@ -247,6 +277,8 @@ archive = "zlib.tar"
         assert_eq!(&dependency.source, registry.source());
         assert!(!dependency.default_features);
         assert_eq!(&versions[1].features["extras"], &["dep"]);
+        assert_eq!(versions[1].build.options["shared"], "ON");
+        assert_eq!(versions[0].build, PackageBuild::default());
         assert!(
             registry
                 .versions(&"missing".parse().unwrap())
@@ -255,16 +287,26 @@ archive = "zlib.tar"
         );
         let cas = LocalCas::open(dir.path().join("cas")).unwrap();
         assert!(matches!(
-            registry.fetch_source(&versions[0].id, &cas),
+            registry.fetch_source(&versions[0].id, &digest, &cas),
             Err(Error::Cas(boba_cas::Error::DigestMismatch { .. }))
         ));
         assert!(!cas.contains(&digest));
         fs::write(root.join("zlib.tar"), bytes).unwrap();
         assert_eq!(
-            registry.fetch_source(&versions[0].id, &cas).unwrap(),
+            registry
+                .fetch_source(&versions[0].id, &digest, &cas)
+                .unwrap(),
             digest
         );
         assert_eq!(cas.read(&digest).unwrap(), bytes);
+        let mut yanked = versions[0].id.clone();
+        yanked.version = Version::new(3, 0, 0);
+        assert_eq!(registry.package(&yanked).unwrap().checksum, digest);
+        let other = Digest::of(b"nonmatching lock");
+        assert!(matches!(
+            registry.fetch_source(&yanked, &other, &cas),
+            Err(Error::Checksum { .. })
+        ));
         fs::write(&index, entries.replace("zlib.tar", "../outside.tar")).unwrap();
         assert!(matches!(
             registry.versions(&"vendor/zlib".parse().unwrap()),

@@ -81,7 +81,13 @@ pub(crate) fn identify_with(
         archive_names.push(format!("{prefix}ar"));
     }
     let archiver = sibling(&archive_names);
-    let runtime = runtime(&target, host, env, runner);
+    let runtime = if compiler_id.family == CompilerFamily::AppleClang && target.os == Os::Macos {
+        runner(compiler, &["-print-effective-triple"], env)
+            .ok()
+            .and_then(|triple| darwin_runtime(triple.trim()))
+    } else {
+        runtime(&target, host, env, runner)
+    };
     let cxx_stdlib = if compiler_id.family == CompilerFamily::Clang {
         env.var("CXXFLAGS")
             .into_iter()
@@ -105,6 +111,13 @@ pub(crate) fn identify_with(
         runtime,
         cxx_stdlib,
     }))
+}
+
+fn darwin_runtime(triple: &str) -> Option<CRuntime> {
+    let (_, version) = triple.split_once("-apple-macosx")?;
+    Some(CRuntime::Darwin {
+        min_os: numeric_version(version)?,
+    })
 }
 
 fn runtime(target: &Target, host: &Target, env: &ProbeEnv, runner: &Runner) -> Option<CRuntime> {
@@ -315,7 +328,13 @@ fn discover(
             continue;
         }
         match identify(&path, env) {
-            Ok(Some(toolchain)) if toolchain.compiler.family == family => found.push(toolchain),
+            Ok(Some(toolchain))
+                if toolchain.compiler.family == family
+                    || (family == CompilerFamily::Clang
+                        && toolchain.compiler.family == CompilerFamily::AppleClang) =>
+            {
+                found.push(toolchain)
+            }
             Ok(_) => {}
             Err(error) => {
                 first_error.get_or_insert(error);
@@ -437,6 +456,31 @@ pub(crate) mod tests {
         assert_eq!(result.compiler.version, Version::new(19, 1, 0));
         assert_eq!(result.runtime, Some(CRuntime::Musl));
         assert_eq!(result.cxx_stdlib, Some(CxxStdlib::Libcxx));
+    }
+
+    #[test]
+    fn apple_clang_uses_the_effective_macos_minimum_not_the_darwin_kernel_version() {
+        let runner = |_: &Path, args: &[&str], _: &ProbeEnv| match args {
+            ["--version"] => Ok("Apple clang version 17.0.0".into()),
+            ["-dumpmachine"] => Ok("arm64-apple-darwin25.1".into()),
+            ["-print-effective-triple"] => Ok("arm64-apple-macosx15.2.0".into()),
+            _ => panic!("unexpected probe {args:?}"),
+        };
+        let result = identify_with(
+            Path::new("clang"),
+            &ProbeEnv::default(),
+            &runner,
+            &Target::host(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            result.runtime,
+            Some(CRuntime::Darwin {
+                min_os: Version::new(15, 2, 0)
+            })
+        );
+        assert_eq!(darwin_runtime("arm64-apple-darwin25.1"), None);
     }
 
     #[test]

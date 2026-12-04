@@ -1,5 +1,94 @@
-use crate::Error;
+use std::{collections::BTreeMap, fs, io, path::Path};
 
-pub(crate) fn run() -> Result<(), Error> {
-    Err(Error::Unimplemented("fetch"))
+use boba_cas::LocalCas;
+use boba_core::{Digest, PackageId, SourceId, Target};
+use boba_lockfile::Lockfile;
+use boba_manifest::Manifest;
+use boba_registry::Registry;
+use boba_resolver::Registries;
+
+use crate::{Error, paths::CachePaths};
+
+use super::lock::{project_dir, registries};
+
+pub(crate) fn run(manifest_path: &Path, target: &Target, paths: &CachePaths) -> Result<(), Error> {
+    let project = LockedProject::open(manifest_path)?;
+    let packages = project.sources(target)?;
+    let cas = LocalCas::open(&paths.cas)?;
+    for (package, checksum) in packages {
+        project.fetch(&package, &checksum, &cas)?;
+    }
+    Ok(())
+}
+
+pub(super) struct LockedProject {
+    pub lock: Lockfile,
+    registries: Registries,
+}
+
+impl LockedProject {
+    pub fn open(manifest_path: &Path) -> Result<Self, Error> {
+        let dir = project_dir(manifest_path);
+        let path = dir.join("boba.lock");
+        let input = fs::read_to_string(&path).map_err(|source| {
+            if source.kind() == io::ErrorKind::NotFound {
+                Error::MissingLock(path.clone())
+            } else {
+                Error::Io {
+                    action: "read",
+                    path: path.clone(),
+                    source,
+                }
+            }
+        })?;
+        let lock = Lockfile::from_str(&input)?;
+        let registries = registries(&Manifest::from_path(manifest_path)?, dir)?;
+        Ok(Self { lock, registries })
+    }
+
+    pub fn sources(&self, target: &Target) -> Result<BTreeMap<PackageId, Digest>, Error> {
+        self.lock
+            .graph_for(target)?
+            .packages
+            .into_iter()
+            .filter(|package| !matches!(&package.source, SourceId::Path(path) if path == "."))
+            .map(|locked| {
+                let package = PackageId {
+                    name: locked.name.clone(),
+                    version: locked.version.clone(),
+                    source: locked.source.clone(),
+                };
+                match locked.checksum {
+                    Some(checksum) => Ok((package, checksum)),
+                    None => Err(Error::MissingSourceChecksum(package)),
+                }
+            })
+            .collect()
+    }
+
+    pub fn registry(&self, package: &PackageId) -> Result<&dyn Registry, Error> {
+        self.registries
+            .get(&package.source)
+            .map(Box::as_ref)
+            .ok_or_else(|| {
+                Error::RegistryConfig(format!("no registry adapter for {}", package.source))
+            })
+    }
+
+    pub fn fetch(
+        &self,
+        package: &PackageId,
+        checksum: &Digest,
+        cas: &LocalCas,
+    ) -> Result<(), Error> {
+        match cas.verify(checksum) {
+            Ok(()) => return Ok(()),
+            Err(boba_cas::Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.registry(package)?
+            .fetch_source(package, checksum, cas)?;
+        cas.verify(checksum)?;
+        Ok(())
+    }
 }
