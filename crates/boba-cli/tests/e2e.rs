@@ -545,6 +545,7 @@ fn meson_dylibs_load_from_the_installed_prefix() {
                 "message('Boba Meson host CPU: ' + host_machine.cpu_family())\n",
                 "if meson.is_cross_build()\n",
                 "  assert(not dependency('boba-host-only', method: 'pkg-config', required: false).found(), 'host pkg-config paths leaked')\n",
+                "  assert(dependency('boba-host-only', method: 'pkg-config', native: true).found())\n",
                 "endif\n",
                 "assert(get_option('objc_link_args') == ['-Wl,-dead_strip'], 'project linker defaults lost')\n",
                 "base = library('base', 'base.c', install: true)\n",
@@ -687,7 +688,7 @@ fixture = { url = "registry" }
         let pkg_config = root.join("pkg-config");
         fs::write(
             &pkg_config,
-            "#!/bin/sh\ncase \"$1\" in\n--version) echo 1.0;;\n*) test -n \"${PKG_CONFIG_PATH-}${PKG_CONFIG_LIBDIR-default-search-path}\" && echo 1.0;;\nesac\n",
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 1.0;;\n*) case \"${PKG_CONFIG_PATH-}:${PKG_CONFIG_LIBDIR-default-search-path}\" in\n*homebrew*|*default-search-path*) test \"$1\" != --modversion || echo 1.0;;\n*) exit 1;;\nesac;;\nesac\n",
         ).unwrap();
         fs::set_permissions(pkg_config, fs::Permissions::from_mode(0o755)).unwrap();
         let path = std::env::join_paths(
@@ -702,6 +703,8 @@ fixture = { url = "registry" }
                 .env_remove("CXX")
                 .env("PATH", path)
                 .env("PKG_CONFIG_PATH", "/opt/homebrew/share/pkgconfig")
+                .env("PKG_CONFIG_LIBDIR", "/opt/homebrew/lib/pkgconfig")
+                .env_remove("PKG_CONFIG_PATH_FOR_BUILD")
                 .args(["--cache-dir", "cache", "--target", "x86_64-macos", "build"]),
         );
         let key = output

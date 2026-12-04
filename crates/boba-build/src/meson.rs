@@ -56,17 +56,22 @@ impl BuildBackend for MesonBackend {
             ]);
         }
         run(ctx, "meson", "configure", args, |command| {
-            command.env("CC", &ctx.toolchain.cc).env(
-                "PKG_CONFIG_PATH",
-                std::env::join_paths(pkg_paths).map_err(io::Error::other)?,
-            );
+            command.env("CC", &ctx.toolchain.cc);
             if let Some(cxx) = &ctx.toolchain.cxx {
                 command.env("CXX", cxx);
             }
             if cross.is_some() {
-                command
-                    .env_remove("PKG_CONFIG_PATH")
-                    .env("PKG_CONFIG_LIBDIR", "");
+                command.env_remove("PKG_CONFIG_PATH");
+                if !ctx.env.vars.contains_key("PKG_CONFIG_PATH_FOR_BUILD") {
+                    if let Some(path) = ctx.env.vars.get("PKG_CONFIG_PATH") {
+                        command.env("PKG_CONFIG_PATH_FOR_BUILD", path);
+                    }
+                }
+            } else {
+                command.env(
+                    "PKG_CONFIG_PATH",
+                    std::env::join_paths(pkg_paths).map_err(io::Error::other)?,
+                );
             }
             if let Some((_, min_os)) = darwin {
                 command.env("MACOSX_DEPLOYMENT_TARGET", min_os.to_string());
@@ -146,6 +151,10 @@ fn linux_cross_file(ctx: &BuildContext, arch: &str) -> io::Result<String> {
 }
 
 fn pkg_config_libdir(ctx: &BuildContext) -> io::Result<String> {
+    // Meson ignores an empty list and would inherit the build machine's search path.
+    if ctx.dependency_prefixes.is_empty() {
+        return Ok("'/dev/null'".into());
+    }
     Ok(ctx
         .dependency_prefixes
         .iter()

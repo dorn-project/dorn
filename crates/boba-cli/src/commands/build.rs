@@ -228,13 +228,16 @@ fn record_backend_options(
     match (&target.os, backend) {
         (Os::Linux, "cmake" | "meson") => {
             options.insert("boba.elf-rpath".into(), "origin-v1".into());
+            if backend == "meson" && host != target {
+                options.insert("boba.meson-cross-pkg-config".into(), "1".into());
+            }
         }
         (Os::Macos, "cmake") => {
             let revision = if host == target { "2" } else { "3-cross" };
             options.insert("boba.darwin-backend-args".into(), revision.into());
         }
         (Os::Macos, "meson") => {
-            let revision = if host == target { "6" } else { "6-cross" };
+            let revision = if host == target { "6" } else { "7-cross" };
             options.insert("boba.darwin-backend-args".into(), revision.into());
         }
         (Os::Macos, "recipe") => {

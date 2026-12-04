@@ -502,7 +502,7 @@ pub(crate) mod tests {
         ));
         let meson = fs::read_to_string(ctx.build_dir.join("boba-cross.ini")).unwrap();
         assert!(meson.contains("cpu_family = 'aarch64'\n"));
-        assert!(meson.contains("needs_exe_wrapper = true\npkg_config_libdir = []"));
+        assert!(meson.contains("needs_exe_wrapper = true\npkg_config_libdir = ['/dev/null']"));
         ctx.toolchain.target = "aarch64-macos".parse().unwrap();
         assert!(matches!(
             CMakeBackend.configure(&ctx),
