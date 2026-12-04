@@ -142,6 +142,7 @@ dependencies = [
  "boba-cas",
  "boba-core",
  "serde",
+ "tempfile",
  "thiserror",
  "toml",
 ]

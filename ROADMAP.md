@@ -35,8 +35,8 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **T5** clang-cl | toolchain | F1 | Windows | **Ready.** Add a dedicated probe for MSVC-compatible targets. |
 | [x] **A1** ABI derivation | abi, toolchain | F1 | Any | Derive `AbiProfile` for known runtimes; test glibc, musl, CRT, and Darwin inputs. |
 | [x] **P1** Cache root | cli | F1 | Any | Compute platform roots and subpaths with CLI and environment overrides. |
-| [ ] **K1** Local cache | cache | F1 | Any | **Ready.** Implement `BinaryCache` index; test dependency-sensitive keys and atomic publication. |
-| [ ] **P2** Greedy planner | planner | F1 | Any | **Ready.** Project the graph, select default configs, compute dependency-ordered keys, and plan with a fake cache. |
+| [x] **K1** Local cache | cache | F1 | Any | Capture staging artifacts in CAS and publish canonical manifests in a no-clobber index. |
+| [x] **P2** Greedy planner | planner | F1 | Any | Project the target graph and select cache hits or source builds in dependency order. |
 | [ ] **B1** CMake | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
 | [ ] **B2** Meson | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
 | [ ] **B3** Source staging | build | F1 | Any | **Ready.** Stage verified CAS archives; reject traversal, unsafe links, and collisions. |

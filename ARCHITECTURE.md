@@ -58,6 +58,8 @@ ordered options, and sorted dependency keys in the `buildkey-v2` encoding.
 **Rationale:** The Merkle-style dependency keys propagate a changed input to its dependents.
 **Consequences:** Keys are computed dependency-first and ignore dependency enumeration order.
 Source IDs are encoded in canonical text, including portable relative paths for local sources.
+The greedy planner encodes the selected profile as `profile` and namespaces user option
+keys with `option.` in its build-key inputs, so user options cannot shadow the profile.
 
 ### ADR-4 — Accepted: separate version resolution from binary compatibility
 
@@ -172,7 +174,7 @@ ABI, build configuration, compile cost, and cache reuse.
 candidate locks using `Planner`, `CostModel`, and `BinaryCache`: the target and ABI, allowed
 configuration variants, dependency-aware build keys, cache lookups, and cost estimates
 are already represented by the contracts. The future dependency is resolver ← planner,
-not the reverse. Neither planning nor joint optimization is implemented yet.
+not the reverse. The greedy planner is implemented; joint optimization is not.
 
 ### ADR-16 — Accepted: declarative-first recipes
 
@@ -228,9 +230,9 @@ flowchart TD
 | `boba-cas` | Store and verify byte objects | Interpret sources or maintain indexes | Disk CAS and benchmarks |
 | `boba-registry` | Enumerate package versions and import source | Resolve or unpack sources | Memory and local v1 adapters; sparse HTTP stubbed |
 | `boba-resolver` | Turn dependency requirements into a lock | Plan ABI/build actions or install | Solver contract and universal PubGrub baseline |
-| `boba-planner` | Plan build or fetch actions for a locked target | Execute actions | Planner and cost contracts; greedy planner stub |
+| `boba-planner` | Plan build or fetch actions for a locked target | Execute actions | Deterministic dependency-first greedy planner |
 | `boba-recipe` | Parse declarative build recipes and project target overrides | Run builds or steps | Recipe v1 parser and target projection |
-| `boba-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys and artifact model; local index stubbed |
+| `boba-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys, artifact capture, and local CAS-backed index |
 | `boba-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering and benchmark; backends and executor not implemented |
 | `boba-install` | Materialize artifacts into a prefix | Build or select versions | Types and entry point; materialization stubbed |
 | `boba-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, toolchain listing, host ABI display, and cache-path configuration |
@@ -250,7 +252,7 @@ flowchart TD
 | `boba-planner` | `PlanRequest`, `BuildConfig`, `Plan`, `PlannedUnit`, `Action`, `Planner`, `GreedyPlanner`, `CostModel`, `Cost` |
 | `boba-recipe` | `Recipe`, `ResolvedRecipe`, `Library`, `Executable`, `Install`, `Step` |
 | `boba-cache` | `BuildKey`, `BuildKeyInput`, `ArtifactManifest`, `ArtifactFile`, `BinaryCache`, `LocalBinaryCache` |
-| `boba-build` | `BuildUnit`, `BuildGraph`, `BuildContext`, `BuildBackend` (the adapter trait) |
+| `boba-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering and benchmark; backends and executor not implemented |
 | `boba-install` | `InstallRequest`, `InstallReceipt`, `InstalledFile`, `LinkStrategy` |
 | `boba-cli` | Private clap `Cli`/`Command`; public `run() -> ExitCode` |
 
@@ -268,12 +270,12 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Target conditions | `CfgExpr` parses wrapped conditions and `eval(&Target)` returns a Boolean. | Closed grammar validates keys and values; evaluation never reads host state. Canonical `Display` supports stable serialized conditions. |
 | Registry | `Registry::versions(&PackageName)` yields `Result<Vec<PackageSummary>, Error>`; `fetch_source(&PackageId, &LocalCas)` yields `Result<Digest, Error>`. | `LocalRegistry` uses the v1 index and hides yanked entries from resolution, even if previously locked. Exact fetch can still read a yanked version. Fetch matches the full ID and calls `put_reader_expect`. Unknown names list no versions; sparse HTTP remains a stub. |
 | Resolver | `Solver::solve` takes a `ResolveRequest` (root ID, root dependencies, targets, prior lock, version policy) and a source-keyed `Registries` map; returns `Result<Lockfile, Error>`. | Per target, PubGrub constrains indexed versions with semver matching; conflicts include a target and derivation. Reuse earlier choices when possible, then apply version policy. Merged edges preserve matching declared cfgs or synthesize predicates for target subsets. Path and Git dependency adapters are not wired. |
-| Planner | `Planner::plan` takes the lock, target, ABI and allowed configs in `PlanRequest`, plus a `BinaryCache` and `CostModel`; returns a `Plan`. | `GreedyPlanner` is `Unimplemented`. Configs are keyed by `PackageKey`, first variant is default. `Cost` has no intrinsic ordering; future optimizers must document their scoring rule. |
+| Planner | `Planner::plan` takes the lock, target, ABI and allowed configs in `PlanRequest`, plus a `BinaryCache` and `CostModel`; returns a `Plan`. | `GreedyPlanner` projects the target, excludes the `path+.` consumer, and selects binary fetch on a cache hit or source build on a miss. Configs are keyed by `PackageKey`; use the first variant or `release` with no options. Packages without a locked checksum cannot be built. The greedy baseline does not score costs. |
 | Recipe | `Recipe::from_str` parses recipe v1 TOML; `for_target` yields a `ResolvedRecipe` for `boba-native`. | Reject unknown fields, unsafe relative paths, duplicate target names, and overrides to nonexistent targets. Matching overrides append lists; later macro definitions win in normalized condition order. Links may be external. Optional direct-argv steps require opt-in, declared inputs only, and no network; recipes declaring any step are non-hermetic in future cache metadata. No execution exists. |
 | ABI | `Toolchain::abi_profile` derives an `AbiProfile` for a build profile and optional C++ standard; `fingerprint` hashes it and `check` reports the first mismatch. | Unknown C runtimes are errors. GCC/Linux Clang default to libstdc++, target and compiler family set other defaults, and Clang respects an explicit standard-library override. libstdc++ sets the C++11 ABI flag; an MSVCRT profile uses the selected debug mode and preserves static linkage. |
 | Toolchain | `ProbeEnv::from_process` snapshots PATH directories and Unicode environment pairs. `detect` returns toolchains in probe order, then path order, and collects probe errors. | CC/CXX accept executable paths or names, not shell snippets. GCC/Clang drivers report their version and target, with sibling C++ and archive tools when present. Musl is identified from the triple; for host-matching Linux GNU targets, glibc version comes from getconf. Cross glibc sysroots need separate metadata; MSVC and Apple probes are stubs. |
 | Build | `BuildGraph::topological_order` yields dependency-first unit indexes. `BuildBackend` phases take `BuildContext` with source/build/stage paths, toolchain, ABI, options, and jobs. | Lowest ready index wins; invalid edges and cycles are distinct errors. `CMakeBackend`, `MesonBackend`, `AutotoolsBackend`, and `MsBuildBackend` return `Unimplemented` for all phases; no process scheduler exists. Backends will use target-appropriate generators and arguments without assuming POSIX shell or executable names. |
-| Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `BinaryCache::lookup` yields `Result<Option<ArtifactManifest>, Error>`; `store` maps the key to that manifest. | Miss is distinct from failure. An `ArtifactFile` describes a relative path, digest, executable flag and `needs_relocation`; bytes live in CAS. `LocalBinaryCache` returns `Unimplemented` for both operations. |
+| Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `ArtifactManifest::capture` ingests an install staging tree into CAS; `LocalBinaryCache` borrows the CAS for `lookup` and `store`. | The local cache writes canonical artifact manifest v1 TOML (`schema = 1`, files sorted by path) to CAS, then atomically publishes its digest under `binary-cache/index/<first 2 hex>/<remaining hex>`. Conflicting digests are errors; missing objects are misses. Lookup verifies the manifest; file bytes are verified when consumed. Capture rejects symlinks, stores slash-relative paths and executable flags, and conservatively marks binary magic or staging paths in pkg-config and CMake files for relocation. |
 | CAS | `LocalCas::open` takes an explicit root. `put_bytes`/`put_reader` return a digest; `put_reader_expect` requires a matching digest. `read` returns verified bytes; `verify` checks without buffering the object. | A mismatch rejects the input without publication. Existing objects are not overwritten; read or verify reports `Error::Corrupt` for stored bytes that do not match. Only CAS may write object paths. |
 | Lockfile | `Lockfile::from_str` parses v2 TOML; `to_string` validates and sorts target triples, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Every path-source entry is a root and omits its checksum; other sources require a checksum. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
 | Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; the `boba-native` enum value has no adapter. |

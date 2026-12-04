@@ -37,7 +37,7 @@ Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
 | `boba-registry`, `boba-resolver`, `boba-planner` | Source adapters, version selection, and build/fetch planning, respectively |
 | `boba-toolchain`, `boba-abi` | Toolchain discovery and ABI derivation; ABI encoding and compatibility, respectively |
 | `boba-build`, `boba-install` | Staged builds and user-prefix materialization, respectively |
-| `boba-cache`, `boba-cas` | Build keys/artifact indexes and immutable blob storage, respectively |
+| `boba-cache`, `boba-cas` | Build keys, artifact capture and indexes; immutable blob storage, respectively |
 | `boba-cli` | Dispatch, orchestration, and reporting |
 
 ## Parallel ownership
@@ -50,7 +50,8 @@ Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
    dependent-crate owners before editing.
 3. Update ARCHITECTURE.md for public `boba-core` type changes and encoding changes.
    Changing an encoding requires bumping its version and updating compatibility tests
-   and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v2, recipe v1.
+   and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v2, recipe v1,
+   artifact manifest v1.
 4. Mark the ROADMAP checkbox only after the behavior and checks are complete; record
    unverified platforms explicitly. Split unrelated work rather than absorbing its scope.
 

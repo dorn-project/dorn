@@ -4,17 +4,27 @@
 //! implement a resolver Solver here, using Planner and CostModel to score candidate locks.
 //! The resolver must not depend on this crate; this crate may depend on the resolver later.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use boba_abi::AbiProfile;
-use boba_cache::{BinaryCache, BuildKey};
-use boba_core::{PackageId, PackageKey, Target};
+use boba_cache::{BinaryCache, BuildKey, BuildKeyInput};
+use boba_core::{PackageId, PackageKey, SourceId, Target};
 use boba_lockfile::Lockfile;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("unimplemented: {0}")]
-    Unimplemented(&'static str),
+    #[error(transparent)]
+    Lock(#[from] boba_lockfile::Error),
+    #[error(transparent)]
+    Cache(#[from] boba_cache::Error),
+    #[error("plan target does not match ABI target")]
+    AbiTarget,
+    #[error("locked target graph contains a dependency cycle")]
+    Cycle,
+    #[error("cannot plan {0:?} without a locked source checksum")]
+    MissingChecksum(PackageId),
+    #[error("cannot build {0:?} because it depends on the consumer")]
+    ConsumerDependency(PackageId),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -77,12 +87,100 @@ pub struct GreedyPlanner;
 impl Planner for GreedyPlanner {
     fn plan(
         &self,
-        _req: &PlanRequest<'_>,
-        _cache: &dyn BinaryCache,
+        req: &PlanRequest<'_>,
+        cache: &dyn BinaryCache,
         _cost: &dyn CostModel,
     ) -> Result<Plan, Error> {
-        Err(Error::Unimplemented(
-            "greedy planner: default config, prefer cache hits",
-        ))
+        let graph = req.lock.graph_for(&req.target)?;
+        if req.target != req.abi.target {
+            return Err(Error::AbiTarget);
+        }
+        let count = graph.packages.len();
+        let mut dependencies = vec![Vec::new(); count];
+        let mut dependents = vec![Vec::new(); count];
+        for (from, to) in graph.edges {
+            dependencies[from].push(to);
+            dependents[to].push(from);
+        }
+        let mut pending: Vec<_> = dependencies.iter().map(Vec::len).collect();
+        let mut ready: BTreeSet<_> = (0..count).filter(|&index| pending[index] == 0).collect();
+        let mut order = Vec::with_capacity(count);
+        while let Some(index) = ready.pop_first() {
+            order.push(index);
+            for &dependent in &dependents[index] {
+                pending[dependent] -= 1;
+                if pending[dependent] == 0 {
+                    ready.insert(dependent);
+                }
+            }
+        }
+        if order.len() != count {
+            return Err(Error::Cycle);
+        }
+
+        let mut units: Vec<PlannedUnit> = Vec::new();
+        let mut unit_index = vec![None; count];
+        let abi_fingerprint = req.abi.fingerprint();
+        for index in order {
+            let locked = graph.packages[index];
+            if matches!(&locked.source, SourceId::Path(path) if path == ".") {
+                continue;
+            }
+            let package = PackageId {
+                name: locked.name.clone(),
+                version: locked.version.clone(),
+                source: locked.source.clone(),
+            };
+            let deps = dependencies[index]
+                .iter()
+                .map(|&dep| {
+                    unit_index[dep].ok_or_else(|| Error::ConsumerDependency(package.clone()))
+                })
+                .collect::<Result<Vec<usize>, _>>()?;
+            let config = req
+                .configs
+                .get(&package.key())
+                .and_then(|variants| variants.first())
+                .cloned()
+                .unwrap_or_else(|| BuildConfig {
+                    profile: "release".into(),
+                    options: BTreeMap::new(),
+                });
+            let mut options: BTreeMap<_, _> = config
+                .options
+                .iter()
+                .map(|(name, value)| (format!("option.{name}"), value.clone()))
+                .collect();
+            options.insert("profile".into(), config.profile.clone());
+            let key = BuildKey::compute(&BuildKeyInput {
+                package: package.clone(),
+                source_checksum: locked
+                    .checksum
+                    .ok_or_else(|| Error::MissingChecksum(package.clone()))?,
+                abi_fingerprint,
+                options,
+                dependency_keys: deps.iter().map(|&dep| units[dep].key).collect(),
+            });
+            let action = if cache.lookup(&key)?.is_some() {
+                Action::FetchBinary { key }
+            } else {
+                Action::BuildFromSource { key }
+            };
+            unit_index[index] = Some(units.len());
+            units.push(PlannedUnit {
+                package,
+                config,
+                key,
+                action,
+                deps,
+            });
+        }
+        Ok(Plan {
+            target: req.target.clone(),
+            units,
+        })
     }
 }
+
+#[cfg(test)]
+mod tests;
