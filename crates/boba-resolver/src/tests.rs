@@ -180,7 +180,7 @@ fn solves_cross_registry_diamond_and_respects_version_policies() {
     }
     let mut registries = Registries::new();
     registries.insert(base, Box::new(main));
-    registries.insert(leaf.source, Box::new(foreign));
+    registries.insert(leaf.source.clone(), Box::new(foreign));
     let mut req = request(vec![dep("top", "*")]);
     let solver: &dyn Solver = &PubGrubSolver;
     let lock = solver.solve(&req, &registries).unwrap();
@@ -210,6 +210,18 @@ fn solves_cross_registry_diamond_and_respects_version_policies() {
             .to_string()
             .unwrap(),
         lock.to_string().unwrap()
+    );
+    req.policy = VersionPolicy::PreferVersions(
+        [(
+            dep_key(&leaf),
+            [version("1.0.0"), version("1.1.0"), version("9.0.0")].into(),
+        )]
+        .into(),
+    );
+    let lock = solver.solve(&req, &registries).unwrap();
+    assert_eq!(
+        graph_version(&lock, &req.roots[0].targets[0], "leaf"),
+        Some(version("1.1.0"))
     );
 }
 

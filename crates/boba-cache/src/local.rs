@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, Metadata},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -7,7 +7,7 @@ use std::{
 
 use boba_abi::{AbiProfile, CRuntime};
 use boba_cas::LocalCas;
-use boba_core::{Digest, SourceId};
+use boba_core::{Digest, PackageId, PackageKey, SourceId, Version};
 use serde::{Deserialize, Serialize};
 
 use crate::{ArtifactFile, ArtifactManifest, BinaryCache, BuildKey, BuildKeyInput, Error};
@@ -98,13 +98,45 @@ impl LocalBinaryCache<'_> {
     }
 
     pub fn record_abi(&self, input: &BuildKeyInput, abi: &AbiProfile) -> Result<(), Error> {
+        let key = BuildKey::compute(input).hex();
         let dir = self.candidates(input);
         fs::create_dir_all(&dir)?;
         let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
         temp.write_all(toml::to_string(abi)?.as_bytes())?;
-        temp.persist(dir.join(BuildKey::compute(input).hex()))
-            .map_err(|err| err.error)?;
+        temp.persist(dir.join(&key)).map_err(|err| err.error)?;
+        let dir = self.root.join("versions-v1");
+        fs::create_dir_all(&dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+        temp.write_all(toml::to_string(&input.package)?.as_bytes())?;
+        temp.persist(dir.join(key)).map_err(|err| err.error)?;
         Ok(())
+    }
+
+    pub fn cached_versions(&self) -> Result<BTreeMap<PackageKey, BTreeSet<Version>>, Error> {
+        let mut versions = BTreeMap::<_, BTreeSet<_>>::new();
+        let entries = match fs::read_dir(self.root.join("versions-v1")) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(versions),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let Some(key) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse().ok())
+            else {
+                continue;
+            };
+            if entry.file_type()?.is_file() && self.lookup(&key)?.is_some() {
+                let package: PackageId = toml::from_str(&fs::read_to_string(entry.path())?)?;
+                versions
+                    .entry(package.key())
+                    .or_default()
+                    .insert(package.version);
+            }
+        }
+        Ok(versions)
     }
 
     pub(super) fn publish(&self, key: &BuildKey, digest: Digest) -> Result<(), Error> {

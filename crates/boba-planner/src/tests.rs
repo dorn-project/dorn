@@ -28,8 +28,8 @@ impl BinaryCache for Cache {
 }
 
 impl CostModel for Cache {
-    fn estimate(&self, _: &PlannedUnit, _: bool) -> Cost {
-        unreachable!()
+    fn compile_cost(&self, _: &PlannedUnit) -> u64 {
+        1
     }
 }
 
@@ -97,6 +97,39 @@ fn request<'a>(lock: &'a Lockfile, abi: &AbiProfile) -> PlanRequest<'a> {
         target: abi.target.clone(),
         configs: BTreeMap::new(),
     }
+}
+
+#[test]
+fn joint_planner_prefers_hits_and_breaks_ties_independently_of_input_order() {
+    let (lock, abi) = fixture();
+    let mut alternative = lock.clone();
+    alternative.packages[2].checksum = Some(Digest::of(b"new archive"));
+    let (first, second) = (request(&lock, &abi), request(&alternative, &abi));
+    let mut cache = Cache::default();
+    let plan = GreedyPlanner.plan(&second, &cache, &cache).unwrap();
+    cache.entries.insert(plan.units[0].key);
+    assert_eq!(
+        JointPlanner
+            .choose([first, second], &cache, &cache)
+            .unwrap(),
+        Some(&alternative)
+    );
+    cache.entries.clear();
+    let choose = |a, b| {
+        JointPlanner
+            .choose([request(a, &abi), request(b, &abi)], &cache, &cache)
+            .unwrap()
+    };
+    assert_eq!(choose(&lock, &alternative), choose(&alternative, &lock));
+    assert_eq!(JointPlanner.choose([], &cache, &cache).unwrap(), None);
+    let broken = Cache {
+        fail: true,
+        ..Cache::default()
+    };
+    assert!(matches!(
+        JointPlanner.choose([request(&lock, &abi)], &broken, &cache),
+        Err(Error::Cache(boba_cache::Error::Schema(0)))
+    ));
 }
 
 #[test]
@@ -235,6 +268,7 @@ fn planner_uses_highest_compatible_darwin_minimum_but_prefers_exact() {
     };
     let req = request(&lock, &abi);
     let costs = Cache::default();
+    assert!(cache.cached_versions().unwrap().is_empty());
     let plan = GreedyPlanner.plan(&req, &cache, &costs).unwrap();
     let original = &plan.units[0];
     let mut keys = Vec::new();
@@ -253,6 +287,14 @@ fn planner_uses_highest_compatible_darwin_minimum_but_prefers_exact() {
         keys.push(key);
     }
     let relaxed = GreedyPlanner.plan(&req, &cache, &costs).unwrap();
+    assert_eq!(
+        cache.cached_versions().unwrap(),
+        [(
+            original.package.key(),
+            [original.package.version.clone()].into()
+        )]
+        .into()
+    );
     assert_eq!(
         relaxed.units[0].action,
         Action::FetchBinary { key: keys[2] }

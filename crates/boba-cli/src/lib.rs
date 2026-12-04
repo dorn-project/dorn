@@ -98,6 +98,9 @@ enum Command {
         /// Fail if the lockfile is missing or would need to change.
         #[arg(long)]
         locked: bool,
+        /// Compare newest and cache-preferred resolutions for the selected target.
+        #[arg(long)]
+        prefer_cached: bool,
     },
     /// Fetch locked package sources.
     Fetch,
@@ -215,11 +218,15 @@ pub fn run() -> ExitCode {
             cli.target.as_ref().unwrap_or(&host),
             timestamp,
         ),
-        Command::Lock { locked } => commands::lock::run(
+        Command::Lock {
+            locked,
+            prefer_cached,
+        } => commands::lock::run(
             &manifest_path(),
             locked,
             cache_paths().as_ref(),
             cli.offline,
+            prefer_cached.then(|| cli.target.as_ref().unwrap_or(&host)),
         ),
         Command::Fetch => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::fetch::run(

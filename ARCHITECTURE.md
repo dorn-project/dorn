@@ -207,15 +207,26 @@ Locks record the enabled features per package and target. The planner adds
 
 ### ADR-15 — Accepted: planning and joint optimization
 
-**Decision:** Use two phases, `Solver` then `Planner`. `boba-planner` defines `Plan` for build
-and fetch actions and `CostModel` for estimated build time and download bytes.
+**Decision:** Use two phases, `Solver` then `Planner`. The CLI owns the coupling;
+neither the planner nor the resolver depends on the other.
 **Rationale:** Keep the baseline independent while allowing later tradeoffs across versions,
 ABI, build configuration, compile cost, and cache reuse.
-**Consequences:** A future `boba_resolver::Solver` implementation in `boba-planner` can score
-candidate locks using `Planner`, `CostModel`, and `BinaryCache`: the target and ABI, allowed
-configuration variants, dependency-aware build keys, cache lookups, and cost estimates
-are already represented by the contracts. The future dependency is resolver ← planner,
-not the reverse. The greedy planner is implemented; joint optimization is not.
+**Consequences:** `boba lock --prefer-cached` asks PubGrub for its newest-version
+resolution and one that prefers the highest eligible cached version of each
+source-aware package. The local `binary-cache/versions-v1` index records build keys
+with their package identities after a source build; older entries and remote-only
+artifacts without this metadata provide no version hints. Hints do not override
+constraints or guarantee a cache hit.
+
+`JointPlanner` runs `GreedyPlanner` on each candidate and compares `Cost`
+lexicographically, lowest first: count of cache-miss builds, summed estimated
+compile cost, count of ABI-relaxed hits, then the sorted build-key byte sequences.
+Equal costs use canonical lockfile bytes as the final tie-break. The CLI scores
+release builds for `--target` (host by default), with one compile-cost unit per
+source build and only local cache lookups. It writes the winning universal lock;
+it does not build anything or search all possible resolutions. Without the flag,
+locking still prefers existing locked versions when possible, or the newest
+eligible versions for a fresh lock.
 
 ### ADR-16 — Accepted: declarative-first recipes
 
@@ -312,7 +323,7 @@ flowchart TD
 | `boba-cas` | `LocalCas` |
 | `boba-registry` | `Registry`, `MemoryRegistry`, `LocalRegistry`, `SparseHttpRegistry` |
 | `boba-resolver` | `ResolveRequest`, `Registries`, `VersionPolicy`, `Solver`, `PubGrubSolver` |
-| `boba-planner` | `PlanRequest`, `BuildConfig`, `Plan`, `PlannedUnit`, `Action`, `Planner`, `GreedyPlanner`, `CostModel`, `Cost` |
+| `boba-planner` | `PlanRequest`, `BuildConfig`, `Plan`, `PlannedUnit`, `Action`, `Planner`, `GreedyPlanner`, `JointPlanner`, `CostModel`, `Cost` |
 | `boba-recipe` | `Recipe`, `ResolvedRecipe`, `Library`, `Executable`, `Install`, `Step` |
 | `boba-cache` | `BuildKey`, `BuildKeyInput`, `ArtifactManifest`, `ArtifactFile`, `BinaryCache`, `LocalBinaryCache` |
 | `boba-build` | `BuildUnit`, `BuildGraph`, `BuildContext`, `BuildBackend` (the adapter trait) |
@@ -351,7 +362,7 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Command | Purpose |
 | --- | --- |
 | `init` | Write a project manifest without overwriting one. |
-| `lock` | Resolve the workspace or project; `--locked` checks without replacing the lockfile. |
+| `lock` | Resolve the workspace or project; `--prefer-cached` scores cache-aware candidates, and `--locked` checks without replacing the lockfile. |
 | `fetch` | Fetch verified archives for the selected locked target. |
 | `sbom` | Export the locked graph as CycloneDX 1.5 JSON. |
 | `publish` | Pack and publish to a local registry. |
@@ -595,4 +606,3 @@ remote cache reuse does not solve that problem.
 - What namespace ownership and verification policies should registries adopt?
 - What public index will replace `DEFAULT_REGISTRY_URL`, currently the reserved
   placeholder `https://index.boba.invalid/`?
-- How should an optimizer compare `Cost`: documented lexicographic or weighted scoring?

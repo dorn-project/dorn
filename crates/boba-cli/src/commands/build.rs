@@ -11,11 +11,11 @@ use boba_build::{
 };
 use boba_cache::{BinaryCache, LocalBinaryCache, RemoteBinaryCache};
 use boba_cas::LocalCas;
-use boba_core::Target;
+use boba_core::{PackageSummary, Target};
 use boba_planner::{
-    Action, BuildConfig, Cost, CostModel, GreedyPlanner, PlanRequest, PlannedUnit, Planner,
+    Action, BuildConfig, CostModel, GreedyPlanner, PlanRequest, PlannedUnit, Planner,
 };
-use boba_toolchain::ProbeEnv;
+use boba_toolchain::{ProbeEnv, Toolchain};
 
 use crate::{Error, paths::CachePaths};
 
@@ -128,18 +128,7 @@ pub(super) fn build(
         return Ok(Vec::new());
     }
     let env = ProbeEnv::from_process();
-    let (candidates, errors) = boba_toolchain::detect(&env);
-    let toolchain = candidates
-        .into_iter()
-        .find(|toolchain| toolchain.target == target)
-        .ok_or_else(|| Error::NoToolchain {
-            target: target.clone(),
-            details: errors
-                .into_iter()
-                .filter(|err| !matches!(err, boba_toolchain::Error::Unimplemented(_)))
-                .map(|err| format!("; {err}"))
-                .collect(),
-        })?;
+    let toolchain = toolchain(&env, &target)?;
     let abi = toolchain.abi_profile(profile, None)?;
     let mut configs = std::collections::BTreeMap::new();
     let mut backends = std::collections::BTreeMap::<_, &dyn BuildBackend>::new();
@@ -165,22 +154,7 @@ pub(super) fn build(
             }
         };
         backends.insert(package.clone(), backend);
-        let mut options = summary.build.options;
-        options.remove("boba.language");
-        if let Some(language) = summary.language {
-            options.insert("boba.language".into(), language);
-        }
-        options.insert("boba.backend".into(), summary.build.backend);
-        if matches!(backend.name(), "cmake" | "meson") && target.os == boba_core::Os::Linux {
-            options.insert("boba.elf-rpath".into(), "origin-v1".into());
-        }
-        configs.insert(
-            package.key(),
-            vec![BuildConfig {
-                profile: profile.into(),
-                options,
-            }],
-        );
+        configs.insert(package.key(), vec![build_config(summary, &target, profile)]);
     }
     let remote = project
         .cache
@@ -202,7 +176,7 @@ pub(super) fn build(
                 configs,
             },
             lookup,
-            &NoCosts,
+            &UnitCompileCost,
         )
         .map_err(Box::new)?;
     for unit in &plan.units {
@@ -229,13 +203,43 @@ pub(super) fn build(
     Ok(plan.units)
 }
 
-struct NoCosts;
+pub(super) fn toolchain(env: &ProbeEnv, target: &Target) -> Result<Toolchain, Error> {
+    let (candidates, errors) = boba_toolchain::detect(env);
+    candidates
+        .into_iter()
+        .find(|toolchain| &toolchain.target == target)
+        .ok_or_else(|| Error::NoToolchain {
+            target: target.clone(),
+            details: errors
+                .into_iter()
+                .filter(|err| !matches!(err, boba_toolchain::Error::Unimplemented(_)))
+                .map(|err| format!("; {err}"))
+                .collect(),
+        })
+}
 
-impl CostModel for NoCosts {
-    fn estimate(&self, _: &PlannedUnit, _: bool) -> Cost {
-        Cost {
-            build_seconds: 0.0,
-            download_bytes: 0,
-        }
+pub(super) fn build_config(summary: PackageSummary, target: &Target, profile: &str) -> BuildConfig {
+    let mut options = summary.build.options;
+    options.remove("boba.language");
+    if let Some(language) = summary.language {
+        options.insert("boba.language".into(), language);
+    }
+    if matches!(summary.build.backend.as_str(), "cmake" | "meson")
+        && target.os == boba_core::Os::Linux
+    {
+        options.insert("boba.elf-rpath".into(), "origin-v1".into());
+    }
+    options.insert("boba.backend".into(), summary.build.backend);
+    BuildConfig {
+        profile: profile.into(),
+        options,
+    }
+}
+
+pub(super) struct UnitCompileCost;
+
+impl CostModel for UnitCompileCost {
+    fn compile_cost(&self, _: &PlannedUnit) -> u64 {
+        1
     }
 }

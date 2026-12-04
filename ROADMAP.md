@@ -76,7 +76,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |
 | [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |
-| [ ] **P3** Joint solver | planner | R1, P2, K1 | Any | Compare `Cost` and score locks by ABI, config, compile cost, and cache reuse; planner may depend on resolver. |
+| [x] **P3** Joint solver | planner, cli | R1, P2, K1 | Any | `lock --prefer-cached` compares two resolver policies with deterministic greedy-plan costs; coupling lives in the CLI. |
 
 ### Phase 3 — Cross-platform workflows and ecosystem
 
