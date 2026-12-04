@@ -73,7 +73,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; Linux libogg consumer verified, macOS unverified. |
-| [ ] **B6** MSBuild | build | B4, T4 | Windows | Verify configurations on x86-64 and ARM64. |
+| [ ] **B6** MSBuild | build | B4, T4 | Windows | Deferred: project builds have no standard install target. Define explicit artifact/header staging and verify x64 and ARM64 configurations. |
 | [ ] **N6** Recipe steps | build, cache | N2 | Any | Declared argv steps run with filtered environment and non-hermetic metadata; isolate filesystem and network access. |
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |

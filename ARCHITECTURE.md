@@ -249,6 +249,8 @@ Receipts record installed digests for future verification and to limit uninstall
 that still match.
 Windows shared builds stage DLLs in `bin/` and import libraries in `lib/`.
 `boba install` prints the prefix's `bin/` directory to add to PATH when it installs DLLs.
+MSBuild is deferred: a solution or project build does not specify what to stage under
+the install prefix, so a compiler invocation alone cannot satisfy the backend contract.
 
 ### ADR-18 — Accepted: set ELF RUNPATH at build time
 
