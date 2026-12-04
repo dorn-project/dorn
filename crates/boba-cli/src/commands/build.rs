@@ -219,13 +219,19 @@ fn record_sdk_options(options: &mut BTreeMap<String, String>, os: &Os, sdk: Opti
     }
 }
 
-fn record_backend_options(options: &mut BTreeMap<String, String>, backend: &str, os: &Os) {
-    match (os, backend) {
+fn record_backend_options(
+    options: &mut BTreeMap<String, String>,
+    backend: &str,
+    host: &Target,
+    target: &Target,
+) {
+    match (&target.os, backend) {
         (Os::Linux, "cmake" | "meson") => {
             options.insert("boba.elf-rpath".into(), "origin-v1".into());
         }
         (Os::Macos, "cmake") => {
-            options.insert("boba.darwin-backend-args".into(), "2".into());
+            let revision = if host == target { "2" } else { "3-cross" };
+            options.insert("boba.darwin-backend-args".into(), revision.into());
         }
         (Os::Macos, "meson") => {
             options.insert("boba.darwin-backend-args".into(), "4".into());
@@ -262,7 +268,12 @@ pub(super) fn build_config(
     if let Some(language) = summary.language {
         options.insert("boba.language".into(), language);
     }
-    record_backend_options(&mut options, &summary.build.backend, &toolchain.target.os);
+    record_backend_options(
+        &mut options,
+        &summary.build.backend,
+        &Target::host(),
+        &toolchain.target,
+    );
     record_sdk_options(
         &mut options,
         &toolchain.target.os,
@@ -305,7 +316,8 @@ mod tests {
                 dependency_keys: Vec::new(),
             };
             let stale_key = BuildKey::compute(&input);
-            record_backend_options(&mut input.options, backend, &Os::Macos);
+            let target = "aarch64-macos".parse().unwrap();
+            record_backend_options(&mut input.options, backend, &target, &target);
             assert_ne!(BuildKey::compute(&input), stale_key);
         }
     }

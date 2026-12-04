@@ -20,14 +20,19 @@ impl BuildBackend for CMakeBackend {
 
     fn configure(&self, ctx: &BuildContext) -> Result<(), Error> {
         let mut args = configure_args(ctx, |name| resolve_sdk(&ctx.env, name))?;
-        if let Some(arch) = ctx
-            .cross_arch()?
-            .filter(|_| ctx.toolchain.target.os == Os::Linux)
-        {
-            fs::create_dir_all(&ctx.build_dir)?;
-            let file = ctx.build_dir.join("boba-toolchain.cmake");
-            fs::write(&file, toolchain_file(ctx, arch))?;
-            args.push(define("CMAKE_TOOLCHAIN_FILE", file));
+        if let Some(arch) = ctx.cross_arch()? {
+            if ctx.toolchain.target.os == Os::Linux {
+                fs::create_dir_all(&ctx.build_dir)?;
+                let file = ctx.build_dir.join("boba-toolchain.cmake");
+                fs::write(&file, toolchain_file(ctx, arch))?;
+                args.push(define("CMAKE_TOOLCHAIN_FILE", file));
+            } else {
+                args.extend([
+                    define("CMAKE_SYSTEM_NAME", "Darwin"),
+                    define("CMAKE_SYSTEM_PROCESSOR", arch),
+                    define("CMAKE_CROSSCOMPILING_EMULATOR", ""),
+                ]);
+            }
         }
         run(ctx, "cmake", "configure", args, |_| Ok(()))
     }

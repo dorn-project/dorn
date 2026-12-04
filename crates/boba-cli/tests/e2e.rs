@@ -371,6 +371,20 @@ fn zlib_macos_targets_build_distinct_architectures() {
             .find(|entry| entry.file_name().to_string_lossy().starts_with(short_key))
             .unwrap();
         let library = build.path().join("install/lib/libz.dylib");
+        let platform = fs::read_dir(build.path().join("build/CMakeFiles"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .find_map(|entry| fs::read_to_string(entry.path().join("CMakeSystem.cmake")).ok())
+            .unwrap();
+        let cross = if arch == "x86_64" { "TRUE" } else { "FALSE" };
+        assert!(
+            platform.contains(&format!("set(CMAKE_CROSSCOMPILING \"{cross}\")")),
+            "{platform}"
+        );
+        assert!(
+            platform.contains(&format!("set(CMAKE_SYSTEM_PROCESSOR \"{arch}\")")),
+            "{platform}"
+        );
         let actual = command_output(Command::new("lipo").arg("-archs").arg(library));
         assert_eq!(actual.trim(), arch);
         let key = build.file_name();
