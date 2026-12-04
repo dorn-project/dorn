@@ -638,6 +638,10 @@ mod tests {
             permissions.set_mode(0o600);
         }
         #[cfg(not(unix))]
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "The test must write to the CAS blob on platforms without Unix mode bits"
+        )]
         permissions.set_readonly(false);
         fs::set_permissions(&fake_path, permissions).unwrap();
         fs::write(&fake_path, b"corrupt").unwrap();
