@@ -1,7 +1,7 @@
 use boba_abi::{CRuntime, CompilerFamily, CompilerId, CxxStdlib};
 use boba_cache::ArtifactManifest;
-use boba_core::{Digest, Version};
-use boba_lockfile::{FORMAT_VERSION, LockedDependency, LockedPackage};
+use boba_core::{Digest, SourceId, Version};
+use boba_lockfile::{FORMAT_VERSION, LockedDependency, LockedPackage, LockedRoot};
 
 use super::*;
 
@@ -48,6 +48,7 @@ fn fixture() -> (Lockfile, AbiProfile) {
         version: version.clone(),
         source: registry.clone(),
         checksum: Some(Digest::of(name.as_bytes())),
+        features: BTreeMap::new(),
         dependencies,
     };
     let root = LockedPackage {
@@ -58,6 +59,10 @@ fn fixture() -> (Lockfile, AbiProfile) {
     let lock = Lockfile {
         version: FORMAT_VERSION,
         targets: vec![target.clone()],
+        roots: vec![LockedRoot {
+            source: root.source.clone(),
+            targets: vec![target.clone()],
+        }],
         packages: vec![
             package("alpha", vec![dependency("zeta")]),
             root,
@@ -172,6 +177,7 @@ fn empty_and_invalid_graphs_are_distinct_from_cache_errors() {
         Err(Error::Cycle)
     ));
     lock.packages.clear();
+    lock.roots.clear();
     assert!(
         GreedyPlanner
             .plan(&request(&lock, &abi), &cache, &cache)
@@ -184,4 +190,22 @@ fn empty_and_invalid_graphs_are_distinct_from_cache_errors() {
         GreedyPlanner.plan(&request(&lock, &abi), &cache, &cache),
         Err(Error::Lock(_))
     ));
+}
+
+#[test]
+fn resolved_features_change_build_keys_and_backend_config() {
+    let (mut lock, abi) = fixture();
+    let cache = Cache::default();
+    let before = GreedyPlanner
+        .plan(&request(&lock, &abi), &cache, &cache)
+        .unwrap();
+    lock.packages[2]
+        .features
+        .insert("fast-mode".into(), lock.targets.clone());
+    let after = GreedyPlanner
+        .plan(&request(&lock, &abi), &cache, &cache)
+        .unwrap();
+    assert_eq!(after.units[0].config.options["feature.fast-mode"], "ON");
+    assert_ne!(before.units[0].key, after.units[0].key);
+    assert_ne!(before.units[1].key, after.units[1].key);
 }

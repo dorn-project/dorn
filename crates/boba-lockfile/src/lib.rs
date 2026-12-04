@@ -1,14 +1,21 @@
 //! Reads and writes reproducible dependency snapshots. Does not choose or fetch packages.
 
-use std::{collections::BTreeMap, str::FromStr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    str::FromStr,
+};
 
 use boba_core::{Digest, PackageName, SourceId, Target, Version, cfg::CfgExpr};
 use serde::{Deserialize, Serialize};
 
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid or duplicate lock root {0}")]
+    InvalidRoot(SourceId),
+    #[error("locked feature {0:?} uses an uncovered target")]
+    FeatureTarget(String),
     #[error("invalid lockfile: {0}")]
     Parse(#[from] toml::de::Error),
     #[error("could not encode lockfile: {0}")]
@@ -34,8 +41,17 @@ pub enum Error {
 pub struct Lockfile {
     pub version: u32,
     pub targets: Vec<Target>,
+    #[serde(default)]
+    pub roots: Vec<LockedRoot>,
     #[serde(rename = "package", default, skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<LockedPackage>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LockedRoot {
+    pub source: SourceId,
+    pub targets: Vec<Target>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -46,6 +62,8 @@ pub struct LockedPackage {
     pub source: SourceId,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checksum: Option<Digest>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<String, Vec<Target>>,
     #[serde(rename = "dependency", default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<LockedDependency>,
 }
@@ -121,7 +139,7 @@ impl Lockfile {
         ))
     }
 
-    /// Project the lock onto a covered target, starting from every path-source package.
+    /// Project the lock onto a covered target from its declared roots.
     pub fn graph_for(&self, target: &Target) -> Result<TargetGraph<'_>, Error> {
         let adjacency = self.adjacency()?;
         if !self.targets.contains(target) {
@@ -131,7 +149,11 @@ impl Lockfile {
             .packages
             .iter()
             .enumerate()
-            .filter(|(_, package)| matches!(package.source, SourceId::Path(_)))
+            .filter(|(_, package)| {
+                self.roots
+                    .iter()
+                    .any(|root| root.source == package.source && root.targets.contains(target))
+            })
             .map(|(index, _)| index)
             .collect();
         let mut visited = vec![false; self.packages.len()];
@@ -175,6 +197,11 @@ impl Lockfile {
     fn canonicalize(&mut self) {
         self.targets.sort_by_cached_key(ToString::to_string);
         self.targets.dedup();
+        self.roots.sort_by(|a, b| a.source.cmp(&b.source));
+        for root in &mut self.roots {
+            root.targets.sort_by_cached_key(ToString::to_string);
+            root.targets.dedup();
+        }
         self.packages.sort_by_cached_key(|package| {
             (
                 package.name.clone(),
@@ -183,6 +210,10 @@ impl Lockfile {
             )
         });
         for package in &mut self.packages {
+            for targets in package.features.values_mut() {
+                targets.sort_by_cached_key(ToString::to_string);
+                targets.dedup();
+            }
             package.dependencies.sort_by_cached_key(|edge| {
                 (
                     edge.name.clone(),
@@ -203,11 +234,36 @@ impl Lockfile {
         }
         let mut index = BTreeMap::new();
         for (position, package) in self.packages.iter().enumerate() {
+            for (feature, targets) in &package.features {
+                if targets.is_empty() || targets.iter().any(|target| !self.targets.contains(target))
+                {
+                    return Err(Error::FeatureTarget(feature.clone()));
+                }
+            }
             if package.checksum.is_none() != matches!(package.source, SourceId::Path(_)) {
                 return Err(Error::InvalidChecksum(describe(package.identity())));
             }
             if index.insert(package.identity(), position).is_some() {
                 return Err(Error::DuplicatePackage(describe(package.identity())));
+            }
+        }
+        let mut roots = BTreeSet::new();
+        for root in &self.roots {
+            if !matches!(root.source, SourceId::Path(_))
+                || !roots.insert(&root.source)
+                || root.targets.is_empty()
+                || root
+                    .targets
+                    .iter()
+                    .any(|target| !self.targets.contains(target))
+                || self
+                    .packages
+                    .iter()
+                    .filter(|package| package.source == root.source)
+                    .count()
+                    != 1
+            {
+                return Err(Error::InvalidRoot(root.source.clone()));
             }
         }
         self.packages
@@ -242,6 +298,7 @@ mod tests {
             version: version.parse().unwrap(),
             source,
             checksum,
+            features: BTreeMap::new(),
             dependencies: Vec::new(),
         }
     }
@@ -274,11 +331,16 @@ mod tests {
             edge(&posix, Some("cfg(unix)")),
         ];
         windows.dependencies.push(edge(&extra, None));
+        let targets: Vec<Target> = ["x86_64-linux-gnu", "x86_64-windows-msvc", "aarch64-macos"]
+            .map(|value| value.parse().unwrap())
+            .into();
         Lockfile {
             version: FORMAT_VERSION,
-            targets: ["x86_64-linux-gnu", "x86_64-windows-msvc", "aarch64-macos"]
-                .map(|value| value.parse().unwrap())
-                .to_vec(),
+            roots: vec![LockedRoot {
+                source: root.source.clone(),
+                targets: targets.clone(),
+            }],
+            targets,
             packages: vec![windows, extra, root, other_source, posix],
         }
     }
@@ -349,10 +411,29 @@ mod tests {
     }
 
     #[test]
+    fn path_sources_not_declared_as_roots_do_not_seed_the_graph() {
+        let mut lock = universal_lock();
+        let unused = SourceId::path("not-a-root").unwrap();
+        lock.packages
+            .push(package("unused", "1.0.0", unused.clone()));
+        let target = lock.targets[0].clone();
+        assert!(
+            lock.graph_for(&target)
+                .unwrap()
+                .packages
+                .iter()
+                .all(|pkg| pkg.source != unused)
+        );
+        lock.roots.push(lock.roots[0].clone());
+        assert!(matches!(lock.to_string(), Err(Error::InvalidRoot(_))));
+    }
+
+    #[test]
     fn handles_empty_locks_and_rejects_unknown_version() {
         let empty = Lockfile {
             version: FORMAT_VERSION,
             targets: vec!["aarch64-macos".parse().unwrap()],
+            roots: Vec::new(),
             packages: Vec::new(),
         };
         assert_eq!(

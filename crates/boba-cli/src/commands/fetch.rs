@@ -1,15 +1,14 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 use boba_cas::LocalCas;
-use boba_core::{Digest, PackageId, SourceId, Target};
+use boba_core::{Digest, PackageId, Target};
 use boba_lockfile::Lockfile;
-use boba_manifest::Manifest;
 use boba_registry::Registry;
 use boba_resolver::Registries;
 
 use crate::{Error, paths::CachePaths};
 
-use super::lock::{project_dir, registries};
+use super::lock::{load_project, project_dir};
 
 pub(crate) fn run(
     manifest_path: &Path,
@@ -49,12 +48,7 @@ impl LockedProject {
             }
         })?;
         let lock = Lockfile::from_str(&input)?;
-        let (registries, _) = registries(
-            &Manifest::from_path(manifest_path)?,
-            dir,
-            Some(paths),
-            offline,
-        )?;
+        let registries = load_project(manifest_path, Some(paths), offline)?.registries;
         Ok(Self { lock, registries })
     }
 
@@ -63,7 +57,13 @@ impl LockedProject {
             .graph_for(target)?
             .packages
             .into_iter()
-            .filter(|package| !matches!(&package.source, SourceId::Path(path) if path == "."))
+            .filter(|package| {
+                !self
+                    .lock
+                    .roots
+                    .iter()
+                    .any(|root| root.source == package.source)
+            })
             .map(|locked| {
                 let package = PackageId {
                     name: locked.name.clone(),

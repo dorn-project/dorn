@@ -24,6 +24,7 @@ pub struct SparseHttpRegistry {
     offline: bool,
     agent: Agent,
     checked_config: OnceCell<()>,
+    keys: Vec<ed25519_dalek::VerifyingKey>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -34,7 +35,19 @@ struct Cached {
 
 impl SparseHttpRegistry {
     pub fn open(base: &str, source: SourceId, cache: &Path, offline: bool) -> Result<Self, Error> {
-        Self::new(base, source, cache, offline, true)
+        Self::open_pinned(base, source, cache, offline, &[])
+    }
+
+    pub fn open_pinned(
+        base: &str,
+        source: SourceId,
+        cache: &Path,
+        offline: bool,
+        pins: &[String],
+    ) -> Result<Self, Error> {
+        let mut registry = Self::new(base, source, cache, offline, true)?;
+        registry.keys = crate::signing::keys(pins)?;
+        Ok(registry)
     }
 
     fn new(
@@ -63,6 +76,7 @@ impl SparseHttpRegistry {
             offline,
             agent,
             checked_config: OnceCell::new(),
+            keys: Vec::new(),
         })
     }
 
@@ -102,12 +116,21 @@ impl SparseHttpRegistry {
                     .and_then(|tag| tag.to_str().ok())
                     .map(str::to_owned),
                 text: Some(
-                    response
-                        .body_mut()
-                        .with_config()
-                        .limit(4 * 1024 * 1024)
-                        .read_to_string()
-                        .map_err(|e| http_error(&url, e))?,
+                    String::from_utf8(
+                        response
+                            .body_mut()
+                            .with_config()
+                            .limit(4 * 1024 * 1024)
+                            .read_to_vec()
+                            .map_err(|e| http_error(&url, e))?,
+                    )
+                    .map_err(|e| {
+                        if relative.ends_with(".sig") {
+                            Error::Signature(format!("invalid signature for {relative}"))
+                        } else {
+                            http_error(&url, e)
+                        }
+                    })?,
                 ),
             },
             304 => {
@@ -164,8 +187,24 @@ impl SparseHttpRegistry {
             }
             let _ = self.checked_config.set(());
         }
-        match self.metadata(&format!("index/{name}.toml"))? {
-            Some(text) => parse_entries(&text, name, |location| self.archive(location).map(drop)),
+        let path = format!("index/{name}.toml");
+        match self.metadata(&path)? {
+            Some(text) => {
+                if !self.keys.is_empty() {
+                    let signature = match self.metadata(&format!("{path}.sig")) {
+                        Ok(signature) => signature,
+                        Err(Error::Offline(_)) => None,
+                        Err(error) => return Err(error),
+                    };
+                    crate::signing::verify(
+                        &self.keys,
+                        &path,
+                        text.as_bytes(),
+                        signature.as_deref().map(str::as_bytes),
+                    )?;
+                }
+                parse_entries(&text, name, |location| self.archive(location).map(drop))
+            }
             None => Ok(Vec::new()),
         }
     }
@@ -252,7 +291,9 @@ impl Registry for SparseHttpRegistry {
 
 #[cfg(test)]
 mod tests {
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use boba_core::{DEFAULT_REGISTRY_URL, Version};
+    use ed25519_dalek::{Signer, SigningKey};
     use std::{
         io::{BufRead, BufReader},
         net::TcpListener,
@@ -260,6 +301,82 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn pinned_keys_verify_exact_bytes_and_reject_tampering_and_missing_signatures() {
+        let retired = SigningKey::from_bytes(&[1; 32]);
+        let active = SigningKey::from_bytes(&[2; 32]);
+        let pins = [&retired, &active].map(|key| {
+            format!(
+                "ed25519:{}",
+                STANDARD.encode(key.verifying_key().as_bytes())
+            )
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let source = SourceId::default_registry();
+        let cache = tempfile::tempdir().unwrap();
+        let mut registry =
+            SparseHttpRegistry::new(&base, source.clone(), cache.path(), false, false).unwrap();
+        registry.keys = crate::signing::keys(&pins).unwrap();
+        let mut offline =
+            SparseHttpRegistry::new(&base, source, cache.path(), true, false).unwrap();
+        offline.keys = registry.keys.clone();
+        let config = format!(
+            "index = 1\nprotocol = 'boba'\nurl = '{DEFAULT_REGISTRY_URL}'\nkeys = ['{}']\n",
+            pins[1]
+        );
+        let entry = format!(
+            "[[version]]\nversion = '1.0.0'\nchecksum = '{}'\narchive = 'archive.tar.gz'\n",
+            Digest::of(b"archive")
+        );
+        let signature = STANDARD.encode(active.sign(entry.as_bytes()).to_bytes());
+        let altered = entry.replace("archive.tar.gz", "changed.tar.gz");
+        let server = thread::spawn(move || {
+            for (path, status, body) in [
+                ("config.toml", "200 OK", config.as_str()),
+                ("index/pkg.toml", "200 OK", entry.as_str()),
+                ("index/pkg.toml.sig", "200 OK", signature.as_str()),
+                ("index/pkg.toml", "200 OK", altered.as_str()),
+                ("index/pkg.toml.sig", "200 OK", signature.as_str()),
+                ("index/unsigned.toml", "200 OK", entry.as_str()),
+                ("index/unsigned.toml.sig", "404 Not Found", ""),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut lines = BufReader::new(&mut stream).lines();
+                assert_eq!(
+                    lines.next().unwrap().unwrap(),
+                    format!("GET /{path} HTTP/1.1")
+                );
+                for line in lines {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let name = "pkg".parse().unwrap();
+        let packages = registry.versions(&name).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(offline.versions(&name).unwrap(), packages);
+        assert!(matches!(registry.versions(&name), Err(Error::Signature(_))));
+        assert!(matches!(offline.versions(&name), Err(Error::Signature(_))));
+        assert!(matches!(
+            registry.versions(&"unsigned".parse().unwrap()),
+            Err(Error::Signature(_))
+        ));
+        assert!(crate::signing::keys(&["ed25519:bad".into()]).is_err());
+        server.join().unwrap();
+    }
 
     #[test]
     fn revalidates_indexes_maps_404_and_verifies_streams() {
