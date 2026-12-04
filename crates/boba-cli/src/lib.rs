@@ -1,0 +1,107 @@
+//! Parses CLI arguments and dispatches commands. Does not implement subsystem policy.
+
+mod commands;
+
+use std::{path::PathBuf, process::ExitCode};
+
+use boba_core::Target;
+use clap::{ArgAction, Parser, Subcommand};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0} is not implemented yet")]
+    Unimplemented(&'static str),
+    #[error("could not {action} {path:?}: {source}")]
+    Io {
+        action: &'static str,
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("manifest already exists at {0:?}")]
+    ManifestExists(PathBuf),
+    #[error(transparent)]
+    PackageName(#[from] boba_core::Error),
+}
+
+#[derive(Parser)]
+#[command(name = "boba", version, about = "A C and C++ package manager")]
+struct Cli {
+    /// Project manifest path for commands that read a manifest.
+    #[arg(long, global = true, value_name = "PATH", default_value = "boba.toml")]
+    manifest_path: PathBuf,
+    /// Increase logging verbosity.
+    #[arg(short, long, global = true, action = ArgAction::Count)]
+    verbose: u8,
+    /// Compilation target as a Boba triple.
+    #[arg(long, global = true, value_name = "TRIPLE")]
+    target: Option<Target>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create a project manifest.
+    Init {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Resolve and lock dependencies.
+    Lock,
+    /// Fetch locked package sources.
+    Fetch,
+    /// Build the project and its dependencies.
+    Build,
+    /// Materialize package artifacts.
+    Install,
+    /// Inspect available toolchains.
+    Toolchain {
+        #[command(subcommand)]
+        action: commands::toolchain::Action,
+    },
+    /// Inspect the binary cache.
+    Cache {
+        #[command(subcommand)]
+        action: commands::cache::Action,
+    },
+    /// Inspect ABI settings.
+    Abi {
+        #[command(subcommand)]
+        action: commands::abi::Action,
+    },
+}
+
+pub fn run() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _ = error.print();
+            return if error.use_stderr() {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            };
+        }
+    };
+    let result = match cli.command {
+        Command::Init { path } => commands::init::run(&path),
+        Command::Lock => commands::lock::run(),
+        Command::Fetch => commands::fetch::run(),
+        Command::Build => commands::build::run(),
+        Command::Install => commands::install::run(),
+        Command::Toolchain { action } => commands::toolchain::run(action),
+        Command::Cache { action } => commands::cache::run(action),
+        Command::Abi { action } => commands::abi::run(action),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            if matches!(error, Error::Unimplemented(_)) {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+    }
+}

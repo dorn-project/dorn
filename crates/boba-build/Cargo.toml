@@ -1,0 +1,24 @@
+[package]
+name = "boba-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+boba-core.workspace = true
+boba-abi.workspace = true
+boba-toolchain.workspace = true
+boba-cas.workspace = true
+boba-cache.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "graph"
+harness = false

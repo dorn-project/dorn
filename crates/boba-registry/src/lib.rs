@@ -1,0 +1,126 @@
+//! Provides package metadata and imports source blobs into CAS. Does not resolve versions or unpack sources.
+
+use std::collections::BTreeMap;
+
+use boba_cas::LocalCas;
+use boba_core::{Digest, PackageId, PackageName, PackageSummary};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("registry source for {0:?} was not found")]
+    MissingSource(PackageId),
+    #[error("source checksum mismatch: expected {expected}, got {actual}")]
+    Checksum { expected: Digest, actual: Digest },
+    #[error(transparent)]
+    Cas(#[from] boba_cas::Error),
+    #[error("unimplemented: {0}")]
+    Unimplemented(&'static str),
+}
+
+pub trait Registry {
+    fn name(&self) -> &str;
+    fn versions(&self, name: &PackageName) -> Result<Vec<PackageSummary>, Error>;
+    fn fetch_source(&self, id: &PackageId, cas: &LocalCas) -> Result<Digest, Error>;
+}
+
+pub struct MemoryRegistry {
+    name: String,
+    packages: BTreeMap<PackageId, (PackageSummary, Vec<u8>)>,
+}
+
+impl MemoryRegistry {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            packages: BTreeMap::new(),
+        }
+    }
+
+    pub fn add(&mut self, summary: PackageSummary, source_bytes: Vec<u8>) -> Result<(), Error> {
+        let actual = Digest::of(&source_bytes);
+        if actual != summary.checksum {
+            return Err(Error::Checksum {
+                expected: summary.checksum,
+                actual,
+            });
+        }
+        self.packages
+            .insert(summary.id.clone(), (summary, source_bytes));
+        Ok(())
+    }
+}
+
+impl Registry for MemoryRegistry {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn versions(&self, name: &PackageName) -> Result<Vec<PackageSummary>, Error> {
+        Ok(self
+            .packages
+            .values()
+            .filter(|(summary, _)| &summary.id.name == name)
+            .map(|(summary, _)| summary.clone())
+            .collect())
+    }
+
+    fn fetch_source(&self, id: &PackageId, cas: &LocalCas) -> Result<Digest, Error> {
+        let (_, bytes) = self
+            .packages
+            .get(id)
+            .ok_or_else(|| Error::MissingSource(id.clone()))?;
+        Ok(cas.put_bytes(bytes)?)
+    }
+}
+
+pub struct SparseHttpRegistry {
+    pub base_url: String,
+}
+
+impl Registry for SparseHttpRegistry {
+    fn name(&self) -> &str {
+        &self.base_url
+    }
+
+    fn versions(&self, _name: &PackageName) -> Result<Vec<PackageSummary>, Error> {
+        Err(Error::Unimplemented("sparse HTTP index"))
+    }
+
+    fn fetch_source(&self, _id: &PackageId, _cas: &LocalCas) -> Result<Digest, Error> {
+        Err(Error::Unimplemented("sparse HTTP source fetch"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use boba_core::{SourceId, Version};
+
+    use super::*;
+
+    #[test]
+    fn lists_only_matching_packages_and_checks_source_integrity() {
+        let mut registry = MemoryRegistry::new("fixtures");
+        let name = "zlib".parse().unwrap();
+        let other = "other".parse().unwrap();
+        let summary = PackageSummary {
+            id: PackageId {
+                name,
+                version: Version::new(1, 0, 0),
+                source: SourceId::Registry {
+                    name: registry.name().into(),
+                },
+            },
+            checksum: Digest::of(b""),
+            dependencies: Vec::new(),
+            features: BTreeMap::new(),
+        };
+        assert!(registry.versions(&summary.id.name).unwrap().is_empty());
+        assert!(matches!(
+            registry.add(summary.clone(), b"corrupt".to_vec()),
+            Err(Error::Checksum { .. })
+        ));
+        registry.add(summary.clone(), Vec::new()).unwrap();
+        assert_eq!(registry.versions(&summary.id.name).unwrap(), [summary]);
+        assert!(registry.versions(&other).unwrap().is_empty());
+    }
+}

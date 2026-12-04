@@ -1,0 +1,175 @@
+//! Models build graphs and backend phases. Does not resolve versions or install artifacts into the user prefix.
+
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BinaryHeap},
+    path::PathBuf,
+};
+
+use boba_abi::AbiProfile;
+use boba_cache::BuildKey;
+use boba_core::PackageId;
+use boba_toolchain::Toolchain;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("build graph contains a cycle")]
+    Cycle,
+    #[error("unit {unit} references nonexistent dependency {dependency}")]
+    InvalidDependency { unit: usize, dependency: usize },
+    #[error("unimplemented: {0}")]
+    Unimplemented(&'static str),
+}
+
+#[derive(Clone, Debug)]
+pub struct BuildUnit {
+    pub package: PackageId,
+    pub key: BuildKey,
+    pub deps: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BuildGraph {
+    pub units: Vec<BuildUnit>,
+}
+
+impl BuildGraph {
+    pub fn topological_order(&self) -> Result<Vec<usize>, Error> {
+        let mut pending = Vec::with_capacity(self.units.len());
+        let mut dependents = vec![Vec::new(); self.units.len()];
+        let mut ready = BinaryHeap::new();
+
+        for (index, unit) in self.units.iter().enumerate() {
+            pending.push(unit.deps.len());
+            if unit.deps.is_empty() {
+                ready.push(Reverse(index));
+            }
+            for &dependency in &unit.deps {
+                dependents
+                    .get_mut(dependency)
+                    .ok_or(Error::InvalidDependency {
+                        unit: index,
+                        dependency,
+                    })?
+                    .push(index);
+            }
+        }
+
+        let mut order = Vec::with_capacity(self.units.len());
+        while let Some(Reverse(index)) = ready.pop() {
+            order.push(index);
+            for &dependent in &dependents[index] {
+                pending[dependent] -= 1;
+                if pending[dependent] == 0 {
+                    ready.push(Reverse(dependent));
+                }
+            }
+        }
+        if order.len() != self.units.len() {
+            return Err(Error::Cycle);
+        }
+        Ok(order)
+    }
+}
+
+pub struct BuildContext {
+    pub source_dir: PathBuf,
+    pub build_dir: PathBuf,
+    pub install_dir: PathBuf,
+    pub toolchain: Toolchain,
+    pub abi: AbiProfile,
+    pub options: BTreeMap<String, String>,
+    pub jobs: usize,
+}
+
+pub trait BuildBackend {
+    fn name(&self) -> &'static str;
+    fn configure(&self, context: &BuildContext) -> Result<(), Error>;
+    fn build(&self, context: &BuildContext) -> Result<(), Error>;
+    fn install(&self, context: &BuildContext) -> Result<(), Error>;
+}
+
+macro_rules! stub_backend {
+    ($backend:ident, $name:literal) => {
+        pub struct $backend;
+
+        impl BuildBackend for $backend {
+            fn name(&self) -> &'static str {
+                $name
+            }
+            fn configure(&self, _context: &BuildContext) -> Result<(), Error> {
+                Err(Error::Unimplemented(concat!($name, " configure")))
+            }
+            fn build(&self, _context: &BuildContext) -> Result<(), Error> {
+                Err(Error::Unimplemented(concat!($name, " build")))
+            }
+            fn install(&self, _context: &BuildContext) -> Result<(), Error> {
+                Err(Error::Unimplemented(concat!($name, " install")))
+            }
+        }
+    };
+}
+
+stub_backend!(CMakeBackend, "cmake");
+stub_backend!(MesonBackend, "meson");
+stub_backend!(AutotoolsBackend, "autotools");
+stub_backend!(MsBuildBackend, "msbuild");
+
+#[cfg(test)]
+mod tests {
+    use boba_cache::BuildKeyInput;
+    use boba_core::{Digest, SourceId, Version};
+
+    use super::*;
+
+    fn graph(deps: &[&[usize]]) -> BuildGraph {
+        let package = PackageId {
+            name: "test".parse().unwrap(),
+            version: Version::new(1, 0, 0),
+            source: SourceId::Path("source".into()),
+        };
+        let key = BuildKey::compute(&BuildKeyInput {
+            package: package.clone(),
+            source_checksum: Digest::of(b"source"),
+            abi_fingerprint: Digest::of(b"abi"),
+            options: BTreeMap::new(),
+            dependency_keys: Vec::new(),
+        });
+        BuildGraph {
+            units: deps
+                .iter()
+                .map(|deps| BuildUnit {
+                    package: package.clone(),
+                    key,
+                    deps: deps.to_vec(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn picks_lowest_ready_index_after_each_dependency() {
+        assert_eq!(
+            graph(&[&[2, 2], &[2], &[], &[0], &[]])
+                .topological_order()
+                .unwrap(),
+            [2, 0, 1, 3, 4]
+        );
+        assert!(graph(&[]).topological_order().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reports_cycles_and_invalid_edges() {
+        assert!(matches!(
+            graph(&[&[], &[2], &[1]]).topological_order(),
+            Err(Error::Cycle)
+        ));
+        assert!(matches!(
+            graph(&[&[3]]).topological_order(),
+            Err(Error::InvalidDependency {
+                unit: 0,
+                dependency: 3
+            })
+        ));
+    }
+}
