@@ -1,5 +1,7 @@
 //! Ordering helpers for future foreign registry adapters.
 
+pub mod vcpkg;
+
 use boba_core::{SourceId, Version};
 
 use crate::Error;

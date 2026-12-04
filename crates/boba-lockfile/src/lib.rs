@@ -30,6 +30,8 @@ pub enum Error {
     DuplicatePackage(String),
     #[error("checksum must be absent for path packages and present otherwise: {0}")]
     InvalidChecksum(String),
+    #[error("invalid pinned SHA-256 for {0}")]
+    InvalidSha256(String),
     #[error("locked package {package} depends on missing package {dependency}")]
     DanglingDependency { package: String, dependency: String },
     #[error("unimplemented: {0}")]
@@ -62,6 +64,10 @@ pub struct LockedPackage {
     pub source: SourceId,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checksum: Option<Digest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub features: BTreeMap<String, Vec<Target>>,
     #[serde(rename = "dependency", default, skip_serializing_if = "Vec::is_empty")]
@@ -243,6 +249,13 @@ impl Lockfile {
             if package.checksum.is_none() != matches!(package.source, SourceId::Path(_)) {
                 return Err(Error::InvalidChecksum(describe(package.identity())));
             }
+            if package.sha256.as_ref().is_some_and(|hex| {
+                package.checksum.is_none()
+                    || hex.len() != 64
+                    || !hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) {
+                return Err(Error::InvalidSha256(describe(package.identity())));
+            }
             if index.insert(package.identity(), position).is_some() {
                 return Err(Error::DuplicatePackage(describe(package.identity())));
             }
@@ -298,6 +311,8 @@ mod tests {
             version: version.parse().unwrap(),
             source,
             checksum,
+            sha256: None,
+            download_url: None,
             features: BTreeMap::new(),
             dependencies: Vec::new(),
         }

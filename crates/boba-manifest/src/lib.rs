@@ -90,6 +90,10 @@ pub struct Package {
     pub cxx_standard: Option<String>,
     #[serde(default = "tier1_targets")]
     pub targets: Vec<Target>,
+    #[serde(default)]
+    pub include: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 fn tier1_targets() -> Vec<Target> {
@@ -305,6 +309,7 @@ pub enum BuildBackend {
     Cmake,
     Meson,
     Autotools,
+    Recipe,
     Msbuild,
     /// Uses a declarative boba-recipe when the backend is implemented.
     BobaNative,

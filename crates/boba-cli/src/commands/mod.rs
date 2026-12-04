@@ -5,4 +5,6 @@ pub(crate) mod fetch;
 pub(crate) mod init;
 pub(crate) mod install;
 pub(crate) mod lock;
+pub(crate) mod publish;
+pub(crate) mod sbom;
 pub(crate) mod toolchain;

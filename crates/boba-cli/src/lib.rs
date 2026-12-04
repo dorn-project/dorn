@@ -57,6 +57,8 @@ pub enum Error {
     Build(#[from] Box<boba_build::Error>),
     #[error(transparent)]
     Install(#[from] Box<boba_install::Error>),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
 }
 
 #[derive(Parser)]
@@ -96,10 +98,27 @@ enum Command {
     },
     /// Fetch locked package sources.
     Fetch,
+    /// Export the selected locked dependency graph.
+    Sbom {
+        #[arg(long, value_enum, default_value_t = SbomFormat::CyclonedxJson)]
+        format: SbomFormat,
+        #[arg(long)]
+        timestamp: bool,
+    },
+    /// Pack and publish the project to a local registry.
+    Publish {
+        #[arg(long)]
+        registry: PathBuf,
+        #[arg(long)]
+        signing_key: Option<PathBuf>,
+    },
     /// Build the project's locked dependencies.
     Build {
         #[arg(long, value_enum, default_value_t = Profile::Release)]
         profile: Profile,
+        /// Export local compiler commands and the consumer include flag under .boba.
+        #[arg(long)]
+        compile_commands: bool,
     },
     /// Materialize package artifacts.
     Install {
@@ -134,6 +153,11 @@ enum Command {
         #[command(subcommand)]
         action: commands::abi::Action,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SbomFormat {
+    CyclonedxJson,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -172,6 +196,18 @@ pub fn run() -> ExitCode {
     let manifest_path = || commands::lock::workspace_manifest(&cli.manifest_path);
     let result = match cli.command {
         Command::Init { path } => commands::init::run(&path),
+        Command::Publish {
+            registry,
+            signing_key,
+        } => commands::publish::run(&cli.manifest_path, &registry, signing_key.as_deref()),
+        Command::Sbom {
+            format: SbomFormat::CyclonedxJson,
+            timestamp,
+        } => commands::sbom::run(
+            &manifest_path(),
+            cli.target.as_ref().unwrap_or(&host),
+            timestamp,
+        ),
         Command::Lock { locked } => commands::lock::run(
             &manifest_path(),
             locked,
@@ -186,13 +222,17 @@ pub fn run() -> ExitCode {
                 cli.offline,
             )
         }),
-        Command::Build { profile } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
+        Command::Build {
+            profile,
+            compile_commands,
+        } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::build::run(
                 &manifest_path(),
                 cli.target.clone().unwrap_or_else(|| host.clone()),
                 profile.as_str(),
                 &paths,
                 cli.offline,
+                compile_commands,
             )
         }),
         Command::Install {

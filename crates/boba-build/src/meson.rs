@@ -1,4 +1,8 @@
-use std::{ffi::OsString, io, path::PathBuf};
+use std::{
+    ffi::OsString,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use crate::{BuildBackend, BuildContext, Error, cmake::run};
 
@@ -10,6 +14,14 @@ impl BuildBackend for MesonBackend {
     }
 
     fn configure(&self, ctx: &BuildContext) -> Result<(), Error> {
+        let mut args = setup_args(ctx);
+        let cross = ctx.cross_arch()?;
+        if let Some(arch) = cross {
+            fs::create_dir_all(&ctx.build_dir)?;
+            let file = ctx.build_dir.join("boba-cross.ini");
+            fs::write(&file, cross_file(ctx, arch))?;
+            args.extend(["--cross-file".into(), file.into_os_string()]);
+        }
         let pkg_paths = ctx
             .dependency_prefixes
             .iter()
@@ -21,13 +33,16 @@ impl BuildBackend for MesonBackend {
                     .into_iter()
                     .flat_map(|path| std::env::split_paths(path).collect::<Vec<PathBuf>>()),
             );
-        run(ctx, "meson", "configure", setup_args(ctx), |command| {
+        run(ctx, "meson", "configure", args, |command| {
             command.env("CC", &ctx.toolchain.cc).env(
                 "PKG_CONFIG_PATH",
                 std::env::join_paths(pkg_paths).map_err(io::Error::other)?,
             );
             if let Some(cxx) = &ctx.toolchain.cxx {
                 command.env("CXX", cxx);
+            }
+            if cross.is_some() {
+                command.env_remove("PKG_CONFIG_PATH");
             }
             if let boba_abi::CRuntime::Darwin { min_os } = &ctx.abi.c_runtime {
                 command.env("MACOSX_DEPLOYMENT_TARGET", min_os.to_string());
@@ -73,6 +88,42 @@ impl BuildBackend for MesonBackend {
             },
         )
     }
+}
+
+fn cross_file(ctx: &BuildContext, arch: &str) -> String {
+    use std::fmt::Write;
+
+    let quote = |path: &Path| {
+        format!(
+            "'{}'",
+            path.to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('\'', "\\'")
+        )
+    };
+    let pkg_config = ctx.env.find_program(Path::new("pkg-config"));
+    let mut file = String::from("[binaries]\n");
+    for (key, path) in [
+        ("c", Some(&ctx.toolchain.cc)),
+        ("cpp", ctx.toolchain.cxx.as_ref()),
+        ("ar", ctx.toolchain.archiver.as_ref()),
+        ("pkg-config", pkg_config.as_ref()),
+    ] {
+        if let Some(path) = path {
+            writeln!(file, "{key} = {}", quote(path)).unwrap();
+        }
+    }
+    let pkg_dirs = ctx
+        .dependency_prefixes
+        .iter()
+        .flat_map(|p| [p.join("lib/pkgconfig"), p.join("share/pkgconfig")])
+        .map(|path| quote(&path))
+        .collect::<Vec<_>>()
+        .join(", ");
+    write!(file,
+        "\n[properties]\nneeds_exe_wrapper = true\npkg_config_libdir = [{pkg_dirs}]\n\n[host_machine]\nsystem = 'linux'\ncpu_family = '{arch}'\ncpu = '{arch}'\nendian = 'little'\n"
+    ).unwrap();
+    file
 }
 
 fn setup_args(ctx: &BuildContext) -> Vec<OsString> {

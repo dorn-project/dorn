@@ -28,13 +28,20 @@ impl BuildBackend for AutotoolsBackend {
                     format!("--{flag}={value}")
                 }))
             }));
+            let cross = ctx.cross_arch()?.is_some();
+            if cross {
+                args.extend([
+                    format!("--build={}", ctx.host).into(),
+                    format!("--host={}", ctx.toolchain.target).into(),
+                ]);
+            }
             crate::cmake::run(ctx, "sh", "configure", args, |cmd| {
                 let mut pkg_config: Vec<_> = ctx
                     .dependency_prefixes
                     .iter()
                     .flat_map(|p| [p.join("lib/pkgconfig"), p.join("share/pkgconfig")])
                     .collect();
-                if let Some(paths) = ctx.env.vars.get("PKG_CONFIG_PATH") {
+                if let Some(paths) = ctx.env.vars.get("PKG_CONFIG_PATH").filter(|_| !cross) {
                     pkg_config.extend(std::env::split_paths(paths));
                 }
                 let flags = if ctx.profile.eq_ignore_ascii_case("debug") {
@@ -52,6 +59,14 @@ impl BuildBackend for AutotoolsBackend {
                     );
                 if let Some(cxx) = &ctx.toolchain.cxx {
                     cmd.env("CXX", cxx);
+                } else if cross {
+                    cmd.env("CXX", "no");
+                }
+                if cross {
+                    cmd.env("PKG_CONFIG_LIBDIR", "");
+                    if let Some(ar) = &ctx.toolchain.archiver {
+                        cmd.env("AR", ar);
+                    }
                 }
                 Ok(())
             })?;
