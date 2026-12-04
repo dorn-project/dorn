@@ -21,12 +21,18 @@ use crate::{Error, paths::CachePaths};
 
 use super::fetch::LockedProject;
 
+#[derive(Clone, Copy)]
+pub(crate) struct BuildPolicy {
+    pub offline: bool,
+    pub allow_unsandboxed: bool,
+}
+
 pub(crate) fn run(
     manifest_path: &Path,
     target: Target,
     profile: &str,
     paths: &CachePaths,
-    offline: bool,
+    policy: BuildPolicy,
     compile_commands: bool,
 ) -> Result<(), Error> {
     let cas = LocalCas::open(&paths.cas)?;
@@ -35,7 +41,7 @@ pub(crate) fn run(
         root: paths.binary_cache.clone(),
         cas: &cas,
     };
-    let units = build(manifest_path, target, profile, paths, &cache, offline)?;
+    let units = build(manifest_path, target, profile, paths, &cache, policy)?;
     if compile_commands {
         export_commands(manifest_path, paths, &units)?;
     }
@@ -112,8 +118,9 @@ pub(super) fn build(
     profile: &str,
     paths: &CachePaths,
     cache: &LocalBinaryCache<'_>,
-    offline: bool,
+    policy: BuildPolicy,
 ) -> Result<Vec<PlannedUnit>, Error> {
+    let offline = policy.offline;
     let project = LockedProject::open(manifest_path, paths, offline)?;
     let sources = project.sources(&target)?;
     super::cache::register(paths, manifest_path, &project.lock)?;
@@ -215,6 +222,7 @@ pub(super) fn build(
             abi: &abi,
             env: &env,
             jobs: std::thread::available_parallelism().map_or(1, NonZeroUsize::get),
+            allow_unsandboxed: policy.allow_unsandboxed,
         },
     )
     .map_err(Box::new)?;

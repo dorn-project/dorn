@@ -40,6 +40,10 @@ pub enum Error {
     UnsupportedCross { host: String, target: String },
     #[error("cross-compilation cannot run recipe steps for {0:?}")]
     CrossRecipeSteps(PackageId),
+    #[error(
+        "recipe step sandbox is unavailable; install bubblewrap on Linux or pass --allow-unsandboxed"
+    )]
+    SandboxUnavailable,
     #[error("could not run {program} {phase}; log: {log:?}: {source}")]
     CommandIo {
         program: &'static str,
@@ -135,6 +139,7 @@ pub struct BuildContext {
     pub dependency_prefixes: Vec<PathBuf>,
     pub env: ProbeEnv,
     pub jobs: usize,
+    pub allow_unsandboxed: bool,
 }
 
 impl BuildContext {

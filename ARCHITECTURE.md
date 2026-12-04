@@ -224,10 +224,18 @@ libraries, executables, install mappings, and additive cfg overrides. The native
 backend consumes `recipe.toml` at the root of the verified package archive.
 **Rationale:** Packages without a supported build system should not require arbitrary scripts by default.
 **Consequences:** Escape-hatch steps take a program and argv array, not a shell command string.
-Declaring a step opts the recipe into execution from its source directory with a filtered
-environment plus declared variables. Cache metadata marks it non-hermetic even when its
-cfg excludes the selected target. Filesystem and network isolation are not implemented;
-`--offline` restricts registry access only. The embedded recipe's source URL and checksum
+Steps run from the source directory with PATH, allowed toolchain variables, and explicitly
+declared step variables. On Linux Boba uses bubblewrap when found on PATH: it isolates the
+network, mounts the source, dependencies, and system toolchain read-only, and gives steps
+writable `BOBA_BUILD_DIR` and `BOBA_INSTALL_DIR`. Temporary files go in the build directory.
+Custom tools and SDKs outside the mounted system roots are not generally available; selected
+compiler, linker, and archiver executables are mounted individually. Step outputs must be
+regular files or directories. Without bubblewrap, or on macOS and Windows, steps require
+`--allow-unsandboxed` and print a warning. If bubblewrap fails, Boba fails the step instead
+of retrying outside the sandbox. This policy covers recipe steps, not upstream build scripts
+or cache hits; `--offline` only restricts registry and remote cache requests. Cache metadata
+marks a recipe with declared steps non-hermetic even if none apply to the selected target.
+The embedded recipe's source URL and checksum
 describe upstream provenance; the lock verifies the containing archive. Patches must
 already be applied and custom strip counts are not supported.
 
@@ -334,9 +342,29 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Staging | `boba_build::staging::stage_source` extracts a verified CAS archive into a new destination. | Detect tar.gz and ZIP by magic. Reject unsafe paths, collisions, special files, and links escaping the staged tree. Strip a single common enclosing directory. Extraction completes in a sibling temp directory before renaming to the destination. Creating source symlinks on Windows requires OS permission. |
 | CAS | `LocalCas::open` takes an explicit root. `put_bytes`/`put_reader` return a digest; `put_reader_expect` requires a matching digest. `read` returns verified bytes; `verify` checks without buffering the object. | A mismatch rejects the input without publication. Existing objects are not overwritten; read or verify reports `Error::Corrupt` for stored bytes that do not match. Only CAS may write object paths. |
 | Lockfile | `Lockfile::from_str` parses v3 TOML; `to_string` validates and sorts targets, roots, feature coverage, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Path-source entries omit checksums; other sources require one. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
-| Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; the `boba-native` enum value has no adapter. |
+| Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; publishing maps `recipe` and `boba-native` to the recipe backend. |
 | Install | `boba_install::install` takes a `LocalCas` and `InstallRequest` with an absolute prefix, protected cache root, package-owned artifacts, and preferred strategies. | Preflight rejects conflicting ownership and links within the prefix. Copies are verified as they stream into temporary files. Linux uses safe FICLONE when supported and verifies the cloned bytes before publication; otherwise it copies. Unix hardlinks are opt-in and require suitable CAS permissions. Only flagged pkg-config and CMake text is patched during installation. |
-| CLI | `boba_cli::run` parses global manifest path, cache directory, verbosity, and target flags and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build and install accept a release or debug profile and require a lock. Install defaults to the project's `.boba/prefix`; an explicit prefix must be absolute. Verify and uninstall read receipts instead of building. Cache stats remain a stub. |
+| CLI | `boba_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build and install accept a release or debug profile and require a lock. Install defaults to the project's `.boba/prefix`; an explicit prefix must be absolute. Verify and uninstall read receipts instead of building. |
+
+### CLI commands
+
+| Command | Purpose |
+| --- | --- |
+| `init` | Write a project manifest without overwriting one. |
+| `lock` | Resolve the workspace or project; `--locked` checks without replacing the lockfile. |
+| `fetch` | Fetch verified archives for the selected locked target. |
+| `sbom` | Export the locked graph as CycloneDX 1.5 JSON. |
+| `publish` | Pack and publish to a local registry. |
+| `build` | Plan and build locked dependencies; optionally export compiler commands. |
+| `install` | Build and materialize a prefix, or `--verify` existing receipts. |
+| `uninstall` | Remove matching files owned by a package's receipts. |
+| `toolchain` | `list` probes compilers and prints candidates. |
+| `cache` | `gc` marks and sweeps, `verify` rehashes, `push` publishes signed artifacts; `stats` is a stub. |
+| `abi` | `show` prints the host ABI. |
+| `help` | Show command help. |
+
+Global options are `--manifest-path`, `--cache-dir`, `--offline`,
+`--allow-unsandboxed` (recipe steps only), `--verbose`, and `--target`.
 
 ## 7. Data flow: `boba install`
 
@@ -363,6 +391,10 @@ RUNPATH and the consumer runs without `LD_LIBRARY_PATH`. The inih r58 fixture bu
 using Meson and links a C consumer against the installed static library.
 
 ## 8. On-disk layout and file formats
+
+Current encodings: lockfile `version = 3`, artifact manifest `schema = 3`,
+registry index `index = 1`, and build recipe `recipe = 1`. ABI fingerprints
+and build keys use `abi-v1` and `buildkey-v2` respectively.
 
 At the project root: handwritten `boba.toml` and generated `boba.lock`. Today, CAS takes a
 caller-supplied root and creates `tmp/` and `objects/`; a blob lives at

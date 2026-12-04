@@ -2,10 +2,8 @@
 
 ## Remaining implementation tasks
 
-- Wire native install: universal solve, target projection, planning, cached or staged
-  builds, and verified prefix materialization.
-- Add registry adapters and trust, remote cache and CAS maintenance, and richer planning.
-- Add cross-compilation, remote execution, provenance, publishing, and IDE output.
+The Linux build/install pipeline is working. Remaining portability, adapter,
+planning, remote execution, and IDE work is tracked in the unchecked rows below.
 
 ## Phase 0 — Architectural foundation
 
@@ -25,14 +23,14 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [ ] **M1** Lock inputs | manifest, lockfile | F1 | Any | **Ready.** Integration fixtures for manifest targets, cfg forks, and deterministic v2 projection. |
+| [x] **M1** Lock inputs | manifest, lockfile | F1 | Any | Fixtures cover manifest targets, cfg forks, deterministic v3 locks, and target projection. |
 | [x] **R1** PubGrub baseline | resolver | F1 | Any | Resolve all requested targets with version reuse, lock preferences, and conflict reports. |
 | [x] **G1** Local registry | registry | F1 | Any | Read the v1 local index and import archives using expected CAS digests. |
 | [x] **T1** Environment probe | toolchain | F1 | Any | Resolve CC/CXX names and paths using the probe environment. |
 | [x] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | Discover versioned drivers and compiler targets; CLI lists candidates. |
-| [ ] **T3** Apple clang | toolchain | F1 | macOS | **Ready.** Implement `AppleProbe` with xcrun and SDK discovery. |
-| [ ] **T4** MSVC | toolchain | F1 | Windows | **Ready.** Implement `MsvcProbe` with vswhere and Visual Studio tool selection. |
-| [ ] **T5** clang-cl | toolchain | F1 | Windows | **Ready.** Add a dedicated probe for MSVC-compatible targets. |
+| [ ] **T3** Apple clang | toolchain | F1 | macOS | Dedicated xcrun and SDK probe awaiting PR #1. |
+| [ ] **T4** MSVC | toolchain | F1 | Windows | Dedicated vswhere and Visual Studio tool selection awaiting PR #2. |
+| [ ] **T5** clang-cl | toolchain | F1 | Windows | Dedicated MSVC-compatible probe awaiting PR #2. |
 | [x] **A1** ABI derivation | abi, toolchain | F1 | Any | Derive `AbiProfile` for known runtimes; test glibc, musl, CRT, and Darwin inputs. |
 | [x] **P1** Cache root | cli | F1 | Any | Compute platform roots and subpaths with CLI and environment overrides. |
 | [x] **K1** Local cache | cache | F1 | Any | Capture staging artifacts in CAS and publish canonical manifests in a no-clobber index. |
@@ -42,7 +40,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
 | [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v1 parsing and target tests plus the pinned LZ4 source fixture. |
-| [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; sandboxing remains N6. |
+| [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; see N6 for isolation. |
 | [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GNU flags implemented; extend native validation beyond the static LZ4 fixture. |
 | [ ] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang flags, SDK, and deployment target. |
 | [ ] **N5** Windows compile driver | build | N2, T4 | Windows | MSVC/clang-cl flags, libraries, and exports. |
@@ -74,7 +72,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; Linux libogg consumer verified, macOS unverified. |
 | [ ] **B6** MSBuild | build | B4, T4 | Windows | Verify configurations on x86-64 and ARM64. |
-| [ ] **N6** Recipe steps | build, cache | N2 | Any | Declared argv steps run with filtered environment and non-hermetic metadata; isolate filesystem and network access. |
+| [ ] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap isolates filesystem and network; macOS and Windows lack a sandbox and require `--allow-unsandboxed`. |
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |
 | [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |

@@ -231,14 +231,14 @@ pub(super) fn run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use boba_abi::{AbiProfile, CompilerFamily, CompilerId, CxxStdlib};
     use boba_core::{Target, Version};
     use boba_toolchain::{ProbeEnv, Toolchain};
 
     use super::*;
 
-    fn context(dir: &Path) -> BuildContext {
+    pub(crate) fn context(dir: &Path) -> BuildContext {
         let compiler = CompilerId {
             family: CompilerFamily::Gcc,
             version: Version::new(14, 0, 0),
@@ -280,6 +280,7 @@ mod tests {
             options: [("cmake.X".into(), "two words".into())].into(),
             dependency_prefixes: ["prefix a".into(), "prefix b".into()].into(),
             env: ProbeEnv::default(),
+            allow_unsandboxed: false,
             jobs: 3,
         }
     }
