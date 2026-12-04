@@ -775,6 +775,22 @@ int main(void) {
     print!("{output}");
 }
 
+const LZ4_CONSUMER: &str = r#"
+#include <lz4.h>
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    const char input[] = "boba lz4 round trip";
+    char packed[128], output[sizeof input];
+    int size = LZ4_compress_default(input, packed, (int)sizeof input, (int)sizeof packed);
+    if (size <= 0 || LZ4_decompress_safe(packed, output, size, (int)sizeof output) != sizeof input ||
+        memcmp(input, output, sizeof input) != 0)
+        return 1;
+    puts(LZ4_versionString());
+    return 0;
+}
+"#;
+
 fn lz4_fixture(root: &Path) {
     let output = Command::new("curl")
         .args([
@@ -815,7 +831,7 @@ fn lz4_fixture(root: &Path) {
     } else {
         "static"
     };
-    let recipe = format!(
+    let mut recipe = format!(
         r#"
 recipe = 1
 [package]
@@ -840,6 +856,21 @@ from = "lib/lz4frame.h"
 to = "include/lz4frame.h"
 "#
     );
+    if cfg!(target_os = "macos") {
+        recipe.push_str(
+            "\n[[executable]]\nname = 'lz4-consumer'\nsources = ['consumer.c']\ninclude-dirs = ['lib']\nlink = ['lz4']\n",
+        );
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(LZ4_CONSUMER.len() as u64);
+        archives
+            .append_data(
+                &mut header,
+                "lz4-1.10.0/consumer.c",
+                LZ4_CONSUMER.as_bytes(),
+            )
+            .unwrap();
+    }
     let mut header = tar::Header::new_gnu();
     header.set_mode(0o644);
     header.set_size(recipe.len() as u64);
@@ -970,8 +1001,11 @@ fn lz4_recipe_builds_and_links_without_cmake() {
     let root = temp.path();
     lz4_fixture(root);
     let mut env = boba_toolchain::ProbeEnv::from_process();
-    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
-        env.vars.insert("CC".into(), "/usr/bin/clang".into());
+    if cfg!(target_os = "macos") {
+        env.vars.remove("CC");
+        env.vars.remove("CXX");
+        env.vars
+            .insert("MACOSX_DEPLOYMENT_TARGET".into(), "12.3".into());
     }
     let toolchain = boba_toolchain::detect(&env)
         .0
@@ -979,13 +1013,17 @@ fn lz4_recipe_builds_and_links_without_cmake() {
         .find(|tc| tc.target == boba_core::Target::host())
         .expect("native compiler");
     let run = |args: &[&str]| {
-        let output = command_output(
-            Command::new(env!("CARGO_BIN_EXE_boba"))
-                .current_dir(root)
-                .env("CC", &toolchain.cc)
-                .args(["--cache-dir", "cache"])
-                .args(args),
-        );
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_boba"));
+        cmd.current_dir(root);
+        if cfg!(target_os = "macos") {
+            cmd.env_remove("CC")
+                .env_remove("CXX")
+                .env("SDKROOT", root.join("not-the-selected.sdk"))
+                .env("MACOSX_DEPLOYMENT_TARGET", "12.3");
+        } else {
+            cmd.env("CC", &toolchain.cc);
+        }
+        let output = command_output(cmd.args(["--cache-dir", "cache"]).args(args));
         print!("{output}");
         output
     };
@@ -995,27 +1033,13 @@ fn lz4_recipe_builds_and_links_without_cmake() {
     let db: Vec<serde_json::Value> =
         serde_json::from_slice(&fs::read(root.join(".boba/compile_commands.json")).unwrap())
             .unwrap();
-    assert_eq!(db.len(), 4);
+    assert_eq!(db.len(), if cfg!(target_os = "macos") { 5 } else { 4 });
     for pair in db.windows(2) {
         assert!(pair[0]["file"].as_str().unwrap() < pair[1]["file"].as_str().unwrap());
     }
     assert_eq!(db[0]["arguments"][0].as_str(), toolchain.cc.to_str());
     assert!(run(&["install"]).starts_with("installed lz4/lz4 1.10.0 -> "));
-    fs::write(root.join("consumer.c"), r#"
-#include <lz4.h>
-#include <stdio.h>
-#include <string.h>
-int main(void) {
-    const char input[] = "boba lz4 round trip";
-    char packed[128], output[sizeof input];
-    int size = LZ4_compress_default(input, packed, (int)sizeof input, (int)sizeof packed);
-    if (size <= 0 || LZ4_decompress_safe(packed, output, size, (int)sizeof output) != sizeof input ||
-        memcmp(input, output, sizeof input) != 0)
-        return 1;
-    puts(LZ4_versionString());
-    return 0;
-}
-"#).unwrap();
+    fs::write(root.join("consumer.c"), LZ4_CONSUMER).unwrap();
     let prefix = root.join(".boba/prefix");
     let out = root.join(format!("consumer{}", std::env::consts::EXE_SUFFIX));
     let mut cc = Command::new(&toolchain.cc);
@@ -1029,7 +1053,9 @@ int main(void) {
     } else {
         cc.arg("-I").arg(prefix.join("include")).arg("consumer.c");
         if cfg!(target_os = "macos") {
-            cc.arg(prefix.join("lib/liblz4.dylib"))
+            cc.arg("-isysroot")
+                .arg(&toolchain.apple_sdk.as_ref().unwrap().path)
+                .arg(prefix.join("lib/liblz4.dylib"))
                 .arg("-Wl,-rpath,@loader_path/.boba/prefix/lib");
         } else {
             cc.arg(prefix.join("lib/liblz4.a"));
@@ -1038,7 +1064,71 @@ int main(void) {
     }
     command_output(&mut cc);
     #[cfg(target_os = "macos")]
-    assert_dylib_paths(&prefix, "liblz4.dylib");
+    {
+        assert_dylib_paths(&prefix, "liblz4.dylib");
+        let sdk = toolchain
+            .apple_sdk
+            .as_ref()
+            .expect("SDK-backed Apple compiler");
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x86_64"
+        };
+        for entry in &db {
+            let args: Vec<_> = entry["arguments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| arg.as_str().unwrap())
+                .collect();
+            assert!(
+                args.windows(2).any(|pair| pair == ["-arch", arch]),
+                "{args:?}"
+            );
+            assert!(args.contains(&"-mmacosx-version-min=12.3.0"), "{args:?}");
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["-isysroot", sdk.path.to_str().unwrap()]),
+                "{args:?}"
+            );
+        }
+        println!(
+            "LZ4 compile flags: -arch {arch} -mmacosx-version-min=12.3.0 -isysroot {}",
+            sdk.path.display()
+        );
+        for file in ["lib/liblz4.dylib", "bin/lz4-consumer"] {
+            let image = prefix.join(file);
+            let actual = command_output(Command::new("lipo").arg("-archs").arg(&image));
+            assert_eq!(actual.trim(), arch);
+            let version = command_output(
+                Command::new("xcrun")
+                    .args(["vtool", "-show-build"])
+                    .arg(&image),
+            );
+            assert!(
+                version.lines().any(|line| line.trim() == "minos 12.3"),
+                "{version}"
+            );
+            assert!(
+                version.lines().any(|line| line
+                    .trim()
+                    .strip_prefix("sdk ")
+                    .and_then(boba_toolchain::macos_version)
+                    .as_ref()
+                    == Some(&sdk.version)),
+                "{version}"
+            );
+            println!(
+                "{file}: architecture {arch}, min macOS 12.3, SDK {}",
+                sdk.version
+            );
+        }
+        fs::remove_dir_all(root.join("cache/build")).unwrap();
+        let installed = command_output(&mut Command::new(prefix.join("bin/lz4-consumer")));
+        assert_eq!(installed.trim(), "1.10.0");
+        print!("installed lz4-consumer: {installed}");
+    }
     let version = command_output(&mut Command::new(out));
     assert_eq!(version.trim(), "1.10.0");
     print!("consumer LZ4_versionString(): {version}");
