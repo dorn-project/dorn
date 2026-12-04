@@ -228,7 +228,7 @@ fn record_backend_options(options: &mut BTreeMap<String, String>, backend: &str,
             options.insert("boba.darwin-backend-args".into(), "2".into());
         }
         (Os::Macos, "meson") => {
-            options.insert("boba.darwin-backend-args".into(), "3".into());
+            options.insert("boba.darwin-backend-args".into(), "4".into());
         }
         (Os::Macos, "recipe") => {
             options.insert("boba.darwin-backend-args".into(), "1".into());

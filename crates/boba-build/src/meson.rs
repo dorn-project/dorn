@@ -271,12 +271,7 @@ fn escape_string(value: &str) -> String {
         .replace('\r', "\\r")
 }
 
-const DARWIN_LANGUAGES: [(&str, &str); 4] = [
-    ("c", "CFLAGS"),
-    ("cpp", "CXXFLAGS"),
-    ("objc", "OBJCFLAGS"),
-    ("objcpp", "OBJCXXFLAGS"),
-];
+const DARWIN_LANGUAGES: [&str; 4] = ["c", "cpp", "objc", "objcpp"];
 
 const DARWIN_RPATH: &str = "-Wl,-rpath,@loader_path/../lib";
 
@@ -299,26 +294,38 @@ fn darwin_flags(arch: &str, min_os: &Version, sdk: Option<&Path>) -> io::Result<
     Ok(flags)
 }
 
-fn env_flags(ctx: &BuildContext, name: &str) -> io::Result<Vec<String>> {
-    let value = ctx.env.vars.get(name).map_or("", String::as_str);
-    shlex::split(value).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("invalid quoting in {name}"),
-        )
-    })
-}
-
 fn darwin_machine_file(
     ctx: &BuildContext,
     arch: &str,
     min_os: &Version,
     cross: bool,
 ) -> io::Result<String> {
-    let c = native_file_path(&ctx.toolchain.cc)?;
-    let cpp = native_file_path(ctx.toolchain.cxx.as_deref().unwrap_or(Path::new("c++")))?;
-    let mut file =
-        format!("[binaries]\nc = '{c}'\ncpp = '{cpp}'\nobjc = '{c}'\nobjcpp = '{cpp}'\n");
+    let mut file = String::from("[binaries]\n");
+    let cxx = ctx.toolchain.cxx.as_deref().unwrap_or(Path::new("c++"));
+    let mut flags = darwin_flags(arch, min_os, ctx.darwin_sdk_path())?;
+    flags.extend([
+        "--start-no-unused-arguments".into(),
+        DARWIN_RPATH.into(),
+        "--end-no-unused-arguments".into(),
+    ]);
+    for (language, compiler) in DARWIN_LANGUAGES.into_iter().zip([
+        ctx.toolchain.cc.as_path(),
+        cxx,
+        ctx.toolchain.cc.as_path(),
+        cxx,
+    ]) {
+        let compiler = compiler
+            .to_str()
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "non-UTF-8 Meson compiler path")
+            })?
+            .to_owned();
+        let _ = writeln!(
+            file,
+            "{language} = {}",
+            meson_array(std::iter::once(&compiler).chain(&flags))
+        );
+    }
     if let Some(ar) = &ctx.toolchain.archiver {
         file.push_str(&format!("ar = '{}'\n", native_file_path(ar)?));
     }
@@ -333,20 +340,6 @@ fn darwin_machine_file(
         file.push_str(&format!(
             "\n[host_machine]\nsystem = 'darwin'\ncpu_family = '{cpu}'\ncpu = '{cpu}'\nendian = 'little'\n\n[properties]\nneeds_exe_wrapper = true\n"
         ));
-    }
-    file.push_str("\n[built-in options]\n");
-    let target = darwin_flags(arch, min_os, ctx.darwin_sdk_path())?;
-    let cppflags = env_flags(ctx, "CPPFLAGS")?;
-    let ldflags = env_flags(ctx, "LDFLAGS")?;
-    for (language, env) in DARWIN_LANGUAGES {
-        let compile = [env_flags(ctx, env)?, cppflags.clone()].concat();
-        let link = [ldflags.clone(), compile.clone(), vec![DARWIN_RPATH.into()]].concat();
-        let _ = writeln!(
-            file,
-            "{language}_args = {}\n{language}_link_args = {}",
-            meson_array(compile.iter().chain(&target)),
-            meson_array(link.iter().chain(&target))
-        );
     }
     Ok(file)
 }
@@ -460,18 +453,12 @@ fn setup_args(ctx: &BuildContext, cross: bool) -> Result<Vec<OsString>, Error> {
             name.strip_prefix("build.").unwrap_or(name)
         };
         if let Some((arch, min_os)) = darwin {
-            let (language, link) = name
+            let language = name
                 .strip_suffix("_link_args")
-                .map(|lang| (lang, true))
-                .or_else(|| name.strip_suffix("_args").map(|lang| (lang, false)))
-                .unwrap_or(("", false));
-            if DARWIN_LANGUAGES.iter().any(|&(lang, _)| lang == language) {
-                let mut flags =
+                .or_else(|| name.strip_suffix("_args"));
+            if language.is_some_and(|language| DARWIN_LANGUAGES.contains(&language)) {
+                let flags =
                     checked_darwin_flags(option, value, arch, min_os, ctx.darwin_sdk_path())?;
-                if link {
-                    flags.push(DARWIN_RPATH.into());
-                }
-                flags.extend(darwin_flags(arch, min_os, ctx.darwin_sdk_path())?);
                 args.push(format!("-D{key}={}", meson_array(&flags)).into());
                 continue;
             }
@@ -552,10 +539,8 @@ mod tests {
         ctx.options
             .insert("meson.build.c_link_args".into(), "-Wl,-dead_strip".into());
         let args = setup_args(&ctx, true).unwrap();
-        assert!(args.contains(&format!("-Dc_link_args=['-Wl,-dead_strip', '{DARWIN_RPATH}', '-arch', 'x86_64', '-mmacosx-version-min=12.3.0']").into()));
-        assert!(args.contains(
-            &"-Dobjcpp_args=['-g', '-arch', 'x86_64', '-mmacosx-version-min=12.3.0']".into()
-        ));
+        assert!(args.contains(&"-Dc_link_args=['-Wl,-dead_strip']".into()));
+        assert!(args.contains(&"-Dobjcpp_args=['-g']".into()));
         assert!(args.contains(&"-Dbuild.c_link_args=-Wl,-dead_strip".into()));
     }
 
@@ -575,17 +560,19 @@ mod tests {
         let cross = darwin_machine_file(&ctx, "x86_64", &min_os, true).unwrap();
         assert!(cross.contains("[host_machine]\nsystem = 'darwin'\ncpu_family = 'x86_64'\ncpu = 'x86_64'\nendian = 'little'"));
         assert!(cross.contains("needs_exe_wrapper = true"));
-        assert!(cross.contains("c = '/sdk path/it\\'s clang'\ncpp = 'clang++'\nobjc = '/sdk path/it\\'s clang'\nobjcpp = 'clang++'"));
         let flags = "'-arch', 'x86_64', '-mmacosx-version-min=13.2.0', '-isysroot', '/SDKs/It\\'s macOS.sdk'";
-        for (language, _) in DARWIN_LANGUAGES {
-            assert!(cross.contains(&format!("{language}_args = [{flags}]")));
-            assert!(cross.contains(&format!(
-                "{language}_link_args = ['{DARWIN_RPATH}', {flags}]"
-            )));
+        for (language, compiler) in DARWIN_LANGUAGES.into_iter().zip([
+            "/sdk path/it\\'s clang",
+            "clang++",
+            "/sdk path/it\\'s clang",
+            "clang++",
+        ]) {
+            assert!(cross.contains(&format!("{language} = ['{compiler}', {flags}, '--start-no-unused-arguments', '{DARWIN_RPATH}', '--end-no-unused-arguments']")));
         }
+        assert!(!cross.contains("[built-in options]"));
         let native = darwin_machine_file(&ctx, "x86_64", &min_os, false).unwrap();
         assert!(!native.contains("[host_machine]"));
-        assert!(native.contains(&format!("objc_args = [{flags}]")));
+        assert!(native.contains(&format!("objc = ['/sdk path/it\\'s clang', {flags},")));
         ctx.toolchain.apple_sdk = None;
         let native = darwin_machine_file(&ctx, "x86_64", &min_os, false).unwrap();
         assert!(!native.contains("-isysroot"));

@@ -527,13 +527,17 @@ fn meson_dylibs_load_from_the_installed_prefix() {
         (
             "probe/meson.build",
             concat!(
-                "project('probe', 'c', 'objc', 'objcpp')\n",
+                "project('probe', 'c', 'objc', 'objcpp', default_options: ['c_args=-DBOBA_PROJECT_DEFAULT=42', 'objc_link_args=-Wl,-dead_strip'])\n",
                 "message('Boba Meson host CPU: ' + host_machine.cpu_family())\n",
+                "assert(get_option('objc_link_args') == ['-Wl,-dead_strip'], 'project linker defaults lost')\n",
                 "base = library('base', 'base.c', install: true)\n",
                 "library('probe', 'probe.m', 'helper.mm', link_with: base, install: true)\n",
             ),
         ),
-        ("probe/base.c", "int base(void) { return 42; }\n"),
+        (
+            "probe/base.c",
+            "int base(void) { return BOBA_PROJECT_DEFAULT; }\n",
+        ),
         (
             "probe/probe.m",
             "#include <TargetConditionals.h>\nint base(void); int probe(void) { return base(); }\n",
