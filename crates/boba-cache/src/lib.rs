@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use boba_core::{Digest, PackageId, SourceId};
+use boba_core::{Digest, PackageId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -26,7 +26,7 @@ pub struct BuildKeyInput {
 
 impl BuildKey {
     pub fn compute(input: &BuildKeyInput) -> Self {
-        let mut text = String::from("buildkey-v1\n");
+        let mut text = String::from("buildkey-v2\n");
         let mut line = |key: &str, value: &str| {
             text.push_str(key);
             text.push('=');
@@ -35,25 +35,7 @@ impl BuildKey {
         };
         line("package.name", &input.package.name.to_string());
         line("package.version", &input.package.version.to_string());
-        match &input.package.source {
-            SourceId::Registry { name } => line("source.registry", name),
-            SourceId::Git { url, rev } => {
-                line("source.git.url", url);
-                line("source.git.rev", rev);
-            }
-            SourceId::Path(path) => match path.to_str() {
-                Some(path) => line("source.path", path),
-                None => {
-                    line("source.path.encoding", std::env::consts::OS);
-                    let mut encoded = String::new();
-                    for byte in path.as_os_str().as_encoded_bytes() {
-                        use std::fmt::Write as _;
-                        let _ = write!(encoded, "{byte:02x}");
-                    }
-                    line("source.path.bytes", &encoded);
-                }
-            },
-        }
+        line("source", &input.package.source.to_string());
         line("source-checksum", &input.source_checksum.to_string());
         line("abi-fingerprint", &input.abi_fingerprint.to_string());
         for (key, value) in &input.options {
@@ -80,6 +62,8 @@ pub struct ArtifactFile {
     pub path: String,
     pub digest: Digest,
     pub executable: bool,
+    /// The install boundary must place this file in private storage before patching it.
+    pub needs_relocation: bool,
 }
 
 pub trait BinaryCache {
@@ -103,7 +87,7 @@ impl BinaryCache for LocalBinaryCache {
 
 #[cfg(test)]
 mod tests {
-    use boba_core::Version;
+    use boba_core::{SourceId, Version};
 
     use super::*;
 
@@ -112,9 +96,7 @@ mod tests {
             package: PackageId {
                 name: "zlib".parse().unwrap(),
                 version: Version::new(1, 0, 0),
-                source: SourceId::Registry {
-                    name: "main".into(),
-                },
+                source: SourceId::default_registry(),
             },
             source_checksum: Digest::of(b"source"),
             abi_fingerprint: Digest::of(b"abi"),
@@ -127,7 +109,7 @@ mod tests {
     fn key_is_canonical_and_dependency_order_independent() {
         let mut input = input();
         assert_eq!(BuildKey::compute(&input), BuildKey(Digest::of(format!(
-            "buildkey-v1\npackage.name=zlib\npackage.version=1.0.0\nsource.registry=main\nsource-checksum={}\nabi-fingerprint={}\n",
+            "buildkey-v2\npackage.name=zlib\npackage.version=1.0.0\nsource=registry+boba+https://index.boba.invalid/\nsource-checksum={}\nabi-fingerprint={}\n",
             input.source_checksum, input.abi_fingerprint
         ).as_bytes())));
         input.dependency_keys = vec![BuildKey(Digest::of(b"one")), BuildKey(Digest::of(b"two"))];
@@ -143,7 +125,7 @@ mod tests {
         let mutations: [fn(&mut BuildKeyInput); 7] = [
             |p| p.package.name = "fmt".parse().unwrap(),
             |p| p.package.version.patch += 1,
-            |p| p.package.source = SourceId::Path("source".into()),
+            |p| p.package.source = SourceId::path("source").unwrap(),
             |p| p.source_checksum = Digest::of(b"other source"),
             |p| p.abi_fingerprint = Digest::of(b"other ABI"),
             |p| {

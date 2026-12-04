@@ -7,6 +7,7 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.85"
 publish = false
+license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 boba-core = { path = "crates/boba-core" }
@@ -17,6 +18,8 @@ boba-toolchain = { path = "crates/boba-toolchain" }
 boba-cas = { path = "crates/boba-cas" }
 boba-registry = { path = "crates/boba-registry" }
 boba-resolver = { path = "crates/boba-resolver" }
+boba-planner = { path = "crates/boba-planner" }
+boba-recipe = { path = "crates/boba-recipe" }
 boba-cache = { path = "crates/boba-cache" }
 boba-build = { path = "crates/boba-build" }
 boba-install = { path = "crates/boba-install" }

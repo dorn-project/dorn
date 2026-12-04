@@ -1,0 +1,18 @@
+[package]
+name = "boba-planner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+boba-core.workspace = true
+boba-abi.workspace = true
+boba-lockfile.workspace = true
+boba-cache.workspace = true
+boba-toolchain.workspace = true
+thiserror.workspace = true

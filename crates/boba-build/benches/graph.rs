@@ -9,7 +9,7 @@ fn topological_order(criterion: &mut Criterion) {
     let package = PackageId {
         name: "benchmark".parse().unwrap(),
         version: Version::new(1, 0, 0),
-        source: SourceId::Path("source".into()),
+        source: SourceId::path("source").unwrap(),
     };
     let key = BuildKey::compute(&BuildKeyInput {
         package: package.clone(),

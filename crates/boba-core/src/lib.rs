@@ -4,12 +4,13 @@ use std::{
     collections::BTreeMap,
     fmt,
     io::{self, Read, Write},
-    path::PathBuf,
     str::FromStr,
 };
 
 pub use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
+
+pub mod cfg;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -19,6 +20,15 @@ pub enum Error {
     Digest(String),
     #[error("invalid target triple: {0}")]
     Target(String),
+    #[error("invalid source ID: {0}")]
+    SourceId(String),
+    #[error("invalid registry protocol: {0}")]
+    RegistryProtocol(String),
+    #[error("invalid cfg expression at byte {offset}: {message}")]
+    Cfg {
+        offset: usize,
+        message: &'static str,
+    },
     #[error("unimplemented: {0}")]
     Unimplemented(&'static str),
 }
@@ -27,15 +37,31 @@ pub enum Error {
 #[serde(try_from = "String", into = "String")]
 pub struct PackageName(String);
 
+impl PackageName {
+    pub fn namespace(&self) -> Option<&str> {
+        self.0.rsplit_once('/').map(|(namespace, _)| namespace)
+    }
+
+    pub fn leaf(&self) -> &str {
+        self.0.rsplit_once('/').map_or(&self.0, |(_, leaf)| leaf)
+    }
+}
+
+fn lower_ident(value: &str) -> bool {
+    value.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+}
+
 impl TryFrom<String> for PackageName {
     type Error = Error;
 
     fn try_from(name: String) -> Result<Self, Error> {
-        if name.len() <= 64
-            && name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        if name.split('/').count() <= 4
             && name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+                .split('/')
+                .all(|segment| segment.len() <= 64 && lower_ident(segment))
         {
             Ok(Self(name))
         } else {
@@ -64,19 +90,160 @@ impl fmt::Display for PackageName {
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SourceId {
-    Registry { name: String },
-    Git { url: String, rev: String },
-    Path(PathBuf),
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum RegistryProtocol {
+    Boba,
+    Conan,
+    Vcpkg,
+    Other(String),
 }
 
+impl FromStr for RegistryProtocol {
+    type Err = Error;
+
+    fn from_str(protocol: &str) -> Result<Self, Error> {
+        match protocol {
+            "boba" => Ok(Self::Boba),
+            "conan" => Ok(Self::Conan),
+            "vcpkg" => Ok(Self::Vcpkg),
+            other if lower_ident(other) => Ok(Self::Other(other.into())),
+            _ => Err(Error::RegistryProtocol(protocol.into())),
+        }
+    }
+}
+
+impl fmt::Display for RegistryProtocol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Boba => "boba",
+            Self::Conan => "conan",
+            Self::Vcpkg => "vcpkg",
+            Self::Other(protocol) => protocol,
+        })
+    }
+}
+
+/// Placeholder until a public Boba index exists; `.invalid` is reserved by RFC 2606.
+pub const DEFAULT_REGISTRY_URL: &str = "https://index.boba.invalid/";
+
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum SourceId {
+    Registry {
+        protocol: RegistryProtocol,
+        url: String,
+    },
+    Git {
+        url: String,
+        rev: String,
+    },
+    Path(String),
+}
+
+impl SourceId {
+    pub fn default_registry() -> Self {
+        Self::Registry {
+            protocol: RegistryProtocol::Boba,
+            url: DEFAULT_REGISTRY_URL.into(),
+        }
+    }
+
+    /// A host-independent, slash-separated path relative to the project.
+    pub fn path(path: &str) -> Result<Self, Error> {
+        if path.contains(['\\', ':'])
+            || path.chars().any(char::is_control)
+            || path
+                .split('/')
+                .any(|segment| matches!(segment, "" | "." | ".."))
+        {
+            return Err(Error::SourceId(format!("path+{path}")));
+        }
+        Ok(Self::Path(path.into()))
+    }
+}
+
+impl FromStr for SourceId {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self, Error> {
+        let valid = |part: &str| {
+            !part.is_empty() && !part.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        };
+        if let Some(path) = value.strip_prefix("path+") {
+            return Self::path(path);
+        }
+        if let Some((protocol, url)) = value
+            .strip_prefix("registry+")
+            .and_then(|rest| rest.split_once('+'))
+        {
+            if valid(url) {
+                return Ok(Self::Registry {
+                    protocol: protocol.parse()?,
+                    url: url.into(),
+                });
+            }
+        }
+        if let Some((url, rev)) = value
+            .strip_prefix("git+")
+            .and_then(|rest| rest.rsplit_once('#'))
+        {
+            if valid(url) && valid(rev) {
+                return Ok(Self::Git {
+                    url: url.into(),
+                    rev: rev.into(),
+                });
+            }
+        }
+        Err(Error::SourceId(value.into()))
+    }
+}
+
+impl fmt::Display for SourceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Registry { protocol, url } => write!(f, "registry+{protocol}+{url}"),
+            Self::Git { url, rev } => write!(f, "git+{url}#{rev}"),
+            Self::Path(path) => write!(f, "path+{path}"),
+        }
+    }
+}
+
+impl TryFrom<String> for SourceId {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self, Error> {
+        value.parse()
+    }
+}
+
+impl From<SourceId> for String {
+    fn from(source: SourceId) -> Self {
+        source.to_string()
+    }
+}
+
+/// A name is unique within a source, not across sources.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct PackageKey {
+    pub source: SourceId,
+    pub name: PackageName,
+}
+
+/// A versioned identity is the tuple (source, name, version).
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct PackageId {
     pub name: PackageName,
     pub version: Version,
     pub source: SourceId,
+}
+
+impl PackageId {
+    pub fn key(&self) -> PackageKey {
+        PackageKey {
+            source: self.source.clone(),
+            name: self.name.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -177,7 +344,8 @@ pub enum Env {
     Other(String),
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Target {
     pub arch: Arch,
     pub os: Os,
@@ -185,6 +353,39 @@ pub struct Target {
 }
 
 impl Target {
+    pub const TIER1: [Self; 6] = [
+        Self {
+            arch: Arch::X86_64,
+            os: Os::Linux,
+            env: Env::Gnu,
+        },
+        Self {
+            arch: Arch::X86_64,
+            os: Os::Windows,
+            env: Env::Msvc,
+        },
+        Self {
+            arch: Arch::X86_64,
+            os: Os::Macos,
+            env: Env::None,
+        },
+        Self {
+            arch: Arch::Aarch64,
+            os: Os::Linux,
+            env: Env::Gnu,
+        },
+        Self {
+            arch: Arch::Aarch64,
+            os: Os::Windows,
+            env: Env::Msvc,
+        },
+        Self {
+            arch: Arch::Aarch64,
+            os: Os::Macos,
+            env: Env::None,
+        },
+    ];
+
     pub fn host() -> Self {
         let os = Self::os(std::env::consts::OS);
         let env = if cfg!(all(target_os = "windows", target_env = "gnu")) {
@@ -265,6 +466,20 @@ impl FromStr for Target {
     }
 }
 
+impl TryFrom<String> for Target {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self, Error> {
+        value.parse()
+    }
+}
+
+impl From<Target> for String {
+    fn from(target: Target) -> Self {
+        target.to_string()
+    }
+}
+
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let arch = match &self.arch {
@@ -293,6 +508,8 @@ impl fmt::Display for Target {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DependencySpec {
     pub name: PackageName,
+    pub source: SourceId,
+    pub cfg: Option<cfg::CfgExpr>,
     pub req: VersionReq,
     pub features: Vec<String>,
     pub optional: bool,
@@ -314,11 +531,82 @@ mod tests {
     #[test]
     fn validates_package_names() {
         assert_eq!("a-0_b".parse::<PackageName>().unwrap().to_string(), "a-0_b");
+        let flat: PackageName = "zlib".parse().unwrap();
+        assert_eq!(flat.namespace(), None);
+        assert_eq!(flat.leaf(), "zlib");
+        let scoped: PackageName = "vendor/team/graphics/lib-2".parse().unwrap();
+        assert_eq!(scoped.namespace(), Some("vendor/team/graphics"));
+        assert_eq!(scoped.leaf(), "lib-2");
         assert!("a".repeat(64).parse::<PackageName>().is_ok());
         assert!("a".repeat(65).parse::<PackageName>().is_err());
-        for invalid in ["", "A", "é", "_name", "0name", "a/b"] {
+        assert!(
+            format!("vendor/{}", "a".repeat(65))
+                .parse::<PackageName>()
+                .is_err()
+        );
+        for invalid in [
+            "",
+            "A",
+            "é",
+            "_name",
+            "0name",
+            "/a",
+            "a/",
+            "a//b",
+            "a/0b",
+            "a/b/c/d/e",
+        ] {
             assert!(invalid.parse::<PackageName>().is_err(), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn source_text_round_trips() {
+        for source in [
+            "registry+boba+https://index.boba.invalid/",
+            "registry+conan+https://packages.example.org/",
+            "registry+vcpkg+https://registry.example.org/",
+            "registry+custom_v2+https://registry.example.org/+index",
+            "git+https://example.org/repo#fragment#revision",
+            "path+vendor/package with spaces",
+        ] {
+            assert_eq!(source.parse::<SourceId>().unwrap().to_string(), source);
+        }
+        assert_eq!(
+            SourceId::default_registry().to_string(),
+            format!("registry+boba+{DEFAULT_REGISTRY_URL}")
+        );
+        for invalid in [
+            "",
+            "registry+boba+",
+            "registry+Invalid+url",
+            "git+#rev",
+            "git+url#",
+            "path+",
+            "path+C:/x",
+            "path+a\\b",
+            "path+/abs",
+            "path+a//b",
+            "path+../escape",
+            "path+a/./b",
+            "path+a/",
+        ] {
+            assert!(invalid.parse::<SourceId>().is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn package_key_ignores_version_but_distinguishes_sources() {
+        let mut package = PackageId {
+            name: "vendor/zlib".parse().unwrap(),
+            version: Version::new(1, 0, 0),
+            source: SourceId::default_registry(),
+        };
+        let key = package.key();
+        package.version = Version::new(2, 0, 0);
+        assert_eq!(package.key(), key);
+        package.source = SourceId::path("vendor/zlib").unwrap();
+        assert_ne!(package.key(), key);
     }
 
     #[test]
@@ -357,5 +645,20 @@ mod tests {
         ] {
             assert!(invalid.parse::<Target>().is_err(), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn tier_one_targets_cover_the_six_platforms() {
+        assert_eq!(
+            Target::TIER1.map(|target| target.to_string()),
+            [
+                "x86_64-linux-gnu",
+                "x86_64-windows-msvc",
+                "x86_64-macos",
+                "aarch64-linux-gnu",
+                "aarch64-windows-msvc",
+                "aarch64-macos",
+            ]
+        );
     }
 }

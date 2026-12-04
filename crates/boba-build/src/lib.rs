@@ -126,7 +126,7 @@ mod tests {
         let package = PackageId {
             name: "test".parse().unwrap(),
             version: Version::new(1, 0, 0),
-            source: SourceId::Path("source".into()),
+            source: SourceId::path("source").unwrap(),
         };
         let key = BuildKey::compute(&BuildKeyInput {
             package: package.clone(),

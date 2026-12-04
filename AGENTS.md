@@ -24,8 +24,21 @@ cargo bench --workspace --no-run --locked
 cargo bench --workspace --locked
 ```
 
-The no-run benchmark command is the CI compile check; the last command measures the
-benchmarks. Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
+The no-run benchmark command compiles targets; the last command measures them.
+Run the same Cargo commands on Ubuntu, Windows, and macOS with native toolchains.
+Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
+
+## Crate ownership
+
+| Crates | Own |
+| --- | --- |
+| `boba-core` | Identities, targets, cfg, digests |
+| `boba-manifest`, `boba-lockfile`, `boba-recipe` | Project inputs, resolved graphs, and declarative recipe inputs, respectively |
+| `boba-registry`, `boba-resolver`, `boba-planner` | Source adapters, version selection, and build/fetch planning, respectively |
+| `boba-toolchain`, `boba-abi` | Toolchain discovery and ABI contracts, respectively |
+| `boba-build`, `boba-install` | Staged builds and user-prefix materialization, respectively |
+| `boba-cache`, `boba-cas` | Build keys/artifact indexes and immutable blob storage, respectively |
+| `boba-cli` | Dispatch, orchestration, and reporting |
 
 ## Parallel ownership
 
@@ -35,10 +48,9 @@ benchmarks. Use Rust 1.85 as the minimum supported version and keep `Cargo.lock`
 2. Check callers and the direct dependency DAG before editing. Keep policy in its owning
    crate and wire public contracts at the CLI boundary. Coordinate interface changes with
    dependent-crate owners before editing.
-3. For public `boba-core` type changes or changes to a canonical encoding, update
-   ARCHITECTURE.md and bump the schema version line of each affected encoding
-   (`abi-v1` or `buildkey-v1` today). For lockfile format changes, update its format
-   version and compatibility tests.
+3. Update ARCHITECTURE.md for public `boba-core` type changes and encoding changes.
+   Changing an encoding requires bumping its version and updating compatibility tests
+   and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v2, recipe v1.
 4. Mark the ROADMAP checkbox only after the behavior and checks are complete; record
    unverified platforms explicitly. Split unrelated work rather than absorbing its scope.
 
@@ -48,12 +60,14 @@ benchmarks. Use Rust 1.85 as the minimum supported version and keep `Cargo.lock`
   gate behavior, not types. Use `std::path` for native paths, `Target::host()` for host
   triple detection, and pass compilation targets explicitly.
 - No unsafe Rust or panics in library code. Return crate-local errors and keep scaffolds
-  returning `Unimplemented` until their behavior is implemented.
+  returning `Unimplemented(&'static str)` until their behavior is implemented.
 - Add external dependencies under `[workspace.dependencies]` first, then inherit them in
   crate manifests. Respect the existing DAG and MSRV.
 - Write tests for implemented behaviors, including empty and error cases where applicable.
   Keep serialized output and tie-breaking deterministic. Test platform-neutral logic with
-  explicit target data; report native platform checks separately.
+  explicit target data. Gate native-only tests and implementations with `#[cfg(...)]`
+  on behavior, not shared types; report native platform checks separately.
+- The workspace is MIT OR Apache-2.0. Per-file license headers are not required.
 - Use Conventional Commits (e.g. `feat: add local binary cache lookup`). Keep commits
   focused on the claimed roadmap item.
 

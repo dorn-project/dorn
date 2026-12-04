@@ -74,8 +74,23 @@ fn architecture_file_examples_parse() {
     };
     let manifest = boba_manifest::Manifest::from_str(example("### Example `boba.toml`")).unwrap();
     let lock = boba_lockfile::Lockfile::from_str(example("### Example `boba.lock`")).unwrap();
-    assert_eq!(manifest.dependencies()[0].name, lock.packages[0].name);
-    assert_eq!(lock.packages[0].dependencies, ["helper 1.0.0"]);
+    assert_eq!(manifest.package.name, lock.packages[0].name);
+    assert_eq!(manifest.package.targets, lock.targets);
+    for (spec, edge) in manifest
+        .dependencies()
+        .iter()
+        .zip(&lock.packages[0].dependencies)
+    {
+        assert_eq!(spec.name, edge.name);
+        assert_eq!(spec.source, edge.source);
+        assert_eq!(spec.cfg, edge.cfg);
+        assert!(spec.req.matches(&edge.version));
+    }
+    assert_eq!(lock.packages[0].dependencies.len(), 2);
+    let windows = "x86_64-windows-msvc".parse().unwrap();
+    let linux = "x86_64-linux-gnu".parse().unwrap();
+    assert_eq!(lock.graph_for(&windows).unwrap().packages.len(), 3);
+    assert_eq!(lock.graph_for(&linux).unwrap().packages.len(), 2);
     assert_eq!(
         boba_lockfile::Lockfile::from_str(&lock.to_string().unwrap()).unwrap(),
         lock

@@ -219,6 +219,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "boba-planner"
+version = "0.0.0"
+dependencies = [
+ "boba-abi",
+ "boba-cache",
+ "boba-core",
+ "boba-lockfile",
+ "boba-toolchain",
+ "thiserror",
+]
+
+[[package]]
+name = "boba-recipe"
+version = "0.0.0"
+dependencies = [
+ "boba-core",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "boba-registry"
 version = "0.0.0"
 dependencies = [

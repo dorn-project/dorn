@@ -2,148 +2,90 @@
 
 ## Remaining implementation tasks
 
-- Wire a native local install from target-aware resolution through an ABI-keyed cache,
-  source builds, and verified prefix materialization.
-- Add sparse registry and remote cache trust, CAS maintenance, more backends, and
-  richer resolution.
+- Wire native install: universal solve, target projection, planning, cached or staged
+  builds, and verified prefix materialization.
+- Add registry adapters and trust, remote cache and CAS maintenance, and richer planning.
 - Add cross-compilation, remote execution, provenance, publishing, and IDE output.
-
-Items are scoped to one agent. **Needs** lists prerequisite IDs; a dash means none.
-Platform notes describe the intended implementation or test coverage, not current support.
-See [AGENTS.md](AGENTS.md) for claiming and closing an item.
 
 ## Phase 0 — Architectural foundation
 
-- [x] **F0** — All crates; needs: —. Define the subsystem DAG and contracts, implement
-  local primitives, scaffold CLI and stubs, and add tests, benchmarks, and the CI matrix.
-  Platforms: Windows/Linux/macOS on x86-64 and ARM64 in CI; Ubuntu local checks, Windows
-  x86-64 GNU cross-build.
+- [x] **F0** — Workspace-wide; no prerequisites. Establish the subsystem DAG,
+  local primitives, CLI stubs, tests, benchmarks, and six-platform CI.
+- [x] **F1** — Workspace-wide; needs F0. Refine source identity, cfg, universal locking,
+  registry interoperability, recipe validation, solver/planner boundaries, and CAS and
+  install integrity contracts. Adopt MIT OR Apache-2.0.
 
-## Phase 1 — Local end-to-end on one machine
+## Parallel assignment
 
-### Resolution and inputs
+**Ready** means only F0/F1 is required. **Any** means assignment to any agent OS,
+not that native verification is optional. Crate names omit the `boba-` prefix.
+Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](AGENTS.md).
 
-- [ ] **M1** — `boba-manifest`; needs F0. Define and evaluate cfg expressions for target
-  dependencies; test malformed conditions and explicit targets for all three OSes.
-- [ ] **L1** — `boba-lockfile`; needs F0. Define structured edges that identify full
-  package identity and can represent target branches; version the format and test
-  deterministic output independent of the host.
-- [ ] **R1** — `boba-resolver`; needs M1, L1. Implement deterministic version selection
-  and conflict diagnostics using the `pubgrub` crate and `MemoryRegistry` tests. Exercise
-  prior locks and explicit targets; keep ABI selection out of the solver.
-- [ ] **G1** — `boba-registry`; needs F0. Define and implement local fixture-backed
-  registry input so local integration can resolve and fetch without HTTP; exercise native
-  paths and validate source checksums before importing blobs.
+### Phase 1 — Local end-to-end
 
-### Toolchain and ABI
+| Item | Crates | Needs | Agent OS | Notes |
+| --- | --- | --- | --- | --- |
+| [ ] **M1** Lock inputs | manifest, lockfile | F1 | Any | **Ready.** Integration fixtures for manifest targets, cfg forks, and deterministic v2 projection. |
+| [ ] **R1** PubGrub baseline | resolver | F1 | Any | **Ready.** Implement `Solver` with `MemoryRegistry` tests for all targets, lock preferences, minimal forks, and conflicts. |
+| [ ] **G1** Local registry | registry | F1 | Any | **Ready.** Fixture-backed adapter using expected CAS digests. |
+| [ ] **T1** Environment probe | toolchain | F1 | Any | **Ready.** Resolve CC/CXX; test native executable lookup. |
+| [ ] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | **Ready.** Implement `GccProbe` and `ClangProbe`; discover version and target. |
+| [ ] **T3** Apple clang | toolchain | F1 | macOS | **Ready.** Implement `AppleProbe` with xcrun and SDK discovery. |
+| [ ] **T4** MSVC | toolchain | F1 | Windows | **Ready.** Implement `MsvcProbe` with vswhere and Visual Studio tool selection. |
+| [ ] **T5** clang-cl | toolchain | F1 | Windows | **Ready.** Add a dedicated probe for MSVC-compatible targets. |
+| [ ] **A1** ABI derivation | abi, toolchain | F1 | Any | **Ready.** Derive `AbiProfile`; cover glibc, CRT, and Darwin deployment targets. |
+| [ ] **P1** Cache root | cli | F1 | Any | **Ready.** Resolve XDG, Library/Caches, and Local AppData from injectable inputs. |
+| [ ] **K1** Local cache | cache | F1 | Any | **Ready.** Implement `BinaryCache` index; test dependency-sensitive keys and atomic publication. |
+| [ ] **P2** Greedy planner | planner | F1 | Any | **Ready.** Project the graph, select default configs, compute dependency-ordered keys, and plan with a fake cache. |
+| [ ] **B1** CMake | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
+| [ ] **B2** Meson | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
+| [ ] **B3** Source staging | build | F1 | Any | **Ready.** Stage verified CAS archives; reject traversal, unsafe links, and collisions. |
+| [ ] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Bounded parallelism, verified cache fallback, and CAS artifact capture. |
+| [ ] **N1** Recipe parser fixtures | recipe | F1 | Any | **Ready.** Exercise v1 parsing and target projection across package shapes. |
+| [ ] **N2** Native recipe executor | build, recipe | B3 | Any | Implement `boba-native` against fake compile drivers; keep escape-hatch steps disabled until sandboxing. |
+| [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GCC/Clang compile, archive, and link flags. |
+| [ ] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang flags, SDK, and deployment target. |
+| [ ] **N5** Windows compile driver | build | N2, T4 | Windows | MSVC/clang-cl flags, libraries, and exports. |
+| [ ] **I1** Destination validation | install | F1 | Any | **Ready.** Validate paths, collisions, and package ownership before writes. |
+| [ ] **I2** Copy and receipts | install | I1 | Any | Verify sources, copy to private storage, and record installed digests. |
+| [ ] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only; test fallback on all three OSes. |
+| [ ] **I4** Reflink | install | I2 | Ubuntu | Linux FICLONE; fall back to Copy by default. |
+| [ ] **I5** Reflink | install | I2 | macOS | Use clonefile; fall back to Copy by default. |
+| [ ] **I6** Reflink | install | I2 | Windows | ReFS block clone; fall back to Copy on unsupported volumes. |
+| [ ] **I7** ELF relocation | install | I2 | Ubuntu | Rewrite RUNPATH on private files; verify CAS remains unchanged. |
+| [ ] **I8** Mach-O relocation | install | I2 | macOS | Rewrite install names/rpaths on private files; account for signing. |
+| [ ] **I9** DLL placement | install | I2 | Windows | Stage DLLs beside executables and detect conflicts without symlinks. |
+| [ ] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
+| [ ] **C1** Lock command | cli | G1, R1 | Any | Wire manifest and solver to safe lock replacement. |
+| [ ] **C2** Fetch command | cli | C1, P1 | Any | Project the selected target and fetch against locked digests. |
+| [ ] **C3** Build command | cli | A1, B4, C2, T1 | Any | Wire toolchain selection, planning, and execution; prove a native build and repeat cache hit. |
+| [ ] **C4** Install command | cli | C3, I2 | Any | Emit package-owned receipts; verify each OS as relocation tasks land. |
 
-- [ ] **T1** — `boba-toolchain`; needs F0. Implement `EnvProbe` for CC/CXX; resolve
-  explicit paths and commands with platform-aware executable lookup, including Windows.
-- [ ] **T2** — `boba-toolchain`; needs F0. Implement `GccProbe`; read version and target
-  on Linux and MinGW Windows, with explicit unsupported behavior where applicable.
-- [ ] **T3** — `boba-toolchain`; needs F0. Implement `ClangProbe`; distinguish upstream
-  Clang from AppleClang and clang-cl. Cover Linux, macOS, and Windows drivers.
-- [ ] **T4** — `boba-toolchain`; needs F0. Implement `AppleProbe` using xcrun for
-  AppleClang and SDK discovery on macOS x86-64/ARM64.
-- [ ] **T5** — `boba-toolchain`; needs F0. Implement `MsvcProbe` using vswhere and
-  Visual Studio tool selection on Windows x86-64/ARM64.
-- [ ] **T6** — `boba-toolchain`; needs T5. Add a dedicated clang-cl probe and account
-  for Windows MSVC-compatible environment and targets.
-- [ ] **A1** — `boba-abi`, `boba-toolchain`; needs T1. Derive `AbiProfile` from
-  `Toolchain` plus measured or explicit build inputs. Cover Linux libc/stdlib, Windows
-  CRT mode, and macOS deployment target; distinguish unknown from known settings.
+### Phase 2 — Distribution and richer planning
 
-### Build and cache
+| Item | Crates | Needs | Agent OS | Notes |
+| --- | --- | --- | --- | --- |
+| [ ] **G2** Sparse HTTP | registry | F1 | Any | **Ready.** Specify index layout and test `SparseHttpRegistry` against local fixtures. |
+| [ ] **G3** Registry trust | registry, cli | G2, C2 | Any | Index signing, trust policy, key rotation, and verified downloads. |
+| [ ] **G4** Foreign version mapping | registry | F1 | Any | **Ready.** Specify upstream string retention and deterministic ordering; fixture Conan revisions and vcpkg port-version. |
+| [ ] **G5** Conan adapter | registry | G4 | Any | Translate names, metadata, and build information into the Conan source scope. |
+| [ ] **G6** vcpkg adapter | registry | G4 | Any | Translate ports, versions, and build information into the vcpkg source scope. |
+| [ ] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | HTTP/S3 indexes and checksum-verified CAS import. |
+| [ ] **K3** CAS GC | cas, cache | K1, C4 | Any | Track references and writes; clear read-only before deletion on Windows. |
+| [ ] **B5** Autotools | build | B4 | Any | Verify Linux/macOS builds; specify Windows shell/tool limits. |
+| [ ] **B6** MSBuild | build | B4, T4 | Windows | Verify configurations on x86-64 and ARM64. |
+| [ ] **N6** Recipe steps | build, cache | N2 | Any | Opt-in argv execution, declared inputs only, no network, non-hermetic metadata; verify native isolation. |
+| [ ] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional compatibility and candidate lookup without weakening keys. |
+| [ ] **M2** Workspaces | manifest, cli | C1 | Any | Deterministic member selection and shared locking. |
+| [ ] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features; test target splits without extending cfg keys. |
+| [ ] **P3** Joint solver | planner | R1, P2, K1 | Any | Compare `Cost` and score locks by ABI, config, compile cost, and cache reuse; planner may depend on resolver. |
 
-- [ ] **P1** — `boba-cli`; needs F0. Resolve the per-user cache root and configuration
-  overrides; implement XDG, macOS user caches, and Windows Local AppData with injectable
-  environment inputs.
-- [ ] **K1** — `boba-cache`; needs F0. Implement the local `BinaryCache` index with
-  atomic publication, corruption handling, and miss/error separation; cover Windows
-  no-clobber and file-sharing behavior. Consume the caller-supplied root.
-- [ ] **B1** — `boba-build`; needs F0. Implement `CMakeBackend` staged phases and
-  test generators, configurations, and spaced paths on Windows/Linux/macOS.
-- [ ] **B2** — `boba-build`; needs F0. Implement `MesonBackend` staged phases; test
-  executable lookup, install staging, and process error propagation across the three OSes.
-- [ ] **B3** — `boba-build`; needs G1. Stage registry sources from CAS and define
-  supported archive input; test unsafe paths, links, and case collisions without relying
-  on a system archive tool.
-- [ ] **B4** — `boba-build`; needs A1, B1, B3, K1. Implement the build executor with
-  bounded parallel jobs, dependency readiness, cache hit/fallback, and artifact capture
-  into CAS. Test with a fake backend/cache as well as a native CMake smoke fixture.
+### Phase 3 — Cross-platform workflows and ecosystem
 
-### Installation
-
-- [ ] **I1** — `boba-install`, `boba-cache`; needs F0. Establish package ownership
-  for receipts and validate prefix-relative destinations and conflicts, including Windows
-  drive paths, reserved names, case collisions, and macOS case-insensitive volumes.
-- [ ] **I2** — `boba-install`; needs I1. Implement Copy with verified bytes and
-  executable handling where meaningful; test on Windows/Linux/macOS.
-- [ ] **I3** — `boba-install`; needs I2. Implement Hardlink where same-volume and
-  immutability requirements are met; test unsupported and cross-volume fallback.
-- [ ] **I4** — `boba-install`; needs I3. Implement Linux Reflink where supported by
-  the filesystem and preserve the fallback to Hardlink/Copy.
-- [ ] **I5** — `boba-install`; needs I3. Implement macOS clone/Reflink where
-  supported and preserve the same fallback order.
-- [ ] **I6** — `boba-install`; needs I3. Implement or explicitly mark unsupported
-  Windows Reflink for relevant filesystems; verify fallback without requiring symlinks.
-- [ ] **I7** — `boba-install`; needs I2. Implement ELF RUNPATH relocation on Linux
-  without modifying a CAS-backed hardlink.
-- [ ] **I8** — `boba-install`; needs I2. Implement Mach-O install_name/rpath handling
-  on macOS; account for signatures and preserve the original CAS data.
-- [ ] **I9** — `boba-install`; needs I2. Place required Windows DLLs next to
-  executables and detect name conflicts without symlink privileges.
-
-### CLI wiring
-
-- [ ] **C1** — `boba-cli`; needs G1, R1. Wire lock to manifest/registry resolution and
-  safe lockfile replacement; exercise both explicit and host target selection.
-- [ ] **C2** — `boba-cli`; needs C1, P1. Wire fetch to locked sources and local CAS;
-  exercise a fresh cache and repeated fetch on native paths.
-- [ ] **C3** — `boba-cli`; needs B4, C2. Wire build to toolchain selection and the
-  executor; demonstrate a native build, its failure reporting, and a repeat cache hit.
-- [ ] **C4** — `boba-cli`; needs C3, I3, I7, I8, I9. Wire install to prefix
-  materialization and receipts; verify the sequence on one native runner and add native
-  smoke checks for the other OSes as their fixtures become available.
-
-## Phase 2 — Network distribution and richer resolution
-
-- [ ] **G2** — `boba-registry`; needs G1, R1. Specify sparse HTTP index layout and
-  implement `SparseHttpRegistry` metadata/source transport against a local HTTP fixture.
-  Use identical index bytes across OSes; do not enable unverified production fetching.
-- [ ] **G3** — `boba-registry`, `boba-cli`; needs G2, C2. Define registry trust and
-  verify index signatures, source checksums, and key rotation/failures before enabling
-  production fetch; use cross-platform verification vectors.
-- [ ] **K2** — `boba-cache`, `boba-cas`; needs K1, G3, C3. Add remote binary cache
-  with HTTP/S3 transport and verified CAS ingestion. Distinguish offline, miss, and
-  corruption on every OS.
-- [ ] **K3** — `boba-cas`, `boba-cache`; needs K1, C4. Add CAS garbage collection
-  based on live references, accounting for in-flight writes and Windows file sharing.
-- [ ] **B5** — `boba-build`; needs B4. Implement `AutotoolsBackend` for Linux and
-  macOS; document and test any supported Windows shell/tool environment.
-- [ ] **B6** — `boba-build`; needs B4, T5. Implement `MsBuildBackend` for Windows
-  x86-64/ARM64 with explicit configuration and toolchain paths.
-- [ ] **A2** — `boba-abi`, `boba-cache`; needs A1, K1. Define directional ABI
-  relaxations (e.g. glibc minimum and Darwin deployment version) and how to look up
-  candidates without weakening exact build keys. Keep unsupported cases conservative.
-- [ ] **M2** — `boba-manifest`, `boba-cli`; needs C1. Specify and implement
-  workspaces with deterministic member selection and shared locking; test native path
-  semantics.
-- [ ] **R2** — `boba-resolver`; needs R1. Implement feature unification, optional and
-  default features, with target-split regression tests.
-
-## Phase 3 — Cross-platform workflows and ecosystem
-
-- [ ] **X1** — `boba-toolchain`, `boba-build`; needs A1, B1, B2, C4. Add host/target
-  separation in orchestration, cross-toolchains and sysroots; cover x86-64 ↔ ARM64 and
-  document supported host/target pairs.
-- [ ] **X2** — `boba-build`, `boba-cache`; needs B4, K2, X1. Define hermetic remote
-  execution inputs and worker compatibility; prototype one worker platform without making
-  remote execution mandatory.
-- [ ] **S1** — `boba-cli`, `boba-lockfile`; needs G3, C4. Export an SBOM from
-  resolved package identities and source provenance with platform-independent output.
-- [ ] **G4** — `boba-registry`, `boba-cli`; needs G3. Define authenticated publishing
-  and signing against a registry protocol; test with a local server on native paths. Do
-  not build a hosting service into Boba.
-- [ ] **E1** — `boba-build`, `boba-cli`; needs C3, X1. Export
-  `compile_commands.json` for IDE integration with host/target-aware executable paths.
+| Item | Crates | Needs | Agent OS | Notes |
+| --- | --- | --- | --- | --- |
+| [ ] **X1** Cross-compilation | toolchain, build | A1, B1, B2, C4 | Any | Host/target separation, sysroots, and tested x86-64/ARM64 pairs. |
+| [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Define hermetic worker inputs; prototype one worker platform. |
+| [ ] **S1** SBOM | cli, lockfile | G3, C4 | Any | Export deterministic package identity and provenance. |
+| [ ] **G7** Publish | registry, cli | G3 | Any | Authenticate and sign publications; no hosting service. |
+| [ ] **E1** IDE output | build, cli | C3, X1 | Any | Export `compile_commands.json` with host/target-aware executable paths. |

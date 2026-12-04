@@ -12,9 +12,7 @@ fn memory_registry_fetch_uses_full_identity_and_stores_verified_bytes() {
     let id = PackageId {
         name: "zlib".parse().unwrap(),
         version: Version::new(1, 0, 0),
-        source: SourceId::Registry {
-            name: registry.name().into(),
-        },
+        source: SourceId::default_registry(),
     };
     assert!(matches!(
         registry.fetch_source(&id, &cas),
@@ -36,7 +34,7 @@ fn memory_registry_fetch_uses_full_identity_and_stores_verified_bytes() {
     assert_eq!(registry.fetch_source(&id, &cas).unwrap(), checksum);
     assert_eq!(cas.read(&checksum).unwrap(), bytes);
     let mut wrong_source = id;
-    wrong_source.source = SourceId::Path("local".into());
+    wrong_source.source = SourceId::path("local").unwrap();
     assert!(matches!(
         registry.fetch_source(&wrong_source, &cas),
         Err(Error::MissingSource(_))
