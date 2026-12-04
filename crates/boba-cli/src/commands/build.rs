@@ -62,7 +62,7 @@ pub(super) fn build(
     let toolchain = candidates
         .into_iter()
         .filter(|toolchain| toolchain.target == target)
-        .min_by_key(|toolchain| toolchain.runtime.is_none())
+        .min_by_key(|toolchain| target.env == boba_core::Env::Msvc && toolchain.runtime.is_none())
         .ok_or_else(|| Error::NoToolchain {
             target: target.clone(),
             details: errors

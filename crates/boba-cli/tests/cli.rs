@@ -178,7 +178,13 @@ index = "registry"
         .unwrap()
         .unwrap()
         .path();
-    let key = boba_core::Digest::of(manifest.canonicalize().unwrap().as_os_str().as_encoded_bytes());
+    let key = boba_core::Digest::of(
+        manifest
+            .canonicalize()
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes(),
+    );
     let name = if cfg!(windows) {
         format!("{}.toml", key.hex())
     } else {

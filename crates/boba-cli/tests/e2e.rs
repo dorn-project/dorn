@@ -88,6 +88,36 @@ fn command_output(command: &mut Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+fn run_consumer(command: &mut Command, prefix: &Path) -> String {
+    if cfg!(windows) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        command.env(
+            "PATH",
+            std::env::join_paths(
+                std::iter::once(prefix.join("bin")).chain(std::env::split_paths(&path)),
+            )
+            .unwrap(),
+        );
+    }
+    command_output(command)
+}
+
+fn native_consumer_compiler() -> (boba_toolchain::Toolchain, boba_toolchain::ProbeEnv) {
+    let mut env = boba_toolchain::ProbeEnv::from_process();
+    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
+        env.vars.insert("CC".into(), "/usr/bin/clang".into());
+    }
+    let target = boba_core::Target::host();
+    let toolchain = boba_toolchain::detect(&env)
+        .0
+        .into_iter()
+        .filter(|tc| tc.target == target)
+        .min_by_key(|tc| cfg!(windows) && tc.runtime.is_none())
+        .expect("native compiler");
+    let env = boba_toolchain::msvc_build_env(env, &toolchain).unwrap();
+    (toolchain, env)
+}
+
 fn compile_consumer(root: &Path, prefix: &Path, shared: bool) {
     fs::write(root.join("CMakeLists.txt"), r#"
 cmake_minimum_required(VERSION 3.24)
@@ -151,7 +181,10 @@ int main(void) {
         "consumer-build/bin/consumer{}",
         std::env::consts::EXE_SUFFIX
     );
-    let version = command_output(Command::new(root.join(program)).env_remove("LD_LIBRARY_PATH"));
+    let version = run_consumer(
+        Command::new(root.join(program)).env_remove("LD_LIBRARY_PATH"),
+        prefix,
+    );
     assert!(
         version.contains("1.3.1"),
         "unexpected zlib version: {version}"
@@ -267,6 +300,7 @@ fn zlib_shared_elf_has_origin_runpath() {
 #[test]
 #[ignore = "requires network access, curl, Meson, Ninja, and a native C compiler"]
 fn inih_meson_installs_and_links_a_consumer() {
+    #[cfg(not(windows))]
     if Command::new("meson").arg("--version").output().is_err() {
         eprintln!("skipping inih: Meson is not installed");
         return;
@@ -325,15 +359,7 @@ fixture = { url = "registry" }
 "#,
     )
     .unwrap();
-    let mut env = boba_toolchain::ProbeEnv::from_process();
-    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
-        env.vars.insert("CC".into(), "/usr/bin/clang".into());
-    }
-    let toolchain = boba_toolchain::detect(&env)
-        .0
-        .into_iter()
-        .find(|tc| tc.target == boba_core::Target::host())
-        .expect("native compiler");
+    let (toolchain, env) = native_consumer_compiler();
     let run = |args: &[&str]| {
         let output = command_output(
             Command::new(env!("CARGO_BIN_EXE_boba"))
@@ -372,12 +398,17 @@ int main(void) {
     let out = root.join(format!("consumer{}", std::env::consts::EXE_SUFFIX));
     let mut cc = Command::new(&toolchain.cc);
     cc.current_dir(root);
+    if cfg!(windows) {
+        cc.envs(&env.vars)
+            .env("PATH", std::env::join_paths(&env.path_dirs).unwrap());
+    }
     if toolchain.target.env == boba_core::Env::Msvc {
-        cc.args(["/nologo", "/I"])
+        cc.args(["/nologo", "/MD", "/I"])
             .arg(prefix.join("include"))
             .arg("consumer.c")
-            .arg(prefix.join("lib/inih.lib"))
-            .arg(format!("/Fe{}", out.display()));
+            .arg(format!("/Fe{}", out.display()))
+            .arg("/link")
+            .arg(prefix.join("lib/libinih.a"));
     } else {
         cc.arg("-I")
             .arg(prefix.join("include"))
@@ -387,7 +418,7 @@ int main(void) {
             .arg(&out);
     }
     command_output(&mut cc);
-    let result = command_output(&mut Command::new(out));
+    let result = run_consumer(&mut Command::new(out), &prefix);
     assert_eq!(result.trim(), "inih parsed test.answer=42");
     print!("{result}");
 }
@@ -501,15 +532,7 @@ fn lz4_recipe_builds_and_links_without_cmake() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     lz4_fixture(root);
-    let mut env = boba_toolchain::ProbeEnv::from_process();
-    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
-        env.vars.insert("CC".into(), "/usr/bin/clang".into());
-    }
-    let toolchain = boba_toolchain::detect(&env)
-        .0
-        .into_iter()
-        .find(|tc| tc.target == boba_core::Target::host())
-        .expect("native compiler");
+    let (toolchain, env) = native_consumer_compiler();
     let run = |args: &[&str]| {
         let output = command_output(
             Command::new(env!("CARGO_BIN_EXE_boba"))
@@ -544,8 +567,12 @@ int main(void) {
     let out = root.join(format!("consumer{}", std::env::consts::EXE_SUFFIX));
     let mut cc = Command::new(&toolchain.cc);
     cc.current_dir(root);
+    if cfg!(windows) {
+        cc.envs(&env.vars)
+            .env("PATH", std::env::join_paths(&env.path_dirs).unwrap());
+    }
     if toolchain.target.env == boba_core::Env::Msvc {
-        cc.args(["/nologo", "/I"])
+        cc.args(["/nologo", "/MD", "/I"])
             .arg(prefix.join("include"))
             .arg("consumer.c")
             .arg(prefix.join("lib/lz4.lib"))
@@ -559,7 +586,7 @@ int main(void) {
             .arg(&out);
     }
     command_output(&mut cc);
-    let version = command_output(&mut Command::new(out));
+    let version = run_consumer(&mut Command::new(out), &prefix);
     assert_eq!(version.trim(), "1.10.0");
     print!("consumer LZ4_versionString(): {version}");
 }
