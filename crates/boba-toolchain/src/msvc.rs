@@ -338,6 +338,10 @@ mod discovery {
             include.push(atl);
         }
         let mut lib = vec![tools.join("lib").join(target)];
+        let atl = tools.join("ATLMFC").join("lib").join(target);
+        if atl.is_dir() {
+            lib.push(atl);
+        }
         let mut path = vec![host_bin.join(target)];
         if host != target {
             path.push(host_bin.join(host));
@@ -403,6 +407,7 @@ pub(super) mod tests {
             write(tools.join("bin/Hostarm64").join(target).join("cl.exe"), "");
         }
         fs::create_dir_all(tools.join("ATLMFC/include")).unwrap();
+        fs::create_dir_all(tools.join("ATLMFC/lib/x64")).unwrap();
 
         let sdk = root.join("Custom SDK");
         let mut env = env;
@@ -466,6 +471,7 @@ pub(super) mod tests {
             x64.environment.lib,
             [
                 tools.join("lib/x64"),
+                tools.join("ATLMFC/lib/x64"),
                 sdk.join("Lib/10.0.22621.0/ucrt/x64"),
                 sdk.join("Lib/10.0.22621.0/um/x64"),
             ]
