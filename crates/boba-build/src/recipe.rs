@@ -456,15 +456,23 @@ impl Driver<'_> {
                 args.push(prefixed("/IMPLIB:", output.with_extension("lib")));
             }
         } else {
+            let darwin = self.ctx.toolchain.target.os == Os::Macos;
             if shared {
-                args.push(
-                    if self.ctx.toolchain.target.os == Os::Macos {
-                        "-dynamiclib"
-                    } else {
-                        "-shared"
-                    }
-                    .into(),
-                );
+                args.push(if darwin { "-dynamiclib" } else { "-shared" }.into());
+                if darwin {
+                    let filename = output
+                        .file_name()
+                        .ok_or_else(|| invalid("missing library filename"))?;
+                    args.extend([
+                        "-Xlinker".into(),
+                        "-install_name".into(),
+                        "-Xlinker".into(),
+                        prefixed("@rpath/", filename),
+                    ]);
+                }
+            }
+            if darwin {
+                args.push("-Wl,-rpath,@loader_path/../lib".into());
             }
             self.deployment(&mut args);
             args.extend(["-o".into(), output.as_os_str().into()]);

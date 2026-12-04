@@ -88,6 +88,23 @@ fn command_output(command: &mut Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+#[cfg(target_os = "macos")]
+fn assert_dylib_paths(prefix: &Path, name: &str) {
+    let library = prefix.join("lib").join(name);
+    let id = command_output(Command::new("otool").arg("-D").arg(&library));
+    assert_eq!(
+        id.lines().nth(1).unwrap().strip_prefix("@rpath/"),
+        Some(name),
+        "{id}"
+    );
+    let commands = command_output(Command::new("otool").arg("-l").arg(&library));
+    assert!(
+        commands.contains("path @loader_path/../lib (offset "),
+        "{commands}"
+    );
+    println!("{name} has an @rpath install name and an @loader_path-relative rpath");
+}
+
 fn compile_consumer(root: &Path, prefix: &Path, shared: bool) {
     fs::write(root.join("CMakeLists.txt"), r#"
 cmake_minimum_required(VERSION 3.24)
@@ -151,7 +168,12 @@ int main(void) {
         "consumer-build/bin/consumer{}",
         std::env::consts::EXE_SUFFIX
     );
-    let version = command_output(Command::new(root.join(program)).env_remove("LD_LIBRARY_PATH"));
+    let version = command_output(
+        Command::new(root.join(program))
+            .env_remove("LD_LIBRARY_PATH")
+            .env_remove("DYLD_LIBRARY_PATH")
+            .env_remove("DYLD_FALLBACK_LIBRARY_PATH"),
+    );
     assert!(
         version.contains("1.3.1"),
         "unexpected zlib version: {version}"
@@ -219,10 +241,10 @@ fn zlib_build_reuses_the_binary_cache() {
     println!("verified installed files and original read-only CAS objects");
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 #[ignore = "requires network access, curl, CMake, and a native C compiler"]
-fn zlib_shared_elf_has_origin_runpath() {
+fn zlib_shared_library_is_relocatable() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fixture(root);
@@ -247,19 +269,24 @@ fn zlib_shared_elf_has_origin_runpath() {
     run(&["lock"]);
     run(&["install"]);
     let prefix = root.join(".boba/prefix");
-    let library = prefix.join("lib/libz.so");
-    assert!(library.is_file());
-    let cas = boba_cas::LocalCas::open(root.join("cache/cas")).unwrap();
-    let artifact = boba_cache::ArtifactManifest::capture(&cas, &prefix).unwrap();
-    assert!(
-        !artifact
-            .files
-            .iter()
-            .find(|file| file.path == "lib/libz.so")
-            .unwrap()
-            .needs_relocation
-    );
-    println!("zlib shared library has an origin-relative RUNPATH");
+    #[cfg(target_os = "linux")]
+    {
+        let library = prefix.join("lib/libz.so");
+        assert!(library.is_file());
+        let cas = boba_cas::LocalCas::open(root.join("cache/cas")).unwrap();
+        let artifact = boba_cache::ArtifactManifest::capture(&cas, &prefix).unwrap();
+        assert!(
+            !artifact
+                .files
+                .iter()
+                .find(|file| file.path == "lib/libz.so")
+                .unwrap()
+                .needs_relocation
+        );
+        println!("zlib shared library has an origin-relative RUNPATH");
+    }
+    #[cfg(target_os = "macos")]
+    assert_dylib_paths(&prefix, "libz.dylib");
     compile_consumer(root, &prefix, true);
     run(&["install", "--verify"]);
 }
@@ -427,6 +454,11 @@ fn lz4_fixture(root: &Path) {
             archives.append_data(&mut header, path, &mut entry).unwrap();
         }
     }
+    let kind = if cfg!(target_os = "macos") {
+        "shared"
+    } else {
+        "static"
+    };
     let recipe = format!(
         r#"
 recipe = 1
@@ -438,7 +470,7 @@ url = "{LZ4_ARCHIVE}"
 checksum = "{upstream}"
 [[library]]
 name = "lz4"
-kind = "static"
+kind = "{kind}"
 sources = ["lib/lz4.c", "lib/lz4hc.c", "lib/lz4frame.c", "lib/xxhash.c"]
 public-include-dirs = ["lib"]
 [[install]]
@@ -551,14 +583,18 @@ int main(void) {
             .arg(prefix.join("lib/lz4.lib"))
             .arg(format!("/Fe{}", out.display()));
     } else {
-        cc.arg("-I")
-            .arg(prefix.join("include"))
-            .arg("consumer.c")
-            .arg(prefix.join("lib/liblz4.a"))
-            .arg("-o")
-            .arg(&out);
+        cc.arg("-I").arg(prefix.join("include")).arg("consumer.c");
+        if cfg!(target_os = "macos") {
+            cc.arg(prefix.join("lib/liblz4.dylib"))
+                .arg("-Wl,-rpath,@loader_path/.boba/prefix/lib");
+        } else {
+            cc.arg(prefix.join("lib/liblz4.a"));
+        }
+        cc.arg("-o").arg(&out);
     }
     command_output(&mut cc);
+    #[cfg(target_os = "macos")]
+    assert_dylib_paths(&prefix, "liblz4.dylib");
     let version = command_output(&mut Command::new(out));
     assert_eq!(version.trim(), "1.10.0");
     print!("consumer LZ4_versionString(): {version}");

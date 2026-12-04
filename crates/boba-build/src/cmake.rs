@@ -99,8 +99,14 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
     if let Some(cxx) = &ctx.toolchain.cxx {
         args.push(define("CMAKE_CXX_COMPILER", cxx));
     }
-    if ctx.toolchain.target.os == Os::Linux {
-        args.push(define("CMAKE_INSTALL_RPATH", "$ORIGIN/../lib"));
+    match ctx.toolchain.target.os {
+        Os::Linux => args.push(define("CMAKE_INSTALL_RPATH", "$ORIGIN/../lib")),
+        Os::Macos => args.extend([
+            define("CMAKE_MACOSX_RPATH", "ON"),
+            define("CMAKE_INSTALL_NAME_DIR", "@rpath"),
+            define("CMAKE_INSTALL_RPATH", "@loader_path/../lib"),
+        ]),
+        _ => {}
     }
     if let CRuntime::Darwin { min_os } = &ctx.abi.c_runtime {
         args.push(define("CMAKE_OSX_DEPLOYMENT_TARGET", min_os.to_string()));

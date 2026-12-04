@@ -1,5 +1,7 @@
 use std::{ffi::OsString, io, path::PathBuf};
 
+use boba_core::Os;
+
 use crate::{BuildBackend, BuildContext, Error, cmake::run};
 
 pub struct MesonBackend;
@@ -32,9 +34,14 @@ impl BuildBackend for MesonBackend {
             if let boba_abi::CRuntime::Darwin { min_os } = &ctx.abi.c_runtime {
                 command.env("MACOSX_DEPLOYMENT_TARGET", min_os.to_string());
             }
-            if ctx.toolchain.target.os == boba_core::Os::Linux {
+            let rpath = match ctx.toolchain.target.os {
+                Os::Linux => Some("$ORIGIN/../lib"),
+                Os::Macos => Some("@loader_path/../lib"),
+                _ => None,
+            };
+            if let Some(rpath) = rpath {
                 let ldflags = ctx.env.vars.get("LDFLAGS").map_or("", String::as_str);
-                command.env("LDFLAGS", format!("{ldflags} '-Wl,-rpath,$ORIGIN/../lib'"));
+                command.env("LDFLAGS", format!("{ldflags} '-Wl,-rpath,{rpath}'"));
             }
             Ok(())
         })
