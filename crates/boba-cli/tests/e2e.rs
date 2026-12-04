@@ -548,15 +548,23 @@ fn meson_dylibs_load_from_the_installed_prefix() {
                 "  assert(dependency('boba-host-only', method: 'pkg-config', native: true).found())\n",
                 "endif\n",
                 "assert(get_option('objc_link_args') == ['-Wl,-dead_strip'], 'project linker defaults lost')\n",
-                "base = library('base', 'base.c', install: true)\n",
+                "subdir('lib')\n",
                 "library('probe', 'probe.m', 'helper.mm', link_with: base, install: true)\n",
                 "plugin = library('extra', 'extra.c', install: true, install_dir: 'plugins')\n",
-                "executable('boba-probe', 'main.c', link_with: [base, plugin], install: true)\n",
+                "subdir('bin')\n",
             ),
         ),
         (
-            "probe/base.c",
+            "probe/lib/base.c",
             "int base(void) { return BOBA_PROJECT_DEFAULT; }\n",
+        ),
+        (
+            "probe/lib/meson.build",
+            "base = library('base', 'base.c', install: true)\n",
+        ),
+        (
+            "probe/bin/meson.build",
+            "executable('boba-probe', 'main.c', link_with: [base, plugin], install: true)\n",
         ),
         (
             "probe/probe.m",
@@ -568,7 +576,7 @@ fn meson_dylibs_load_from_the_installed_prefix() {
         ),
         ("probe/extra.c", "int extra(void) { return 42; }\n"),
         (
-            "probe/main.c",
+            "probe/bin/main.c",
             "int base(void); int extra(void); int main(void) { return base() != 42 || extra() != 42; }\n",
         ),
     ] {

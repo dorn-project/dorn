@@ -198,9 +198,17 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
             let mut args = Vec::<OsString>::new();
             let mut changes = BTreeSet::new();
             let mut command = "";
+            let mut has_rpath = false;
+            let mut needs_rpath = false;
             for line in loads.lines().map(str::trim_start) {
                 if let Some(value) = line.strip_prefix("cmd ") {
                     command = value;
+                }
+                if command == "LC_RPATH" {
+                    has_rpath |= line
+                        .strip_prefix("path ")
+                        .and_then(|path| path.rsplit_once(" (offset "))
+                        .is_some_and(|(path, _)| path == DARWIN_LIB_RPATH);
                 }
                 let Some((old, _)) = line
                     .strip_prefix("name ")
@@ -208,6 +216,15 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
                 else {
                     continue;
                 };
+                let is_dependency = matches!(
+                    command,
+                    "LC_LOAD_DYLIB"
+                        | "LC_LOAD_WEAK_DYLIB"
+                        | "LC_REEXPORT_DYLIB"
+                        | "LC_LOAD_UPWARD_DYLIB"
+                        | "LC_LAZY_LOAD_DYLIB"
+                );
+                needs_rpath |= is_dependency && old.starts_with("@rpath/");
                 let old_path = Path::new(old);
                 let Ok(relative) = old_path
                     .strip_prefix(canonical)
@@ -221,14 +238,9 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
                         let new = format!("@rpath/{}", library.unwrap_or(relative).display());
                         args.extend(["-id".into(), new.into()]);
                     }
-                    "LC_LOAD_DYLIB"
-                    | "LC_LOAD_WEAK_DYLIB"
-                    | "LC_REEXPORT_DYLIB"
-                    | "LC_LOAD_UPWARD_DYLIB"
-                    | "LC_LAZY_LOAD_DYLIB"
-                        if changes.insert(old) =>
-                    {
+                    _ if is_dependency && changes.insert(old) => {
                         let new = if let Some(library) = library {
+                            needs_rpath = true;
                             format!("@rpath/{}", library.display())
                         } else {
                             let depth = dir
@@ -242,6 +254,9 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
                     }
                     _ => {}
                 }
+            }
+            if needs_rpath && !has_rpath {
+                args.extend(["-add_rpath".into(), DARWIN_LIB_RPATH.into()]);
             }
             if !args.is_empty() {
                 args.push(path.clone().into_os_string());
@@ -328,7 +343,7 @@ fn escape_string(value: &str) -> String {
 
 const DARWIN_LANGUAGES: [&str; 4] = ["c", "cpp", "objc", "objcpp"];
 
-const DARWIN_RPATH: &str = "-Wl,-rpath,@loader_path/../lib";
+const DARWIN_LIB_RPATH: &str = "@loader_path/../lib";
 
 fn darwin_flags(arch: &str, min_os: &Version, sdk: Option<&Path>) -> io::Result<Vec<String>> {
     let mut flags = vec![
@@ -360,7 +375,7 @@ fn darwin_machine_file(
     let mut flags = darwin_flags(arch, min_os, ctx.darwin_sdk_path())?;
     flags.extend([
         "--start-no-unused-arguments".into(),
-        DARWIN_RPATH.into(),
+        format!("-Wl,-rpath,{DARWIN_LIB_RPATH}"),
         "--end-no-unused-arguments".into(),
     ]);
     for (language, compiler) in DARWIN_LANGUAGES.into_iter().zip([
@@ -771,7 +786,7 @@ mod tests {
             "'''/sdk path/it's''' + ' clang'",
             "'clang++'",
         ]) {
-            assert!(cross.contains(&format!("{language} = [{compiler}, {flags}, '--start-no-unused-arguments', '{DARWIN_RPATH}', '--end-no-unused-arguments']")));
+            assert!(cross.contains(&format!("{language} = [{compiler}, {flags}, '--start-no-unused-arguments', '-Wl,-rpath,{DARWIN_LIB_RPATH}', '--end-no-unused-arguments']")));
         }
         assert!(!cross.contains("[built-in options]"));
         let native = darwin_machine_file(&ctx, "x86_64", &min_os, false).unwrap();

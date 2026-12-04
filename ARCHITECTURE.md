@@ -404,6 +404,7 @@ CMake and Meson reject package options that conflict with the selected Darwin ar
 Deployment versions are compared numerically; CMake also accepts SDK names that resolve to the selected SDK path.
 CMake and Meson use cross mode for non-native Darwin architectures. CMake roots package, library, and header lookup in dependency prefixes and the selected SDK, and Meson restricts target pkg-config lookup to dependency prefixes without changing build-machine pkg-config lookup. Compiler commands in Meson carry the selected target flags and loader-relative rpath without overriding project defaults or package options.
 Native Darwin Autotools builds compile and link with the selected deployment minimum.
+After Meson installs, Boba repairs staging-relative Mach-O load paths and restores the loader-relative library rpath if Meson stripped it.
 
 ## 7. Data flow: `boba install`
 
