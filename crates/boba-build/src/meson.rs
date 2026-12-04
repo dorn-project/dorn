@@ -27,7 +27,7 @@ impl BuildBackend for MesonBackend {
         if let Some(arch) = cross.filter(|_| linux_cross) {
             fs::create_dir_all(&ctx.build_dir)?;
             let file = ctx.build_dir.join("boba-cross.ini");
-            fs::write(&file, linux_cross_file(ctx, arch))?;
+            fs::write(&file, linux_cross_file(ctx, arch)?)?;
             args.extend(["--cross-file".into(), file.into_os_string()]);
         }
         let pkg_paths = ctx
@@ -121,17 +121,9 @@ impl BuildBackend for MesonBackend {
     }
 }
 
-fn linux_cross_file(ctx: &BuildContext, arch: &str) -> String {
+fn linux_cross_file(ctx: &BuildContext, arch: &str) -> io::Result<String> {
     use std::fmt::Write;
 
-    let quote = |path: &Path| {
-        format!(
-            "'{}'",
-            path.to_string_lossy()
-                .replace('\\', "\\\\")
-                .replace('\'', "\\'")
-        )
-    };
     let pkg_config = ctx.env.find_program(Path::new("pkg-config"));
     let mut file = String::from("[binaries]\n");
     for (key, path) in [
@@ -141,20 +133,20 @@ fn linux_cross_file(ctx: &BuildContext, arch: &str) -> String {
         ("pkg-config", pkg_config.as_ref()),
     ] {
         if let Some(path) = path {
-            writeln!(file, "{key} = {}", quote(path)).unwrap();
+            writeln!(file, "{key} = {}", native_file_path(path)?).unwrap();
         }
     }
     let pkg_dirs = ctx
         .dependency_prefixes
         .iter()
         .flat_map(|p| [p.join("lib/pkgconfig"), p.join("share/pkgconfig")])
-        .map(|path| quote(&path))
-        .collect::<Vec<_>>()
+        .map(|path| native_file_path(&path))
+        .collect::<io::Result<Vec<_>>>()?
         .join(", ");
     write!(file,
         "\n[properties]\nneeds_exe_wrapper = true\npkg_config_libdir = [{pkg_dirs}]\n\n[host_machine]\nsystem = 'linux'\ncpu_family = '{arch}'\ncpu = '{arch}'\nendian = 'little'\n"
     ).unwrap();
-    file
+    Ok(file)
 }
 
 fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Result<(), Error> {
@@ -260,7 +252,45 @@ fn native_file_path(path: &Path) -> io::Result<String> {
             "non-UTF-8 Meson native file path",
         )
     })?;
-    Ok(escape_string(value))
+    machine_string(value)
+}
+
+fn machine_string(value: &str) -> io::Result<String> {
+    // Meson doubles backslashes before parsing machine files.
+    if value.contains(['\n', '\r']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "newline in Meson machine file value",
+        ));
+    }
+    if !value.contains('\'') {
+        return Ok(format!("'{value}'"));
+    }
+    if value.ends_with('\'') || value.contains("'''") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "apostrophes cannot be represented in a Meson machine file value",
+        ));
+    }
+    let mut parts = Vec::new();
+    let mut rest = value;
+    while let Some(offset) = rest.find('\'') {
+        let tail = &rest[offset..];
+        let end = tail.find(|ch| ch != '\'').unwrap_or(tail.len());
+        let next = tail[end..].chars().next().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "trailing apostrophe in Meson machine file value",
+            )
+        })?;
+        let end = offset + end + next.len_utf8();
+        parts.push(format!("'''{}'''", &rest[..end]));
+        rest = &rest[end..];
+    }
+    if !rest.is_empty() {
+        parts.push(format!("'{rest}'"));
+    }
+    Ok(parts.join(" + "))
 }
 
 fn escape_string(value: &str) -> String {
@@ -320,20 +350,20 @@ fn darwin_machine_file(
                 io::Error::new(io::ErrorKind::InvalidData, "non-UTF-8 Meson compiler path")
             })?
             .to_owned();
-        let _ = writeln!(
-            file,
-            "{language} = {}",
-            meson_array(std::iter::once(&compiler).chain(&flags))
-        );
+        let argv = std::iter::once(&compiler)
+            .chain(&flags)
+            .map(|value| machine_string(value))
+            .collect::<io::Result<Vec<_>>>()?;
+        let _ = writeln!(file, "{language} = [{}]", argv.join(", "));
     }
     if let Some(ar) = &ctx.toolchain.archiver {
-        file.push_str(&format!("ar = '{}'\n", native_file_path(ar)?));
+        file.push_str(&format!("ar = {}\n", native_file_path(ar)?));
     }
     if cross {
         let cpu = if arch == "arm64" { "aarch64" } else { arch };
         if let Some(pkg_config) = ctx.env.find_program(Path::new("pkg-config")) {
             file.push_str(&format!(
-                "pkg-config = '{}'\n",
+                "pkg-config = {}\n",
                 native_file_path(&pkg_config)?
             ));
         }
@@ -653,19 +683,21 @@ mod tests {
         let cross = darwin_machine_file(&ctx, "x86_64", &min_os, true).unwrap();
         assert!(cross.contains("[host_machine]\nsystem = 'darwin'\ncpu_family = 'x86_64'\ncpu = 'x86_64'\nendian = 'little'"));
         assert!(cross.contains("needs_exe_wrapper = true"));
-        let flags = "'-arch', 'x86_64', '-mmacosx-version-min=13.2.0', '-isysroot', '/SDKs/It\\'s macOS.sdk'";
+        let flags = "'-arch', 'x86_64', '-mmacosx-version-min=13.2.0', '-isysroot', '''/SDKs/It's''' + ' macOS.sdk'";
         for (language, compiler) in DARWIN_LANGUAGES.into_iter().zip([
-            "/sdk path/it\\'s clang",
-            "clang++",
-            "/sdk path/it\\'s clang",
-            "clang++",
+            "'''/sdk path/it's''' + ' clang'",
+            "'clang++'",
+            "'''/sdk path/it's''' + ' clang'",
+            "'clang++'",
         ]) {
-            assert!(cross.contains(&format!("{language} = ['{compiler}', {flags}, '--start-no-unused-arguments', '{DARWIN_RPATH}', '--end-no-unused-arguments']")));
+            assert!(cross.contains(&format!("{language} = [{compiler}, {flags}, '--start-no-unused-arguments', '{DARWIN_RPATH}', '--end-no-unused-arguments']")));
         }
         assert!(!cross.contains("[built-in options]"));
         let native = darwin_machine_file(&ctx, "x86_64", &min_os, false).unwrap();
         assert!(!native.contains("[host_machine]"));
-        assert!(native.contains(&format!("objc = ['/sdk path/it\\'s clang', {flags},")));
+        assert!(native.contains(&format!(
+            "objc = ['''/sdk path/it's''' + ' clang', {flags},"
+        )));
         ctx.toolchain.apple_sdk = None;
         let native = darwin_machine_file(&ctx, "x86_64", &min_os, false).unwrap();
         assert!(!native.contains("-isysroot"));

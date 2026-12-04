@@ -402,7 +402,7 @@ architecture first when supported. The target describes compilation, not the hos
 
 CMake and Meson reject package options that conflict with the selected Darwin architecture, deployment target, or SDK path.
 Deployment versions are compared numerically; CMake also accepts SDK names that resolve to the selected SDK path.
-Meson uses a Darwin cross file for non-native architectures and keeps the selected target flags and loader-relative rpath alongside package linker options.
+Meson uses a Darwin cross file for non-native architectures. Compiler commands carry the selected target flags and loader-relative rpath without overriding project defaults or package options.
 
 ## 7. Data flow: `boba install`
 

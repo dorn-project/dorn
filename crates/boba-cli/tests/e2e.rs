@@ -623,6 +623,32 @@ fixture = { url = "registry" }
             .args(["-L", "consumer"]),
     );
     assert!(loads.contains("@rpath/libprobe.dylib"), "{loads}");
+    let cc = root.join("SDK's clang");
+    let clang = command_output(Command::new("xcrun").args(["--sdk", "macosx", "--find", "clang"]));
+    let sdk = command_output(Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]));
+    std::os::unix::fs::symlink(clang.trim(), &cc).unwrap();
+    let quoted = command_output(
+        Command::new(env!("CARGO_BIN_EXE_boba"))
+            .current_dir(root)
+            .env("CC", &cc)
+            .env_remove("CXX")
+            .env("SDKROOT", sdk.trim())
+            .env("MACOSX_DEPLOYMENT_TARGET", "12.3")
+            .args(["--cache-dir", "quoted-cache", "build"]),
+    );
+    assert!(quoted.starts_with("built local/probe 1.0.0 "), "{quoted}");
+    let build = fs::read_dir(root.join("quoted-cache/build"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let ninja = fs::read_to_string(build.join("build/build.ninja")).unwrap();
+    assert!(ninja.contains("SDK'\"'\"'s$ clang"), "{ninja}");
+    println!(
+        "Meson built with compiler {}",
+        cc.file_name().unwrap().to_string_lossy()
+    );
     #[cfg(target_arch = "aarch64")]
     {
         let output = command_output(
