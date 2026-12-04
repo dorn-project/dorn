@@ -268,11 +268,10 @@ mod discovery {
             include.push(atl);
         }
         let mut lib = vec![tools.join("lib").join(target)];
-        let mut path = Vec::new();
+        let mut path = vec![host_bin.join(target)];
         if host != target {
             path.push(host_bin.join(host));
         }
-        path.push(host_bin.join(target));
         if let Some((sdk, version)) = sdk {
             let sdk_include = sdk.join("Include").join(version);
             include.extend(
@@ -372,8 +371,8 @@ pub(super) mod tests {
         assert_eq!(
             x64.environment.path,
             [
-                tools.join("bin/Hostarm64/arm64"),
                 x64_bin,
+                tools.join("bin/Hostarm64/arm64"),
                 sdk.join("bin/10.0.22621.0/arm64"),
             ]
         );
@@ -478,12 +477,21 @@ pub(super) mod tests {
     pub(crate) fn compile_hello(compiler: &Toolchain, env: &MsvcEnvironment, object_only: bool) {
         use std::process::Command;
 
+        use boba_abi::CompilerFamily;
+        use boba_core::Arch;
+
         let dir = tempfile::tempdir().unwrap();
         write(
             dir.path().join("hello.c"),
             "#include <stdio.h>\nint main(void) { puts(\"hello\"); return 0; }\n",
         );
-        let mut command = Command::new(&compiler.cc);
+        let bare_cl = object_only && compiler.compiler.family == CompilerFamily::Msvc;
+        let program = if bare_cl {
+            Path::new("cl.exe")
+        } else {
+            &compiler.cc
+        };
+        let mut command = Command::new(program);
         command
             .current_dir(dir.path())
             .env_clear()
@@ -508,7 +516,16 @@ pub(super) mod tests {
             String::from_utf8_lossy(&output.stderr),
         );
         if object_only {
-            assert!(dir.path().join("hello.obj").is_file());
+            let object = fs::read(dir.path().join("hello.obj")).unwrap();
+            if bare_cl {
+                let machine: u16 = match compiler.target.arch {
+                    Arch::X86_64 => 0x8664,
+                    Arch::Aarch64 => 0xaa64,
+                    _ => unreachable!(),
+                };
+                assert_eq!(object.get(..2), Some(machine.to_le_bytes().as_slice()));
+                println!("cl.exe via derived PATH emitted COFF machine {machine:#06x}");
+            }
         } else {
             let output = Command::new(dir.path().join("hello.exe")).output().unwrap();
             assert!(output.status.success());
