@@ -102,7 +102,7 @@ pub(super) fn run(
 mod discovery {
     use std::{cmp::Reverse, fs, path::Path};
 
-    use boba_abi::{CompilerFamily, CompilerId};
+    use boba_abi::{CRuntime, CompilerFamily, CompilerId};
     use boba_core::{Arch, Env, Os};
 
     use super::*;
@@ -170,7 +170,10 @@ mod discovery {
                         os: Os::Windows,
                         env: Env::Msvc,
                     },
-                    runtime: None,
+                    runtime: Some(CRuntime::Msvcrt {
+                        static_link: false,
+                        debug: false,
+                    }),
                     cxx_stdlib: None,
                 },
                 vc_tools_version: vc_tools_version.clone(),
@@ -375,6 +378,13 @@ pub(super) mod tests {
         assert_eq!(x64.toolchain.target.to_string(), "x86_64-windows-msvc");
         assert_eq!(x64.vc_tools_version, Version::new(14, 44, 35207));
         assert_eq!(x64.toolchain.compiler.version, Version::new(19, 44, 35230));
+        assert_eq!(
+            x64.toolchain.abi_profile("release", None).unwrap().c_runtime,
+            boba_abi::CRuntime::Msvcrt {
+                static_link: false,
+                debug: false,
+            }
+        );
         assert_eq!(
             x64.environment.path,
             [

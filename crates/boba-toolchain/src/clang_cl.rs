@@ -24,7 +24,7 @@ impl ToolchainProbe for ClangClProbe {
 mod discovery {
     use std::{collections::BTreeSet, path::Path};
 
-    use boba_abi::{CompilerFamily, CompilerId};
+    use boba_abi::{CRuntime, CompilerFamily, CompilerId};
     use boba_core::{Arch, Env, Os, Target, Version};
 
     use super::*;
@@ -79,7 +79,10 @@ mod discovery {
                 linker: sibling("lld-link.exe"),
                 archiver: sibling("llvm-lib.exe"),
                 target,
-                runtime: None,
+                runtime: Some(CRuntime::Msvcrt {
+                    static_link: false,
+                    debug: false,
+                }),
                 cxx_stdlib: None,
             });
         }
@@ -160,6 +163,13 @@ mod tests {
         assert_eq!(candidates[0].archiver, Some(path.join("llvm-lib.exe")));
         assert_eq!(candidates[0].compiler.version, Version::new(23, 1, 3));
         assert_eq!(candidates[0].target.to_string(), "x86_64-windows-msvc");
+        assert_eq!(
+            candidates[0].abi_profile("debug", None).unwrap().c_runtime,
+            boba_abi::CRuntime::Msvcrt {
+                static_link: false,
+                debug: true,
+            }
+        );
         assert_eq!(candidates[1].cc, standalone.join("clang-cl.exe"));
         assert_eq!(candidates[1].target.to_string(), "aarch64-windows-msvc");
         assert_eq!(candidates[1].linker, None);
