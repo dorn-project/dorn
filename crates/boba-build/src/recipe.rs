@@ -74,6 +74,7 @@ impl BuildBackend for RecipeBackend {
         let recipe = load(ctx)?;
         let outputs = ctx.build_dir.join("out");
         if outputs.is_dir() {
+            let outputs = outputs.canonicalize()?;
             copy_tree(&outputs, &outputs, &ctx.install_dir)?;
         }
         let root = ctx.source_dir.canonicalize()?;
@@ -383,6 +384,19 @@ impl Driver<'_> {
         recipe: &ResolvedRecipe,
     ) -> Result<(Vec<PathBuf>, bool), Error> {
         let root = self.ctx.source_dir.canonicalize()?;
+        let tool_path = |path: PathBuf| -> Result<PathBuf, Error> {
+            if cfg!(windows) && self.msvc {
+                // cl.exe does not accept verbatim Windows source paths.
+                let relative = path
+                    .strip_prefix(&root)
+                    .map_err(|e| invalid(e.to_string()))?;
+                if relative.as_os_str().is_empty() {
+                    return Ok(".".into());
+                }
+                return Ok(relative.into());
+            }
+            Ok(path)
+        };
         let dir = self.ctx.build_dir.join("obj").join(id.to_string());
         fs::create_dir_all(&dir)?;
         let includes = includes
@@ -393,7 +407,7 @@ impl Driver<'_> {
                     .iter()
                     .flat_map(|lib| &lib.public_include_dirs),
             )
-            .map(|path| checked(&root, &root.join(path)))
+            .map(|path| tool_path(checked(&root, &root.join(path))?))
             .chain(
                 self.ctx
                     .dependency_prefixes
@@ -440,7 +454,7 @@ impl Driver<'_> {
                 );
                 args
             };
-            args.push(source.into_os_string());
+            args.push(tool_path(source)?.into_os_string());
             process(self.ctx, self.compiler(cxx)?, &args, None)?;
             objects.push(object);
         }
