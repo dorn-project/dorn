@@ -234,7 +234,8 @@ fn record_backend_options(
             options.insert("boba.darwin-backend-args".into(), revision.into());
         }
         (Os::Macos, "meson") => {
-            options.insert("boba.darwin-backend-args".into(), "4".into());
+            let revision = if host == target { "4" } else { "5-cross" };
+            options.insert("boba.darwin-backend-args".into(), revision.into());
         }
         (Os::Macos, "recipe") => {
             options.insert("boba.darwin-backend-args".into(), "1".into());
@@ -318,7 +319,13 @@ mod tests {
             let stale_key = BuildKey::compute(&input);
             let target = "aarch64-macos".parse().unwrap();
             record_backend_options(&mut input.options, backend, &target, &target);
-            assert_ne!(BuildKey::compute(&input), stale_key);
+            let native_key = BuildKey::compute(&input);
+            assert_ne!(native_key, stale_key);
+            if matches!(backend, "cmake" | "meson") {
+                let other_host = "x86_64-macos".parse().unwrap();
+                record_backend_options(&mut input.options, backend, &other_host, &target);
+                assert_ne!(BuildKey::compute(&input), native_key);
+            }
         }
     }
 
