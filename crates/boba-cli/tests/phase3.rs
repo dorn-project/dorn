@@ -1,0 +1,212 @@
+use std::{
+    fs,
+    io::Read,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn boba(dir: &Path, args: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_boba"));
+    if cfg!(target_os = "macos") && std::env::var_os("CC").is_none() {
+        cmd.env("CC", "/usr/bin/clang");
+    }
+    cmd.current_dir(dir)
+        .args(["--cache-dir", ".boba/cache"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn success(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn cyclonedx_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    assert!(!boba(dir, &["sbom"]).status.success());
+    fs::write(
+        dir.join("boba.lock"),
+        format!(
+            r#"
+version = 3
+targets = ["x86_64-linux-gnu"]
+[[roots]]
+source = "path+."
+targets = ["x86_64-linux-gnu"]
+[[package]]
+name = "demo"
+version = "1.0.0"
+source = "path+."
+[[package.dependency]]
+name = "vendor/lib"
+version = "2.0.0"
+source = "registry+boba+https://example.test/"
+[[package]]
+name = "vendor/lib"
+version = "2.0.0"
+source = "registry+boba+https://example.test/"
+checksum = "blake3:{digest}"
+sha256 = "{digest}"
+download_url = "https://example.test/lib.tar.gz"
+"#,
+            digest = "a".repeat(64)
+        ),
+    )
+    .unwrap();
+    let args = [
+        "--target",
+        "x86_64-linux-gnu",
+        "sbom",
+        "--format",
+        "cyclonedx-json",
+    ];
+    let first = success(boba(dir, &args));
+    assert_eq!(first, include_str!("fixtures/cyclonedx.json"));
+    let timed: serde_json::Value =
+        serde_json::from_str(&success(boba(dir, &[&args[..], &["--timestamp"]].concat()))).unwrap();
+    assert!(
+        timed["metadata"]["timestamp"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z')
+    );
+    assert!(
+        !boba(dir, &["--target", "x86_64-windows-msvc", "sbom"])
+            .status
+            .success()
+    );
+}
+
+fn publisher(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let project = root.join("project");
+    let registry = root.join("registry");
+    fs::create_dir_all(project.join("target")).unwrap();
+    fs::create_dir(&registry).unwrap();
+    fs::write(
+        registry.join("config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://publish.test/'\n",
+    )
+    .unwrap();
+    fs::write(project.join("boba.toml"), "[package]\nname = 'test/lib'\nversion = '1.0.0'\ninclude = ['*.c', 'boba.toml', 'CMakeLists.txt']\nexclude = ['skip.c']\n").unwrap();
+    fs::write(project.join("CMakeLists.txt"), "cmake_minimum_required(VERSION 3.15)\nproject(published C)\nadd_library(published STATIC lib.c)\ninstall(TARGETS published ARCHIVE DESTINATION lib)\n").unwrap();
+    fs::write(project.join("lib.c"), "int answer(void) { return 42; }\n").unwrap();
+    fs::write(project.join("skip.c"), "excluded").unwrap();
+    fs::write(project.join("target/ignored.c"), "excluded").unwrap();
+    (project, registry)
+}
+
+#[test]
+fn empty_local_build_exports_an_empty_database() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("boba.toml"),
+        "[package]\nname = 'empty'\nversion = '1.0.0'\n",
+    )
+    .unwrap();
+    success(boba(dir, &["lock"]));
+    success(boba(dir, &["build", "--compile-commands"]));
+    assert_eq!(
+        fs::read_to_string(dir.join(".boba/compile_commands.json")).unwrap(),
+        "[]\n"
+    );
+}
+
+#[test]
+fn deterministic_signed_publish_refuses_duplicates() {
+    let temp = tempfile::tempdir().unwrap();
+    let (project, registry) = publisher(temp.path());
+    let key = temp.path().join("seed");
+    fs::write(&key, [42; 32]).unwrap();
+    let args = [
+        "publish",
+        "--registry",
+        registry.to_str().unwrap(),
+        "--signing-key",
+        key.to_str().unwrap(),
+    ];
+    success(boba(&project, &args));
+    let index = registry.join("index/test/lib.toml");
+    let original = fs::read(&index).unwrap();
+    let sig = fs::read(index.with_extension("toml.sig")).unwrap();
+    let pins = boba_registry::signing::keys(&[
+        "ed25519:GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=".into(),
+    ])
+    .unwrap();
+    boba_registry::signing::verify(&pins, "index/test/lib.toml", &original, Some(&sig)).unwrap();
+    let failed = boba(&project, &args);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("duplicate version"));
+    assert_eq!(fs::read(&index).unwrap(), original);
+    let archive = || {
+        fs::read_dir(registry.join("archives"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+    };
+    let original_archive = fs::read(archive()).unwrap();
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(original_archive.as_slice()));
+    let files = tar
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let mut entry = entry.unwrap();
+            assert_eq!(entry.header().mtime().unwrap(), 0);
+            assert_eq!(entry.header().uid().unwrap(), 0);
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            entry.path().unwrap().to_string_lossy().into_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(files, ["CMakeLists.txt", "boba.toml", "lib.c"]);
+    fs::remove_file(&index).unwrap();
+    success(boba(&project, &args));
+    assert_eq!(fs::read(archive()).unwrap(), original_archive);
+    assert_eq!(fs::read(&index).unwrap(), original);
+}
+
+#[test]
+#[ignore = "requires CMake and a native C compiler"]
+fn publish_lock_build_and_export_compile_commands() {
+    let temp = tempfile::tempdir().unwrap();
+    let (project, registry) = publisher(temp.path());
+    print!(
+        "{}",
+        success(boba(
+            &project,
+            &["publish", "--registry", registry.to_str().unwrap()],
+        ))
+    );
+    let consumer = temp.path().join("consumer");
+    fs::create_dir(&consumer).unwrap();
+    let file_url = url::Url::from_directory_path(&registry).unwrap();
+    fs::write(consumer.join("boba.toml"), format!("[package]\nname = 'consumer'\nversion = '1.0.0'\n[dependencies]\n\"test/lib\" = {{ version = '1', registry = 'test' }}\n[registries.test]\nurl = '{file_url}'\n")).unwrap();
+    success(boba(&consumer, &["lock"]));
+    let sbom: serde_json::Value =
+        serde_json::from_str(&success(boba(&consumer, &["sbom"]))).unwrap();
+    assert_eq!(sbom["components"][1]["hashes"][1]["alg"], "SHA-256");
+    let output = success(boba(&consumer, &["build", "--compile-commands"]));
+    print!("{output}");
+    assert!(output.starts_with("built test/lib 1.0.0 "));
+    let path = consumer.join(".boba/compile_commands.json");
+    let data = fs::read(&path).unwrap();
+    let commands: Vec<serde_json::Value> = serde_json::from_slice(&data).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert!(commands[0]["file"].as_str().unwrap().ends_with("lib.c"));
+    assert!(
+        fs::read_to_string(consumer.join(".boba/compile_flags.txt"))
+            .unwrap()
+            .contains("prefix")
+    );
+    assert!(success(boba(&consumer, &["build", "--compile-commands"])).starts_with("cached "));
+    assert_eq!(fs::read(path).unwrap(), data);
+}

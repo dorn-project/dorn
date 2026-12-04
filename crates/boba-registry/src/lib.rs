@@ -135,6 +135,8 @@ mod tests {
                 source: SourceId::default_registry(),
             },
             checksum: Digest::of(b""),
+            sha256: None,
+            download_url: None,
             dependencies: Vec::new(),
             features: BTreeMap::new(),
             build: Default::default(),

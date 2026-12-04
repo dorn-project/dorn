@@ -126,6 +126,7 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
             .replace('-', "_");
         Some(define(&format!("BOBA_FEATURE_{name}"), "ON"))
     }));
+    args.push(define("CMAKE_EXPORT_COMPILE_COMMANDS", "ON"));
     args
 }
 

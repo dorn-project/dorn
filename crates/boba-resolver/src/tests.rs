@@ -34,6 +34,8 @@ fn add(
                     version: version(v),
                 },
                 checksum: Digest::of(b""),
+                sha256: None,
+                download_url: None,
                 dependencies,
                 features: BTreeMap::new(),
                 build: Default::default(),
@@ -88,6 +90,8 @@ fn unifies_features_by_target_and_backtracks_when_a_version_lacks_one() {
                     source: source.clone(),
                 },
                 checksum: Digest::of(b""),
+                sha256: None,
+                download_url: None,
                 dependencies: vec![optional],
                 features: BTreeMap::from([
                     ("default".into(), vec!["plain".into()]),

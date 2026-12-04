@@ -82,6 +82,8 @@ To run the networked zlib build/cache fixture, use
   `--offline` disables registry requests, not build-time network access.
 - Keep CAS publication and removal in `boba-cas`. CLI operations that use or publish
   cache references must hold the shared CAS GC lock; the collector holds it exclusively.
+- Local publication must refuse duplicate versions and must re-sign a signed index.
+  The SBOM reads provenance from the lock; it must not query mutable registry metadata.
 - Use Conventional Commits (e.g. `feat: add local binary cache lookup`). Keep commits
   focused on the claimed roadmap item.
 

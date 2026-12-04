@@ -243,16 +243,20 @@ impl Registry for SparseHttpRegistry {
     }
 
     fn versions(&self, name: &PackageName) -> Result<Vec<PackageSummary>, Error> {
-        Ok(self
-            .entries(name)?
+        self.entries(name)?
             .into_iter()
             .filter(|entry| !entry.yanked)
-            .map(|entry| entry.summary(&self.source, name))
-            .collect())
+            .map(|entry| {
+                let url = self.archive(&entry.archive)?;
+                Ok(entry.summary(&self.source, name, Some(url.into())))
+            })
+            .collect()
     }
 
     fn package(&self, id: &PackageId) -> Result<PackageSummary, Error> {
-        Ok(self.exact(id)?.summary(&self.source, &id.name))
+        let entry = self.exact(id)?;
+        let url = self.archive(&entry.archive)?;
+        Ok(entry.summary(&self.source, &id.name, Some(url.into())))
     }
 
     fn fetch_source(

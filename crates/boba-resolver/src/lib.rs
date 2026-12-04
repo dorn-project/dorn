@@ -380,7 +380,7 @@ impl Solver for PubGrubSolver {
         let mut packages: BTreeMap<_, _> = req
             .roots
             .iter()
-            .map(|root| (root.package.clone(), None))
+            .map(|root| (root.package.clone(), (None, None, None)))
             .collect();
         let mut edges = Edges::new();
         let mut feature_targets = BTreeMap::<PackageId, BTreeMap<String, Vec<Target>>>::new();
@@ -478,7 +478,10 @@ impl Solver for PubGrubSolver {
                     &selected,
                     index,
                 )?;
-                packages.insert(summary.id, Some(summary.checksum));
+                packages.insert(
+                    summary.id,
+                    (Some(summary.checksum), summary.sha256, summary.download_url),
+                );
             }
         }
 
@@ -507,13 +510,15 @@ impl Solver for PubGrubSolver {
                 .collect(),
             packages: packages
                 .into_iter()
-                .map(|(id, checksum)| LockedPackage {
+                .map(|(id, (checksum, sha256, download_url))| LockedPackage {
                     dependencies: dependencies.remove(&id).unwrap_or_default(),
                     features: feature_targets.remove(&id).unwrap_or_default(),
                     name: id.name,
                     version: id.version,
                     source: id.source,
                     checksum,
+                    sha256,
+                    download_url,
                 })
                 .collect(),
         })

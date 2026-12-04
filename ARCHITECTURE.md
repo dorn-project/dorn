@@ -180,7 +180,13 @@ Thus `1.3.1#10` follows `1.3.1#2` but precedes `1.3.2`; SemVer build metadata
 does not affect this comparison. Future adapters retain the original upstream spelling
 separately and use scheme-specific comparators for non-SemVer ports. A Conan recipe
 revision belongs to the lock's source identity (`registry+conan+<url>#<revision>`),
-not its version. Only mapping helpers are implemented; there are no adapters yet.
+not its version. `conanfile.py` and `portfile.cmake` are imperative build programs,
+not declarative metadata. The vcpkg metadata mapper takes `versions/<port>.json`,
+selects a SemVer port revision, and maps that Git tree's `vcpkg.json` to a package
+summary using the caller's upstream archive checksum. It only accepts unconditional
+string dependencies and is not wired to resolution. The full adapter will read the
+versions database and manifest, use CMake for verified plain upstream CMake projects,
+and require a Boba recipe overlay for other ports. Conan execution is deferred.
 
 ### ADR-14 — Accepted: pluggable solvers
 
@@ -499,6 +505,32 @@ version = "1.0.0"
 source = "registry+conan+https://conan.example/"
 checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
 ```
+
+### SBOM, compiler commands, and local publication
+
+- `boba sbom [--format cyclonedx-json] [--timestamp]` writes CycloneDX 1.5 JSON
+  for the selected locked target without opening a registry. It includes path roots
+  and dependency edges. BLAKE3 is the locked archive digest; optional `sha256`
+  and `download_url` provenance is captured in v3 locks when available. SHA-256 is
+  registry metadata; BLAKE3 remains the digest verified when importing source.
+  Time is omitted unless requested.
+- `boba build --compile-commands` merges locally available CMake and native recipe
+  compiler commands under the workspace's `.boba/compile_commands.json`. Legacy
+  cache hits and artifacts imported from a remote may not have machine-local
+  command data. CMake export requires a generator that supports it (Makefiles or
+  Ninja). `.boba/compile_flags.txt` records the default installed-prefix include
+  flag for consumer sources; Boba does not fabricate commands for the consumer.
+  Cross-toolchain IDE integration and Meson/Autotools export are not provided.
+- `boba publish --registry <local-path> [--signing-key <32-byte-seed>]` packs one
+  project. `[package].include` and `exclude` are slash-relative globs; exclude
+  wins. By default all regular files are included except the top-level `.boba/`,
+  `target/`, and `.git/`; explicitly exclude other generated or private files.
+  The gzip header and tar ownership/timestamps are fixed, with normalized modes
+  preserving executable status on Unix. The initialized registry serializes local
+  publishers, refuses duplicate versions, and atomically replaces the validated
+  package index after publishing the archive. A signed index must be re-signed over
+  its exact bytes; a reader racing the detached-signature replacement may reject
+  the pair until both replacements finish. HTTP publication is deferred.
 
 ## 9. Open questions
 

@@ -48,12 +48,16 @@ fn fixture() -> (Lockfile, AbiProfile) {
         version: version.clone(),
         source: registry.clone(),
         checksum: Some(Digest::of(name.as_bytes())),
+        sha256: None,
+        download_url: None,
         features: BTreeMap::new(),
         dependencies,
     };
     let root = LockedPackage {
         source: SourceId::path(".").unwrap(),
         checksum: None,
+        sha256: None,
+        download_url: None,
         ..package("consumer", vec![dependency("alpha")])
     };
     let lock = Lockfile {

@@ -1,8 +1,9 @@
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
-    io::Write,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -32,6 +33,7 @@ impl BuildBackend for RecipeBackend {
         let driver = Driver {
             ctx,
             msvc: ctx.toolchain.target.env == Env::Msvc,
+            commands: RefCell::new(Vec::new()),
         };
         let mut libs = BTreeMap::new();
         let mut visiting = BTreeSet::new();
@@ -62,6 +64,8 @@ impl BuildBackend for RecipeBackend {
                 false,
             )?;
         }
+        let file = fs::File::create(ctx.build_dir.join("compile_commands.json"))?;
+        serde_json::to_writer(file, &driver.commands.into_inner()).map_err(io::Error::other)?;
         Ok(())
     }
 
@@ -300,6 +304,7 @@ fn run_step(ctx: &BuildContext, step: &Step) -> Result<(), Error> {
 }
 
 struct Driver<'a> {
+    commands: RefCell<Vec<serde_json::Value>>,
     ctx: &'a BuildContext,
     msvc: bool,
 }
@@ -403,8 +408,22 @@ impl Driver<'_> {
                     .iter()
                     .map(|(name, value)| prefixed(define, format!("{name}={value}"))),
             );
-            args.push(source.into_os_string());
-            process(self.ctx, self.compiler(cxx)?, &args, None)?;
+            args.push(source.as_os_str().into());
+            let compiler = self.compiler(cxx)?;
+            process(self.ctx, compiler, &args, None)?;
+            let arguments = std::iter::once(compiler.as_os_str())
+                .chain(args.iter().map(OsString::as_os_str))
+                .map(|arg| {
+                    arg.to_str()
+                        .ok_or_else(|| invalid("compiler command contains a non-UTF-8 argument"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            self.commands.borrow_mut().push(serde_json::json!({
+                "directory": self.ctx.source_dir.to_str().ok_or_else(|| invalid("source directory is not UTF-8"))?,
+                "file": source.to_str().ok_or_else(|| invalid("source file is not UTF-8"))?,
+                "output": object.to_str().ok_or_else(|| invalid("object path is not UTF-8"))?,
+                "arguments": arguments,
+            }));
             objects.push(object);
         }
         Ok((objects, any_cxx))

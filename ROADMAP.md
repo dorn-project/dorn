@@ -68,8 +68,8 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **G2** Sparse HTTP | registry | F1 | Any | HTTPS index v1 with ETag revalidation, offline cache, and verified archive streaming. |
 | [x] **G3** Registry trust | registry, cli | G2, C2 | Any | Manifest-pinned Ed25519 index signatures and overlapping rotation keys. |
 | [x] **G4** Foreign version mapping | registry | F1 | Any | Helpers for vcpkg SemVer plus numeric port-version and Conan recipe revision sources. |
-| [ ] **G5** Conan adapter | registry | G4 | Any | Translate names, metadata, and build information into the Conan source scope. |
-| [ ] **G6** vcpkg adapter | registry | G4 | Any | Translate ports, versions, and build information into the vcpkg source scope. |
+| [ ] **G5** Conan adapter | registry | G4 | Any | `conanfile.py` is imperative; defer recipe execution and approval policy. |
+| [ ] **G6** vcpkg adapter | registry | G4 | Any | SemVer versions DB and `vcpkg.json` mapping exists. Use CMake for plain upstream projects; imperative `portfile.cmake` ports need recipe overlays. |
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; Linux libogg consumer verified, macOS unverified. |
@@ -86,6 +86,6 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | --- | --- | --- | --- | --- |
 | [ ] **X1** Cross-compilation | toolchain, build | A1, B1, B2, C4 | Any | Host/target separation, sysroots, and tested x86-64/ARM64 pairs. |
 | [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Define hermetic worker inputs; prototype one worker platform. |
-| [ ] **S1** SBOM | cli, lockfile | G3, C4 | Any | Export deterministic package identity and provenance. |
-| [ ] **G7** Publish | registry, cli | G3 | Any | Authenticate and sign publications; no hosting service. |
-| [ ] **E1** IDE output | build, cli | C3, X1 | Any | Export `compile_commands.json` with host/target-aware executable paths. |
+| [x] **S1** SBOM | cli, lockfile | G3, C4 | Any | Deterministic target-specific CycloneDX 1.5 with locked provenance. |
+| [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, atomic index append, and optional signatures. HTTP publishing is deferred. |
+| [ ] **E1** IDE output | build, cli | C3, X1 | Any | Local CMake/recipe commands and consumer include flags exported; cross-target integration deferred. |

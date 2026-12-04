@@ -21,6 +21,7 @@ boba-planner.workspace = true
 flate2.workspace = true
 tar.workspace = true
 tempfile.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 

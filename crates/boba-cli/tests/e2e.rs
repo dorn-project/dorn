@@ -42,6 +42,7 @@ fn fixture(root: &Path) -> Digest {
 [[version]]
 version = "1.3.1"
 checksum = "{digest}"
+sha256 = "{SHA256}"
 archive = "zlib-1.3.1.tar.gz"
 build = {{ backend = "cmake", options = {{ "cmake.ZLIB_BUILD_EXAMPLES" = "OFF", "cmake.CMAKE_POLICY_VERSION_MINIMUM" = "3.5", "cmake.CMAKE_PLATFORM_NO_VERSIONED_SONAME" = "ON" }} }}
 "#)).unwrap();
@@ -680,8 +681,16 @@ fn lz4_recipe_builds_and_links_without_cmake() {
         output
     };
     run(&["lock"]);
-    assert!(run(&["build"]).starts_with("built lz4/lz4 1.10.0 "));
-    assert!(run(&["build"]).starts_with("cached lz4/lz4 1.10.0 "));
+    assert!(run(&["build", "--compile-commands"]).starts_with("built lz4/lz4 1.10.0 "));
+    assert!(run(&["build", "--compile-commands"]).starts_with("cached lz4/lz4 1.10.0 "));
+    let db: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(root.join(".boba/compile_commands.json")).unwrap())
+            .unwrap();
+    assert_eq!(db.len(), 4);
+    for pair in db.windows(2) {
+        assert!(pair[0]["file"].as_str().unwrap() < pair[1]["file"].as_str().unwrap());
+    }
+    assert_eq!(db[0]["arguments"][0].as_str(), toolchain.cc.to_str());
     assert!(run(&["install"]).starts_with("installed lz4/lz4 1.10.0 -> "));
     fs::write(root.join("consumer.c"), r#"
 #include <lz4.h>
