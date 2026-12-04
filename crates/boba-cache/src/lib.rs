@@ -5,7 +5,7 @@ mod local;
 use std::collections::BTreeMap;
 
 use boba_core::{Digest, PackageId};
-pub use local::LocalBinaryCache;
+pub use local::{LocalBinaryCache, validate_path};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -76,8 +76,9 @@ impl BuildKey {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactManifest {
+    pub relocation_prefixes: Vec<String>,
     pub files: Vec<ArtifactFile>,
 }
 
@@ -206,9 +207,9 @@ mod tests {
         cache.store(&key, &manifest).unwrap();
         assert_eq!(cache.lookup(&key).unwrap(), Some(manifest.clone()));
         let hex = key.0.hex();
-        let index = cache.root.join("index").join(&hex[..2]).join(&hex[2..]);
+        let index = cache.root.join("index-v2").join(&hex[..2]).join(&hex[2..]);
         let digest: Digest = fs::read_to_string(&index).unwrap().trim().parse().unwrap();
-        assert!(cas.read(&digest).unwrap().starts_with(b"schema = 1\n"));
+        assert!(cas.read(&digest).unwrap().starts_with(b"schema = 2\n"));
         unsorted.files[0].executable = false;
         assert!(matches!(
             cache.store(&key, &unsorted),
@@ -227,6 +228,7 @@ mod tests {
         };
         let key = BuildKey::compute(&input());
         let mut manifest = ArtifactManifest {
+            relocation_prefixes: vec![],
             files: vec![ArtifactFile {
                 path: "lib/missing.a".into(),
                 digest: Digest::of(b"missing"),
@@ -251,7 +253,7 @@ mod tests {
             ));
         }
         let hex = key.0.hex();
-        let index = cache.root.join("index").join(&hex[..2]).join(&hex[2..]);
+        let index = cache.root.join("index-v2").join(&hex[..2]).join(&hex[2..]);
         let bogus = Digest::of(b"missing manifest");
         fs::write(&index, bogus.to_string()).unwrap();
         assert_eq!(cache.lookup(&key).unwrap(), None);

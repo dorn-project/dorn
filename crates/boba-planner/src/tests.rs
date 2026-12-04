@@ -19,7 +19,7 @@ impl BinaryCache for Cache {
         Ok(self
             .entries
             .contains(key)
-            .then_some(ArtifactManifest { files: vec![] }))
+            .then_some(ArtifactManifest::default()))
     }
 
     fn store(&self, _: &BuildKey, _: &ArtifactManifest) -> Result<(), boba_cache::Error> {

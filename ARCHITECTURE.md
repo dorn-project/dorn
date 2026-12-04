@@ -81,7 +81,7 @@ CMake, Meson, Autotools, and MSBuild.
 Staged output is distinct from installation into a user prefix. The planned `boba-native`
 adapter will consume declarative recipes for packages without a supported build system.
 
-### ADR-6 — Proposed: materialize from CAS
+### ADR-6 — Accepted: materialize from CAS
 
 **Decision:** Try Reflink → Copy by default; do not use symlinks on Windows. Hardlink is
 opt-in via `InstallRequest::strategies` and allowed only for read-only, non-relocated files.
@@ -89,7 +89,7 @@ opt-in via `InstallRequest::strategies` and allowed only for read-only, non-relo
 a requirement.
 **Consequences:** Validate relative artifact paths and conflicts before writing. Do not
 chmod or patch shared hardlinks: the CAS object would change too. Relocation tools run
-only on reflinks or copies. Receipts record the installed digest after relocation; planned
+only on reflinks or copies. Receipts record the installed digest after relocation;
 verification detects drift and uninstall removes only receipt files that still match.
 
 ### ADR-7 — Accepted: model platforms as data
@@ -234,8 +234,8 @@ flowchart TD
 | `boba-recipe` | Parse declarative build recipes and project target overrides | Run builds or steps | Recipe v1 parser and target projection |
 | `boba-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys, artifact capture, and local CAS-backed index |
 | `boba-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering, source staging, sequential executor, and CMake |
-| `boba-install` | Materialize artifacts into a prefix | Build or select versions | Types and entry point; materialization stubbed |
-| `boba-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, fetch, build, toolchain listing, host ABI display, and cache-path configuration |
+| `boba-install` | Materialize artifacts into a prefix | Build or select versions | Verified copies, opt-in hardlinks, text relocation, receipts, verify, and uninstall |
+| `boba-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, fetch, build, install, uninstall, toolchain listing, host ABI display, and cache-path configuration |
 
 ## 5. Core data models
 
@@ -275,13 +275,13 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | ABI | `Toolchain::abi_profile` derives an `AbiProfile` for a build profile and optional C++ standard; `fingerprint` hashes it and `check` reports the first mismatch. | Unknown C runtimes are errors. GCC/Linux Clang default to libstdc++, target and compiler family set other defaults, and Clang respects an explicit standard-library override. libstdc++ sets the C++11 ABI flag; an MSVCRT profile uses the selected debug mode and preserves static linkage. |
 | Toolchain | `ProbeEnv::from_process` snapshots PATH directories and Unicode environment pairs. `detect` returns toolchains in probe order, then path order, and collects probe errors. | CC/CXX accept executable paths or names, not shell snippets, and are probed first. The Apple SDK probe precedes PATH-based Clang, which remains a fallback and reads the effective macOS deployment target when reported. The Apple SDK probe uses `xcrun --sdk macosx` and returns no candidates off macOS or when xcrun or Apple clang is unavailable. GCC/Clang report version and target; getconf identifies host glibc. Cross glibc sysroots need separate metadata. MSVC remains a stub. |
 | Build | `execute(&Plan, &ExecutionContext)` walks planned units in order, stages verified sources, and captures backend installs into CAS and the binary cache. | Cached units skip execution. Dependencies are copied into private verified prefixes. CMake uses the supplied toolchain environment and writes `boba-<phase>.log` under the build directory. Meson, Autotools, and MSBuild remain stubs; parallelism is within each backend invocation. |
-| Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `ArtifactManifest::capture` ingests an install staging tree into CAS; `LocalBinaryCache` borrows the CAS for `lookup` and `store`. | The local cache writes canonical artifact manifest v1 TOML (`schema = 1`, files sorted by path) to CAS, then atomically publishes its digest under `binary-cache/index/<first 2 hex>/<remaining hex>`. Conflicting digests are errors; missing objects are misses. Lookup verifies the manifest; file bytes are verified when consumed. Capture rejects symlinks, stores slash-relative paths and executable flags, and conservatively marks binary magic or staging paths in pkg-config and CMake files for relocation. |
+| Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `ArtifactManifest::capture` ingests an install staging tree into CAS; `LocalBinaryCache` borrows CAS for `lookup` and `store`. | Artifact manifest v2 TOML records sorted files and the staging-prefix spellings needed for text relocation. Its digest is published under `binary-cache/index-v2/<first 2 hex>/<remaining hex>`; old v1 entries become misses without changing build keys or CAS bytes. Capture rejects symlinks and records executable and relocation flags. Lookup verifies the manifest; consumers verify file bytes. |
 | Staging | `boba_build::staging::stage_source` extracts a verified CAS archive into a new destination. | Detect tar.gz and ZIP by magic. Reject unsafe paths, collisions, special files, and links escaping the staged tree. Strip a single common enclosing directory. Extraction completes in a sibling temp directory before renaming to the destination. Creating source symlinks on Windows requires OS permission. |
 | CAS | `LocalCas::open` takes an explicit root. `put_bytes`/`put_reader` return a digest; `put_reader_expect` requires a matching digest. `read` returns verified bytes; `verify` checks without buffering the object. | A mismatch rejects the input without publication. Existing objects are not overwritten; read or verify reports `Error::Corrupt` for stored bytes that do not match. Only CAS may write object paths. |
 | Lockfile | `Lockfile::from_str` parses v2 TOML; `to_string` validates and sorts target triples, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Every path-source entry is a root and omits its checksum; other sources require a checksum. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
 | Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; the `boba-native` enum value has no adapter. |
-| Install | `boba_install::install` takes a `LocalCas` and `InstallRequest` with prefix, package-owned artifacts, and preferred strategies; returns `Result<Vec<InstallReceipt>, Error>`. | I/O is `Unimplemented`; `choose_strategy` defaults to Reflink and rejects hardlinks for relocation. Each `InstalledFile` records path, digest, and strategy. Validate paths and collisions before materialization. Plan Windows DLL placement, Mach-O install names/rpaths, and ELF RUNPATH. |
-| CLI | `boba_cli::run` parses global manifest path, cache directory, verbosity, and target flags and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports all locked sources for one target. Build selects `--profile release\|debug` (default release), fetches source misses, and reports built or cached dependencies. Install and cache stats remain stubs. |
+| Install | `boba_install::install` takes a `LocalCas` and `InstallRequest` with an absolute prefix, protected cache root, package-owned artifacts, and preferred strategies. | Preflight rejects conflicting ownership and links within the prefix. Copies are verified as they stream into temporary files. Reflink falls back to copy; Unix hardlinks are opt-in and are used only when CAS already has the required permissions. Windows uses copies because deleting a read-only hardlink via standard file operations would require changing CAS permissions. Only flagged pkg-config and CMake text is relocated; binary relocation is deferred. |
+| CLI | `boba_cli::run` parses global manifest path, cache directory, verbosity, and target flags and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build and install accept a release or debug profile and require a lock. Install defaults to the project's `.boba/prefix`; an explicit prefix must be absolute. Verify and uninstall read receipts instead of building. Cache stats remain a stub. |
 
 Apple clang candidates store the compiler family and banner version in `Toolchain.compiler`
 and tool paths in `cc` (clang), `cxx` (clang++), `linker` (ld), and `archiver` (ar).
@@ -295,7 +295,7 @@ The probe emits one candidate per supported SDK architecture in `Toolchain.targe
 (`aarch64-macos` for `arm64`, `x86_64-macos` for `x86_64`), with clang's default
 architecture first when supported. The target describes compilation, not the host.
 
-## 7. Planned data flow: `boba install`
+## 7. Data flow: `boba install`
 
 1. Parse the manifest into a `ResolveRequest`. A `Solver` uses registry metadata and
    the optional prior lock to produce a universal lock.
@@ -311,14 +311,21 @@ architecture first when supported. The target describes compilation, not the hos
 5. Materialize package-owned artifacts into the prefix, relocate private outputs only,
    and return receipts with installed digests.
 
-Locking, fetching, and sequential CMake builds work with local registries. Installation
-into a user prefix is not wired yet.
+The networked zlib fixture installs to the default prefix, verifies its receipts and
+original CAS objects, and checks that a CMake consumer links the static library from the
+prefix and runs a compression round trip. Static linking needs neither rpath nor
+`LD_LIBRARY_PATH`.
 
 ## 8. On-disk layout and file formats
 
 At the project root: handwritten `boba.toml` and generated `boba.lock`. Today, CAS takes a
 caller-supplied root and creates `tmp/` and `objects/`; a blob lives at
-`objects/<first two hex digits>/<remaining 62>`. No install receipt file is implemented.
+`objects/<first two hex digits>/<remaining 62>`. Each receipt at
+`<prefix>/.boba/receipts/<name-with-slashes-as-__>-<version>.toml` records the full
+package identity and path-sorted files with their post-relocation digests and actual
+strategies. Reinstalling the same identity can replace its own files; another owner
+must be uninstalled first. Verify reports missing or modified files; uninstall
+leaves modified files and their remaining receipt entries in place.
 
 **Local Boba registry index v1:** `config.toml` declares `index = 1`, `protocol = "boba"`,
 and the identity `url`. A manifest registry alias may set `index` to a project-relative

@@ -19,10 +19,37 @@ pub(crate) fn run(
     profile: &str,
     paths: &CachePaths,
 ) -> Result<(), Error> {
+    let cas = LocalCas::open(&paths.cas)?;
+    let cache = LocalBinaryCache {
+        root: paths.binary_cache.clone(),
+        cas: &cas,
+    };
+    for unit in build(manifest_path, target, profile, paths, &cache)? {
+        let action = match unit.action {
+            Action::FetchBinary { .. } => "cached",
+            Action::BuildFromSource { .. } => "built",
+        };
+        println!(
+            "{action} {} {} {}",
+            unit.package.name,
+            unit.package.version,
+            &unit.key.hex()[..12]
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn build(
+    manifest_path: &Path,
+    target: Target,
+    profile: &str,
+    paths: &CachePaths,
+    cache: &LocalBinaryCache<'_>,
+) -> Result<Vec<PlannedUnit>, Error> {
     let project = LockedProject::open(manifest_path)?;
     let sources = project.sources(&target)?;
     if sources.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let env = ProbeEnv::from_process();
     let (candidates, errors) = boba_toolchain::detect(&env);
@@ -62,11 +89,6 @@ pub(crate) fn run(
             }],
         );
     }
-    let cas = LocalCas::open(&paths.cas)?;
-    let cache = LocalBinaryCache {
-        root: paths.binary_cache.clone(),
-        cas: &cas,
-    };
     let plan = GreedyPlanner
         .plan(
             &PlanRequest {
@@ -75,19 +97,19 @@ pub(crate) fn run(
                 abi: abi.clone(),
                 configs,
             },
-            &cache,
+            cache,
             &NoCosts,
         )
         .map_err(Box::new)?;
     for unit in &plan.units {
         if matches!(unit.action, Action::BuildFromSource { .. }) {
-            project.fetch(&unit.package, &sources[&unit.package], &cas)?;
+            project.fetch(&unit.package, &sources[&unit.package], cache.cas)?;
         }
     }
     execute(
         &plan,
         &ExecutionContext {
-            cache: &cache,
+            cache,
             source_checksums: &sources,
             build_root: &paths.build,
             staging_root: &paths.staging,
@@ -99,19 +121,7 @@ pub(crate) fn run(
         },
     )
     .map_err(Box::new)?;
-    for unit in plan.units {
-        let action = match unit.action {
-            Action::FetchBinary { .. } => "cached",
-            Action::BuildFromSource { .. } => "built",
-        };
-        println!(
-            "{action} {} {} {}",
-            unit.package.name,
-            unit.package.version,
-            &unit.key.hex()[..12]
-        );
-    }
-    Ok(())
+    Ok(plan.units)
 }
 
 struct NoCosts;

@@ -6,19 +6,41 @@
 //! Relocation tools (e.g. patchelf and install_name_tool) may only touch reflinks or copies.
 //! Use receipt digests to detect drift; uninstall must leave changed files untouched.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use boba_cache::{ArtifactFile, ArtifactManifest};
-use boba_cas::LocalCas;
 use boba_core::{Digest, PackageId};
+use serde::{Deserialize, Serialize};
+
+mod materialize;
+pub use materialize::{install, uninstall, validate_prefix, verify};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("unimplemented: {0}")]
-    Unimplemented(&'static str),
+    #[error("invalid install path: {0:?}")]
+    Path(PathBuf),
+    #[error("install conflicts at {0:?}")]
+    Conflict(Vec<PathBuf>),
+    #[error("installed files are missing or modified: {0:?}")]
+    Drift(Vec<PathBuf>),
+    #[error("invalid receipt: {0:?}")]
+    Receipt(PathBuf),
+    #[error("invalid relocation metadata for {0:?}")]
+    Relocation(PathBuf),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Cas(#[from] boba_cas::Error),
+    #[error(transparent)]
+    Cache(#[from] Box<boba_cache::Error>),
+    #[error(transparent)]
+    Decode(#[from] toml::de::Error),
+    #[error(transparent)]
+    Encode(#[from] toml::ser::Error),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LinkStrategy {
     Reflink,
     Hardlink,
@@ -29,17 +51,20 @@ pub const DEFAULT_STRATEGIES: [LinkStrategy; 2] = [LinkStrategy::Reflink, LinkSt
 
 pub struct InstallRequest {
     pub prefix: PathBuf,
+    pub cache_root: PathBuf,
     pub packages: Vec<(PackageId, ArtifactManifest)>,
     pub strategies: Vec<LinkStrategy>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InstallReceipt {
     pub package: PackageId,
     pub files: Vec<InstalledFile>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InstalledFile {
     pub path: String,
     /// Digest of installed bytes, measured after any relocation.
@@ -62,8 +87,17 @@ pub fn choose_strategy(file: &ArtifactFile, preferred: &[LinkStrategy]) -> LinkS
         .unwrap_or(LinkStrategy::Copy)
 }
 
-pub fn install(_cas: &LocalCas, _req: &InstallRequest) -> Result<Vec<InstallReceipt>, Error> {
-    Err(Error::Unimplemented("install artifacts"))
+fn file_path(path: &str) -> Result<&Path, Error> {
+    boba_cache::validate_path(path).map_err(Box::new)?;
+    if path
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .eq_ignore_ascii_case(".boba")
+    {
+        return Err(Error::Path(path.into()));
+    }
+    Ok(Path::new(path))
 }
 
 #[cfg(test)]

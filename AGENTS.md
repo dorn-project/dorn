@@ -40,7 +40,7 @@ To run the networked zlib build/cache fixture, use
 | `boba-toolchain`, `boba-abi` | Toolchain discovery and ABI derivation; ABI encoding and compatibility, respectively |
 | `boba-build`, `boba-install` | Source staging and build execution; user-prefix materialization, respectively |
 | `boba-cache`, `boba-cas` | Build keys, artifact capture and indexes; immutable blob storage, respectively |
-| `boba-cli` | Dispatch, lock/fetch/build orchestration, and reporting |
+| `boba-cli` | Dispatch, lock/fetch/build/install orchestration, and reporting |
 
 ## Parallel ownership
 
@@ -53,7 +53,7 @@ To run the networked zlib build/cache fixture, use
 3. Update ARCHITECTURE.md for public `boba-core` type changes and encoding changes.
    Changing an encoding requires bumping its version and updating compatibility tests
    and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v2, recipe v1,
-   artifact manifest v1.
+   artifact manifest v2.
 4. Mark the ROADMAP checkbox only after the behavior and checks are complete; record
    unverified platforms explicitly. Split unrelated work rather than absorbing its scope.
 

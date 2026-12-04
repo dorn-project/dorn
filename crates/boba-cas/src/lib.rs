@@ -29,6 +29,10 @@ pub struct LocalCas {
 }
 
 impl LocalCas {
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, Error> {
         let root = root.into();
         fs::create_dir_all(root.join("tmp"))?;

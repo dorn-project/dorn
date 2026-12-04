@@ -228,7 +228,10 @@ dependencies = [
  "boba-cache",
  "boba-cas",
  "boba-core",
+ "serde",
+ "tempfile",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
