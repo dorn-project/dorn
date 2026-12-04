@@ -30,11 +30,11 @@ impl BuildBackend for MesonBackend {
                     .into_iter()
                     .flat_map(|path| std::env::split_paths(path).collect::<Vec<PathBuf>>()),
             );
-        let mut args = setup_args(ctx)?;
+        let cross = ctx.toolchain.target.arch != Target::host().arch;
+        let mut args = setup_args(ctx, cross)?;
         let darwin = ctx.darwin_target();
         if let Some((arch, min_os)) = darwin {
             let file = ctx.build_dir.with_extension("darwin.ini");
-            let cross = ctx.toolchain.target.arch != Target::host().arch;
             fs::write(&file, darwin_machine_file(ctx, arch, min_os, cross)?)?;
             args.extend([
                 if cross {
@@ -317,7 +317,7 @@ fn checked_darwin_flags(
     arch: &str,
     min_os: &str,
     sdk: Option<&Path>,
-) -> Result<String, Error> {
+) -> Result<Vec<String>, Error> {
     let invalid = |reason| Error::ConfigureOption {
         option: option.into(),
         reason,
@@ -364,10 +364,10 @@ fn checked_darwin_flags(
             }
         }
     }
-    Ok(meson_array(&flags))
+    Ok(flags)
 }
 
-fn setup_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
+fn setup_args(ctx: &BuildContext, cross: bool) -> Result<Vec<OsString>, Error> {
     let library = if ctx.options.get("shared").is_some_and(|value| {
         matches!(
             value.to_ascii_lowercase().as_str(),
@@ -399,27 +399,30 @@ fn setup_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
             continue;
         };
         let name = key.rsplit(':').next().unwrap_or(key);
-        let name = name.strip_prefix("build.").unwrap_or(name);
+        let name = if cross {
+            name
+        } else {
+            name.strip_prefix("build.").unwrap_or(name)
+        };
         if let Some((arch, min_os)) = darwin {
-            if matches!(
-                name,
-                "c_args"
-                    | "cpp_args"
-                    | "c_link_args"
-                    | "cpp_link_args"
-                    | "objc_args"
-                    | "objcpp_args"
-                    | "objc_link_args"
-                    | "objcpp_link_args"
-            ) {
-                let flags = checked_darwin_flags(
+            let (language, link) = name
+                .strip_suffix("_link_args")
+                .map(|lang| (lang, true))
+                .or_else(|| name.strip_suffix("_args").map(|lang| (lang, false)))
+                .unwrap_or(("", false));
+            if DARWIN_LANGUAGES.iter().any(|&(lang, _)| lang == language) {
+                let mut flags = checked_darwin_flags(
                     option,
                     value,
                     arch,
                     &min_os.to_string(),
                     ctx.darwin_sdk_path(),
                 )?;
-                args.push(format!("-D{key}={flags}").into());
+                if link {
+                    flags.push(DARWIN_RPATH.into());
+                }
+                flags.extend(darwin_flags(arch, min_os, ctx.darwin_sdk_path())?);
+                args.push(format!("-D{key}={}", meson_array(&flags)).into());
                 continue;
             }
         }
@@ -468,9 +471,31 @@ mod tests {
         }
         let same = "['-arch', 'arm64', '-mmacosx-version-min=12.3.0', '-isysroot', '/SDKs/macOS Test.sdk', '-g']";
         assert_eq!(
-            checked_darwin_flags("meson.cpp_args", same, "arm64", "12.3.0", sdk).unwrap(),
+            meson_array(
+                &checked_darwin_flags("meson.cpp_args", same, "arm64", "12.3.0", sdk).unwrap()
+            ),
             same
         );
+    }
+
+    #[test]
+    fn package_flags_keep_darwin_compile_and_link_defaults() {
+        let mut ctx = context(Path::new("unused"));
+        ctx.toolchain.target = "x86_64-macos".parse().unwrap();
+        ctx.toolchain.runtime = Some(boba_abi::CRuntime::Darwin {
+            min_os: Version::new(12, 3, 0),
+        });
+        ctx.options
+            .insert("meson.c_link_args".into(), "-Wl,-dead_strip".into());
+        ctx.options.insert("meson.objcpp_args".into(), "-g".into());
+        ctx.options
+            .insert("meson.build.c_link_args".into(), "-Wl,-dead_strip".into());
+        let args = setup_args(&ctx, true).unwrap();
+        assert!(args.contains(&format!("-Dc_link_args=['-Wl,-dead_strip', '{DARWIN_RPATH}', '-arch', 'x86_64', '-mmacosx-version-min=12.3.0']").into()));
+        assert!(args.contains(
+            &"-Dobjcpp_args=['-g', '-arch', 'x86_64', '-mmacosx-version-min=12.3.0']".into()
+        ));
+        assert!(args.contains(&"-Dbuild.c_link_args=-Wl,-dead_strip".into()));
     }
 
     #[test]

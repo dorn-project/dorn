@@ -525,7 +525,7 @@ fn meson_dylibs_load_from_the_installed_prefix() {
 version = "1.0.0"
 checksum = "{digest}"
 archive = "probe.tar.gz"
-build = {{ backend = "meson", options = {{ shared = "ON" }} }}
+build = {{ backend = "meson", options = {{ shared = "ON", "meson.c_link_args" = "-Wl,-dead_strip", "meson.objcpp_link_args" = "-Wl,-dead_strip" }} }}
 "#
         ),
     )
@@ -558,6 +558,7 @@ fixture = { url = "registry" }
         );
     }
     let prefix = root.join(".boba/prefix");
+    assert_dylib_paths(&prefix, "libbase.dylib");
     assert_dylib_paths(&prefix, "libprobe.dylib");
     let probe = prefix.join("lib/libprobe.dylib");
     let loads = command_output(Command::new("otool").arg("-L").arg(&probe));
