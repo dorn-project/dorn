@@ -285,7 +285,9 @@ and tool paths in `cc` (clang), `cxx` (clang++), `linker` (ld), and `archiver` (
 `Toolchain.apple_sdk` stores the SDK path and version, the libtool path (if found), and the
 deployment target from `ProbeEnv.vars["MACOSX_DEPLOYMENT_TARGET"]` or the SDK's
 `DefaultDeploymentTarget`. SDK and deployment versions are normalized to three components.
-The deployment target also supplies `CRuntime::Darwin::min_os` for ABI derivation.
+For arm64 candidates the deployment target is clamped to at least macOS 11.0.0;
+x86-64 candidates retain the selected version. The per-candidate deployment target also
+supplies `CRuntime::Darwin::min_os` for ABI derivation.
 The probe emits one candidate per supported SDK architecture in `Toolchain.target`
 (`aarch64-macos` for `arm64`, `x86_64-macos` for `x86_64`), with clang's default
 architecture first when supported. The target describes compilation, not the host.

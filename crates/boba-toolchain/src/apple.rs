@@ -134,35 +134,40 @@ fn discover(
     let cxx = find("clang++");
     let linker = find("ld");
     let archiver = find("ar");
-    let runtime = Some(CRuntime::Darwin {
-        min_os: deployment_target.clone(),
-    });
-    let apple_sdk = Some(AppleSdk {
+    let apple_sdk = AppleSdk {
         path: sdk_path,
         version: sdk_version,
         deployment_target,
         libtool: find("libtool"),
-    });
+    };
     let compiler = CompilerId {
         family: CompilerFamily::AppleClang,
         version,
     };
     Ok(archs
         .into_iter()
-        .map(|arch| Toolchain {
-            compiler: compiler.clone(),
-            cc: cc.clone(),
-            cxx: cxx.clone(),
-            linker: linker.clone(),
-            archiver: archiver.clone(),
-            target: Target {
-                arch,
-                os: Os::Macos,
-                env: Env::None,
-            },
-            runtime: runtime.clone(),
-            cxx_stdlib: None,
-            apple_sdk: apple_sdk.clone(),
+        .map(|arch| {
+            let mut sdk = apple_sdk.clone();
+            if arch == Arch::Aarch64 {
+                sdk.deployment_target = sdk.deployment_target.max(Version::new(11, 0, 0));
+            }
+            Toolchain {
+                compiler: compiler.clone(),
+                cc: cc.clone(),
+                cxx: cxx.clone(),
+                linker: linker.clone(),
+                archiver: archiver.clone(),
+                target: Target {
+                    arch,
+                    os: Os::Macos,
+                    env: Env::None,
+                },
+                runtime: Some(CRuntime::Darwin {
+                    min_os: sdk.deployment_target.clone(),
+                }),
+                cxx_stdlib: None,
+                apple_sdk: Some(sdk),
+            }
         })
         .collect())
 }
@@ -307,6 +312,31 @@ mod tests {
             assert_eq!(
                 found[0].apple_sdk.as_ref().unwrap().deployment_target,
                 Version::new(26, 0, 0)
+            );
+        }
+    }
+
+    #[test]
+    fn clamps_deployment_target_only_for_arm64() {
+        let mut env = ProbeEnv::default();
+        env.vars.insert(DEPLOYMENT_TARGET.into(), "10.15".into());
+        let found = discover(&env, Path::new(XCRUN), |cmd| {
+            canned(cmd, "Array {\n    arm64\n    x86_64\n}\n")
+        })
+        .unwrap();
+        assert_eq!(found.len(), 2);
+        for (candidate, (arch, min_os)) in found.iter().zip([
+            (Arch::X86_64, Version::new(10, 15, 0)),
+            (Arch::Aarch64, Version::new(11, 0, 0)),
+        ]) {
+            assert_eq!(candidate.target.arch, arch);
+            assert_eq!(
+                candidate.apple_sdk.as_ref().unwrap().deployment_target,
+                min_os
+            );
+            assert_eq!(
+                candidate.abi_profile("release", None).unwrap().c_runtime,
+                CRuntime::Darwin { min_os }
             );
         }
     }
