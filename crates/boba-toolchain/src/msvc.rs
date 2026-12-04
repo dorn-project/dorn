@@ -32,6 +32,7 @@ impl MsvcEnvironment {
 pub struct MsvcInstallation {
     pub toolchain: Toolchain,
     pub vc_tools_version: Version,
+    pub windows_sdk_version: Option<String>,
     pub environment: MsvcEnvironment,
 }
 
@@ -61,6 +62,14 @@ pub fn installations(_env: &ProbeEnv, _host: &Target) -> Result<Vec<MsvcInstalla
 }
 
 pub fn msvc_build_env(env: ProbeEnv, toolchain: &Toolchain) -> Result<ProbeEnv, Error> {
+    msvc_build_env_with_identity(env, toolchain).map(|(env, _)| env)
+}
+
+/// Pairs the build environment with the VC tools and SDK version identity used for caching.
+pub fn msvc_build_env_with_identity(
+    env: ProbeEnv,
+    toolchain: &Toolchain,
+) -> Result<(ProbeEnv, Option<String>), Error> {
     build_env(env, toolchain, |env| installations(env, &Target::host()))
 }
 
@@ -68,10 +77,10 @@ fn build_env(
     mut env: ProbeEnv,
     toolchain: &Toolchain,
     installations: impl FnOnce(&ProbeEnv) -> Result<Vec<MsvcInstallation>, Error>,
-) -> Result<ProbeEnv, Error> {
+) -> Result<(ProbeEnv, Option<String>), Error> {
     let family = toolchain.compiler.family;
     if !matches!(family, CompilerFamily::Msvc | CompilerFamily::ClangCl) {
-        return Ok(env);
+        return Ok((env, None));
     }
     let installation = installations(&env)?
         .into_iter()
@@ -102,7 +111,15 @@ fn build_env(
         env.vars.insert(key.into(), value);
     }
     env.path_dirs.splice(..0, installation.environment.path);
-    Ok(env)
+    let identity = format!(
+        "vc={};sdk={}",
+        installation.vc_tools_version,
+        installation
+            .windows_sdk_version
+            .as_deref()
+            .unwrap_or("none"),
+    );
+    Ok((env, Some(identity)))
 }
 
 #[cfg(any(windows, test))]
@@ -201,6 +218,7 @@ mod discovery {
                     cc.display()
                 ),
             })?;
+            let windows_sdk_version = sdk_version(&sdk_root, target_dir);
             installations.push(MsvcInstallation {
                 toolchain: Toolchain {
                     compiler: CompilerId {
@@ -228,10 +246,11 @@ mod discovery {
                     &host_bin,
                     host_arch,
                     target_dir,
-                    sdk_version(&sdk_root, target_dir)
+                    windows_sdk_version
                         .as_deref()
                         .map(|version| (sdk_root.as_path(), version)),
                 ),
+                windows_sdk_version,
             });
         }
         Ok(installations)
@@ -423,6 +442,7 @@ pub(super) mod tests {
         assert_eq!(x64.toolchain.archiver, Some(x64_bin.join("lib.exe")));
         assert_eq!(x64.toolchain.target.to_string(), "x86_64-windows-msvc");
         assert_eq!(x64.vc_tools_version, Version::new(14, 44, 35207));
+        assert_eq!(x64.windows_sdk_version.as_deref(), Some("10.0.22621.0"));
         assert_eq!(x64.toolchain.compiler.version, Version::new(19, 44, 35230));
         assert_eq!(
             x64.toolchain
@@ -462,6 +482,7 @@ pub(super) mod tests {
         );
         let arm64 = &candidates[1];
         assert_eq!(arm64.toolchain.target, host);
+        assert_eq!(arm64.windows_sdk_version.as_deref(), Some("10.0.9999.0"));
         assert_eq!(
             arm64.environment.path,
             [
@@ -507,6 +528,7 @@ pub(super) mod tests {
         let mut installation = MsvcInstallation {
             toolchain: toolchain.clone(),
             vc_tools_version: Version::new(14, 40, 0),
+            windows_sdk_version: Some("10.0.22621.0".into()),
             environment: MsvcEnvironment {
                 include: vec!["vc/include".into()],
                 lib: vec!["vc/lib".into()],
@@ -521,8 +543,9 @@ pub(super) mod tests {
             .into(),
             path_dirs: vec!["original".into()],
         };
-        let matched =
+        let (matched, identity) =
             build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).unwrap();
+        assert_eq!(identity.as_deref(), Some("vc=14.40.0;sdk=10.0.22621.0"));
         assert_eq!(matched.vars.len(), 2);
         assert_eq!(matched.vars["INCLUDE"], "vc/include");
         assert_eq!(matched.vars["LIB"], "vc/lib");
@@ -533,13 +556,17 @@ pub(super) mod tests {
         installation.toolchain.cc = "other/cl.exe".into();
         assert!(build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).is_err());
         toolchain.compiler.family = CompilerFamily::ClangCl;
-        assert!(build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).is_ok());
+        installation.windows_sdk_version = None;
+        let (_, identity) =
+            build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).unwrap();
+        assert_eq!(identity.as_deref(), Some("vc=14.40.0;sdk=none"));
         installation.toolchain.target = "x86_64-windows-msvc".parse().unwrap();
         assert!(build_env(env.clone(), &toolchain, |_| Ok(vec![installation])).is_err());
         toolchain.compiler.family = CompilerFamily::Clang;
         assert_eq!(
             build_env(env.clone(), &toolchain, |_| unreachable!())
                 .unwrap()
+                .0
                 .vars,
             env.vars
         );

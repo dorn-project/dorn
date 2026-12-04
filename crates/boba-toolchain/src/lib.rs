@@ -19,7 +19,7 @@ pub use env::EnvProbe;
 pub use gnu::{ClangProbe, GccProbe};
 pub use msvc::{
     MsvcEnvironment, MsvcInstallation, MsvcProbe, installations as msvc_installations,
-    msvc_build_env,
+    msvc_build_env, msvc_build_env_with_identity,
 };
 
 #[derive(Debug, thiserror::Error)]

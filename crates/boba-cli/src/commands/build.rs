@@ -1,4 +1,4 @@
-use std::{num::NonZeroUsize, path::Path};
+use std::{collections::BTreeMap, num::NonZeroUsize, path::Path};
 
 use boba_build::{
     AutotoolsBackend, BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend,
@@ -70,9 +70,9 @@ pub(super) fn build(
                 .collect(),
         })?;
     let abi = toolchain.abi_profile(profile, None)?;
-    let env = boba_toolchain::msvc_build_env(env, &toolchain)?;
-    let mut configs = std::collections::BTreeMap::new();
-    let mut backends = std::collections::BTreeMap::<_, &dyn BuildBackend>::new();
+    let (env, msvc_toolset) = boba_toolchain::msvc_build_env_with_identity(env, &toolchain)?;
+    let mut configs = BTreeMap::new();
+    let mut backends = BTreeMap::<_, &dyn BuildBackend>::new();
     for (package, checksum) in &sources {
         let summary = project.registry(package)?.package(package)?;
         if summary.checksum != *checksum {
@@ -101,6 +101,7 @@ pub(super) fn build(
             options.insert("boba.language".into(), language);
         }
         options.insert("boba.backend".into(), summary.build.backend);
+        record_msvc_toolset(&mut options, msvc_toolset.as_deref());
         if matches!(backend.name(), "cmake" | "meson") && target.os == boba_core::Os::Linux {
             options.insert("boba.elf-rpath".into(), "origin-v1".into());
         }
@@ -158,6 +159,15 @@ pub(super) fn build(
     Ok(plan.units)
 }
 
+fn record_msvc_toolset(options: &mut BTreeMap<String, String>, identity: Option<&str>) {
+    const KEY: &str = "boba.msvc-toolset";
+    if let Some(identity) = identity {
+        options.insert(KEY.into(), identity.into());
+    } else {
+        options.remove(KEY);
+    }
+}
+
 fn select_toolchain(
     candidates: Vec<Toolchain>,
     target: &Target,
@@ -184,11 +194,47 @@ fn select_toolchain(
         })
 }
 
+struct NoCosts;
+
+impl CostModel for NoCosts {
+    fn estimate(&self, _: &PlannedUnit, _: bool) -> Cost {
+        Cost {
+            build_seconds: 0.0,
+            download_bytes: 0,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use boba_abi::{CRuntime, CompilerFamily, CompilerId};
-    use boba_core::Version;
+    use boba_cache::{BuildKey, BuildKeyInput};
+    use boba_core::{Digest, PackageId, SourceId, Version};
+
+    #[test]
+    fn different_windows_toolsets_have_different_build_keys() {
+        let key = |identity| {
+            let mut options = BTreeMap::new();
+            record_msvc_toolset(&mut options, identity);
+            BuildKey::compute(&BuildKeyInput {
+                package: PackageId {
+                    name: "example".parse().unwrap(),
+                    version: Version::new(1, 0, 0),
+                    source: SourceId::default_registry(),
+                },
+                source_checksum: Digest::of(b"source"),
+                abi_fingerprint: Digest::of(b"same ABI"),
+                options,
+                dependency_keys: Vec::new(),
+            })
+        };
+        let baseline = key(Some("vc=14.40.0;sdk=10.0.22621.0"));
+        assert_ne!(baseline, key(Some("vc=14.40.0;sdk=10.0.22622.0")));
+        assert_ne!(baseline, key(Some("vc=14.41.0;sdk=10.0.22621.0")));
+        assert_ne!(baseline, key(Some("vc=14.40.0;sdk=none")));
+        assert_ne!(baseline, key(None));
+    }
 
     #[test]
     fn prefers_discovered_clang_cl_when_requested_by_cc() {
@@ -234,16 +280,5 @@ mod tests {
             select_toolchain(candidates.to_vec(), &target, &env),
             Some(clang_cl)
         );
-    }
-}
-
-struct NoCosts;
-
-impl CostModel for NoCosts {
-    fn estimate(&self, _: &PlannedUnit, _: bool) -> Cost {
-        Cost {
-            build_seconds: 0.0,
-            download_bytes: 0,
-        }
     }
 }

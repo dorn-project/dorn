@@ -64,6 +64,8 @@ ordered options, and sorted dependency keys in the `buildkey-v2` encoding.
 Source IDs are encoded in canonical text, including portable relative paths for local sources.
 The greedy planner encodes the selected profile as `profile` and namespaces user option
 keys with `option.` in its build-key inputs, so user options cannot shadow the profile.
+MSVC and clang-cl builds key the selected VC tools and Windows SDK versions through
+the reserved `boba.msvc-toolset` build option, without including installation paths.
 After an exact miss, the local cache looks for candidates grouped by the same full
 package ID, source checksum, options and dependency keys. ABI profiles are stored
 alongside the local manifest index; candidate keys are recomputed before use.
