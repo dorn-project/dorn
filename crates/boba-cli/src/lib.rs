@@ -5,8 +5,8 @@ pub mod paths;
 
 use std::{path::PathBuf, process::ExitCode};
 
-use boba_core::Target;
-use clap::{ArgAction, Parser, Subcommand};
+use boba_core::{PackageId, Target};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -34,6 +34,27 @@ pub enum Error {
     RegistryConfig(String),
     #[error("lockfile {0:?} would change; run boba lock without --locked")]
     LockWouldChange(PathBuf),
+    #[error("lockfile {0:?} is missing; run boba lock")]
+    MissingLock(PathBuf),
+    #[error("could not resolve a cache root; set --cache-dir or BOBA_HOME")]
+    MissingCache,
+    #[error("package has no locked source checksum: {0:?}")]
+    MissingSourceChecksum(PackageId),
+    #[error("no toolchain found for {target}{details}")]
+    NoToolchain { target: Target, details: String },
+    #[error("unsupported build backend {backend} for {package:?}")]
+    UnsupportedBackend {
+        package: Box<PackageId>,
+        backend: String,
+    },
+    #[error(transparent)]
+    Cas(#[from] boba_cas::Error),
+    #[error(transparent)]
+    Toolchain(#[from] boba_toolchain::Error),
+    #[error(transparent)]
+    Planner(#[from] Box<boba_planner::Error>),
+    #[error(transparent)]
+    Build(#[from] Box<boba_build::Error>),
 }
 
 #[derive(Parser)]
@@ -70,8 +91,11 @@ enum Command {
     },
     /// Fetch locked package sources.
     Fetch,
-    /// Build the project and its dependencies.
-    Build,
+    /// Build the project's locked dependencies.
+    Build {
+        #[arg(long, value_enum, default_value_t = Profile::Release)]
+        profile: Profile,
+    },
     /// Materialize package artifacts.
     Install,
     /// Inspect available toolchains.
@@ -91,6 +115,21 @@ enum Command {
     },
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum Profile {
+    Release,
+    Debug,
+}
+
+impl Profile {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Debug => "debug",
+        }
+    }
+}
+
 pub fn run() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -103,19 +142,33 @@ pub fn run() -> ExitCode {
             };
         }
     };
+    let host = Target::host();
+    let cache_paths = || {
+        paths::CachePaths::resolve(cli.cache_dir.as_deref(), &host.os, |key| {
+            std::env::var_os(key)
+        })
+    };
     let result = match cli.command {
         Command::Init { path } => commands::init::run(&path),
         Command::Lock { locked } => commands::lock::run(&cli.manifest_path, locked),
-        Command::Fetch => commands::fetch::run(),
-        Command::Build => commands::build::run(),
+        Command::Fetch => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
+            commands::fetch::run(
+                &cli.manifest_path,
+                cli.target.as_ref().unwrap_or(&host),
+                &paths,
+            )
+        }),
+        Command::Build { profile } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
+            commands::build::run(
+                &cli.manifest_path,
+                cli.target.clone().unwrap_or_else(|| host.clone()),
+                profile.as_str(),
+                &paths,
+            )
+        }),
         Command::Install => commands::install::run(),
         Command::Toolchain { action } => commands::toolchain::run(action, cli.verbose),
-        Command::Cache { action } => commands::cache::run(
-            action,
-            paths::CachePaths::resolve(cli.cache_dir.as_deref(), &Target::host().os, |key| {
-                std::env::var_os(key)
-            }),
-        ),
+        Command::Cache { action } => commands::cache::run(action, cache_paths()),
         Command::Abi { action } => commands::abi::run(action),
     };
     match result {

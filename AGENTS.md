@@ -27,6 +27,8 @@ cargo bench --workspace --locked
 The no-run benchmark command compiles targets; the last command measures them.
 Run the same Cargo commands on Ubuntu, Windows, and macOS with native toolchains.
 Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
+To run the networked zlib build/cache fixture, use
+`cargo test -p boba-cli --test e2e -- --ignored` with curl, CMake and a native C compiler.
 
 ## Crate ownership
 
@@ -38,7 +40,7 @@ Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
 | `boba-toolchain`, `boba-abi` | Toolchain discovery and ABI derivation; ABI encoding and compatibility, respectively |
 | `boba-build`, `boba-install` | Source staging and build execution; user-prefix materialization, respectively |
 | `boba-cache`, `boba-cas` | Build keys, artifact capture and indexes; immutable blob storage, respectively |
-| `boba-cli` | Dispatch, orchestration, and reporting |
+| `boba-cli` | Dispatch, lock/fetch/build orchestration, and reporting |
 
 ## Parallel ownership
 

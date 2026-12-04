@@ -30,8 +30,19 @@ pub enum Error {
 pub trait Registry {
     fn name(&self) -> &str;
     fn versions(&self, name: &PackageName) -> Result<Vec<PackageSummary>, Error>;
-    /// Import source bytes using `LocalCas::put_reader_expect` with the package checksum.
-    fn fetch_source(&self, id: &PackageId, cas: &LocalCas) -> Result<Digest, Error>;
+    fn package(&self, id: &PackageId) -> Result<PackageSummary, Error> {
+        self.versions(&id.name)?
+            .into_iter()
+            .find(|package| package.id == *id)
+            .ok_or_else(|| Error::MissingSource(id.clone()))
+    }
+    /// Import source bytes only if they match the expected (locked) checksum.
+    fn fetch_source(
+        &self,
+        id: &PackageId,
+        expected: &Digest,
+        cas: &LocalCas,
+    ) -> Result<Digest, Error>;
 }
 
 pub struct MemoryRegistry {
@@ -75,12 +86,23 @@ impl Registry for MemoryRegistry {
             .collect())
     }
 
-    fn fetch_source(&self, id: &PackageId, cas: &LocalCas) -> Result<Digest, Error> {
+    fn fetch_source(
+        &self,
+        id: &PackageId,
+        expected: &Digest,
+        cas: &LocalCas,
+    ) -> Result<Digest, Error> {
         let (summary, bytes) = self
             .packages
             .get(id)
             .ok_or_else(|| Error::MissingSource(id.clone()))?;
-        cas.put_reader_expect(bytes.as_slice(), &summary.checksum)?;
+        if summary.checksum != *expected {
+            return Err(Error::Checksum {
+                expected: *expected,
+                actual: summary.checksum,
+            });
+        }
+        cas.put_reader_expect(bytes.as_slice(), expected)?;
         Ok(summary.checksum)
     }
 }
@@ -98,7 +120,12 @@ impl Registry for SparseHttpRegistry {
         Err(Error::Unimplemented("sparse HTTP index"))
     }
 
-    fn fetch_source(&self, _id: &PackageId, _cas: &LocalCas) -> Result<Digest, Error> {
+    fn fetch_source(
+        &self,
+        _id: &PackageId,
+        _expected: &Digest,
+        _cas: &LocalCas,
+    ) -> Result<Digest, Error> {
         Err(Error::Unimplemented("sparse HTTP source fetch"))
     }
 }
@@ -123,6 +150,7 @@ mod tests {
             checksum: Digest::of(b""),
             dependencies: Vec::new(),
             features: BTreeMap::new(),
+            build: Default::default(),
         };
         assert!(registry.versions(&summary.id.name).unwrap().is_empty());
         assert!(matches!(

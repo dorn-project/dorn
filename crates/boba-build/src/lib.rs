@@ -1,5 +1,7 @@
 //! Models build graphs and backend phases. Does not resolve versions or install artifacts into the user prefix.
 
+mod cmake;
+mod executor;
 pub mod staging;
 
 use std::{
@@ -11,7 +13,10 @@ use std::{
 use boba_abi::AbiProfile;
 use boba_cache::BuildKey;
 use boba_core::PackageId;
-use boba_toolchain::Toolchain;
+use boba_toolchain::{ProbeEnv, Toolchain};
+
+pub use cmake::CMakeBackend;
+pub use executor::{ExecutionContext, execute};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -19,6 +24,33 @@ pub enum Error {
     Cycle,
     #[error("unit {unit} references nonexistent dependency {dependency}")]
     InvalidDependency { unit: usize, dependency: usize },
+    #[error("build I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("cmake was not found on PATH")]
+    CMakeNotFound,
+    #[error("could not run cmake {phase}; log: {log:?}: {source}")]
+    CMakeIo {
+        phase: &'static str,
+        log: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("cmake {phase} failed ({status}); log: {log:?}\n{tail}")]
+    CMakeFailed {
+        phase: &'static str,
+        log: PathBuf,
+        status: std::process::ExitStatus,
+        tail: String,
+    },
+    #[error(transparent)]
+    Staging(#[from] staging::Error),
+    #[error(transparent)]
+    Cas(#[from] boba_cas::Error),
+    #[error(transparent)]
+    Cache(#[from] boba_cache::Error),
+    #[error("missing locked source checksum for {0:?}")]
+    MissingSource(PackageId),
+    #[error("dependency binary is no longer cached: {0:?}")]
+    MissingBinary(PackageId),
     #[error("unimplemented: {0}")]
     Unimplemented(&'static str),
 }
@@ -80,7 +112,10 @@ pub struct BuildContext {
     pub install_dir: PathBuf,
     pub toolchain: Toolchain,
     pub abi: AbiProfile,
+    pub profile: String,
     pub options: BTreeMap<String, String>,
+    pub dependency_prefixes: Vec<PathBuf>,
+    pub env: ProbeEnv,
     pub jobs: usize,
 }
 
@@ -112,7 +147,6 @@ macro_rules! stub_backend {
     };
 }
 
-stub_backend!(CMakeBackend, "cmake");
 stub_backend!(MesonBackend, "meson");
 stub_backend!(AutotoolsBackend, "autotools");
 stub_backend!(MsBuildBackend, "msbuild");

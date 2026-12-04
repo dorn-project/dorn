@@ -4,7 +4,10 @@ mod abi;
 mod env;
 mod gnu;
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use boba_abi::{CRuntime, CompilerId, CxxStdlib};
 use boba_core::Target;
@@ -55,6 +58,10 @@ impl ProbeEnv {
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
             .collect();
         Self { path_dirs, vars }
+    }
+
+    pub fn find_program(&self, program: &Path) -> Option<PathBuf> {
+        gnu::lookup(program, self)
     }
 
     pub(crate) fn var(&self, key: &str) -> Option<&str> {

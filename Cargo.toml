@@ -33,6 +33,7 @@ pubgrub = "=0.3.0"
 rustix = { version = "1", features = ["fs"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 tar = "0.4"
 tempfile = "3"
 thiserror = "2"

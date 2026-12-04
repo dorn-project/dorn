@@ -18,6 +18,7 @@ boba-toolchain.workspace = true
 boba-cas.workspace = true
 boba-registry.workspace = true
 boba-resolver.workspace = true
+boba-planner.workspace = true
 boba-cache.workspace = true
 boba-build.workspace = true
 boba-install.workspace = true
@@ -28,6 +29,7 @@ tempfile.workspace = true
 [dev-dependencies]
 assert_cmd.workspace = true
 predicates.workspace = true
+sha2.workspace = true
 
 [[bin]]
 name = "boba"

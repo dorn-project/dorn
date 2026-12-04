@@ -37,10 +37,10 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **P1** Cache root | cli | F1 | Any | Compute platform roots and subpaths with CLI and environment overrides. |
 | [x] **K1** Local cache | cache | F1 | Any | Capture staging artifacts in CAS and publish canonical manifests in a no-clobber index. |
 | [x] **P2** Greedy planner | planner | F1 | Any | Project the target graph and select cache hits or source builds in dependency order. |
-| [ ] **B1** CMake | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
+| [x] **B1** CMake | build | F1 | Any | Configure, build and stage with per-phase logs; Windows fixture awaits native MSVC detection. |
 | [ ] **B2** Meson | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
-| [ ] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Bounded parallelism, verified cache fallback, and CAS artifact capture. |
+| [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
 | [ ] **N1** Recipe parser fixtures | recipe | F1 | Any | **Ready.** Exercise v1 parsing and target projection across package shapes. |
 | [ ] **N2** Native recipe executor | build, recipe | B3 | Any | Implement `boba-native` against fake compile drivers; keep escape-hatch steps disabled until sandboxing. |
 | [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GCC/Clang compile, archive, and link flags. |
@@ -57,8 +57,8 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **I9** DLL placement | install | I2 | Windows | Stage DLLs beside executables and detect conflicts without symlinks. |
 | [ ] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
 | [x] **C1** Lock command | cli | G1, R1 | Any | Resolve local registries; safely replace the universal lock or check it with `--locked`. |
-| [ ] **C2** Fetch command | cli | C1, P1 | Any | Project the selected target and fetch against locked digests. |
-| [ ] **C3** Build command | cli | A1, B4, C2, T1 | Any | Wire toolchain selection, planning, and execution; prove a native build and repeat cache hit. |
+| [x] **C2** Fetch command | cli | C1, P1 | Any | Project the selected target and fetch against locked digests. |
+| [x] **C3** Build command | cli | A1, B4, C2, T1 | Any | Select the toolchain and profile, plan and execute; zlib fixture checks source build and binary cache reuse. |
 | [ ] **C4** Install command | cli | C3, I2 | Any | Emit package-owned receipts; verify each OS as relocation tasks land. |
 
 ### Phase 2 — Distribution and richer planning

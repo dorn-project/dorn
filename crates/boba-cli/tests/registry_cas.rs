@@ -14,12 +14,12 @@ fn memory_registry_fetch_uses_full_identity_and_stores_verified_bytes() {
         version: Version::new(1, 0, 0),
         source: SourceId::default_registry(),
     };
-    assert!(matches!(
-        registry.fetch_source(&id, &cas),
-        Err(Error::MissingSource(_))
-    ));
     let bytes = b"source archive";
     let checksum = Digest::of(bytes);
+    assert!(matches!(
+        registry.fetch_source(&id, &checksum, &cas),
+        Err(Error::MissingSource(_))
+    ));
     registry
         .add(
             PackageSummary {
@@ -27,16 +27,20 @@ fn memory_registry_fetch_uses_full_identity_and_stores_verified_bytes() {
                 checksum,
                 dependencies: Vec::new(),
                 features: BTreeMap::new(),
+                build: Default::default(),
             },
             bytes.to_vec(),
         )
         .unwrap();
-    assert_eq!(registry.fetch_source(&id, &cas).unwrap(), checksum);
+    assert_eq!(
+        registry.fetch_source(&id, &checksum, &cas).unwrap(),
+        checksum
+    );
     assert_eq!(cas.read(&checksum).unwrap(), bytes);
     let mut wrong_source = id;
     wrong_source.source = SourceId::path("local").unwrap();
     assert!(matches!(
-        registry.fetch_source(&wrong_source, &cas),
+        registry.fetch_source(&wrong_source, &checksum, &cas),
         Err(Error::MissingSource(_))
     ));
 }

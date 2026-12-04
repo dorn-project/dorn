@@ -46,6 +46,10 @@ pub struct BuildKeyInput {
 }
 
 impl BuildKey {
+    pub fn hex(&self) -> String {
+        self.0.hex()
+    }
+
     pub fn compute(input: &BuildKeyInput) -> Self {
         let mut text = String::from("buildkey-v2\n");
         let mut line = |key: &str, value: &str| {
