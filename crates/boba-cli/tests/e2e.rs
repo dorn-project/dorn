@@ -88,11 +88,10 @@ fn command_output(command: &mut Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn compile_consumer(root: &Path, prefix: &Path) {
+fn compile_consumer(root: &Path, prefix: &Path, shared: bool) {
     fs::write(root.join("CMakeLists.txt"), r#"
 cmake_minimum_required(VERSION 3.24)
 project(zlib_consumer C)
-set(ZLIB_USE_STATIC_LIBS ON)
 find_package(ZLIB REQUIRED)
 cmake_path(IS_PREFIX CMAKE_PREFIX_PATH "${ZLIB_LIBRARY_RELEASE}" NORMALIZE installed_zlib)
 if(NOT installed_zlib)
@@ -135,6 +134,11 @@ int main(void) {
                 "consumer-build",
                 "-DCMAKE_BUILD_TYPE=Release",
             ])
+            .arg(if shared {
+                "-DZLIB_USE_STATIC_LIBS=OFF"
+            } else {
+                "-DZLIB_USE_STATIC_LIBS=ON"
+            })
             .arg(prefix_arg),
     );
     command_output(Command::new("cmake").current_dir(root).args([
@@ -147,7 +151,7 @@ int main(void) {
         "consumer-build/bin/consumer{}",
         std::env::consts::EXE_SUFFIX
     );
-    let version = command_output(&mut Command::new(root.join(program)));
+    let version = command_output(Command::new(root.join(program)).env_remove("LD_LIBRARY_PATH"));
     assert!(
         version.contains("1.3.1"),
         "unexpected zlib version: {version}"
@@ -200,7 +204,7 @@ fn zlib_build_reuses_the_binary_cache() {
             .join(".boba/receipts/madler__zlib-1.3.1.toml")
             .is_file()
     );
-    compile_consumer(temp.path(), &prefix);
+    compile_consumer(temp.path(), &prefix, false);
     run(&["install", "--verify"]);
     assert_eq!(cas_objects(&cas), before);
     for digest in before {
@@ -213,6 +217,179 @@ fn zlib_build_reuses_the_binary_cache() {
         );
     }
     println!("verified installed files and original read-only CAS objects");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires network access, curl, CMake, and a native C compiler"]
+fn zlib_shared_elf_has_origin_runpath() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(root);
+    let index = root.join("registry/index/madler/zlib.toml");
+    let metadata = fs::read_to_string(&index).unwrap();
+    fs::write(
+        &index,
+        metadata.replace("options = {", "options = { shared = \"ON\","),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        print!(
+            "{}",
+            command_output(
+                Command::new(env!("CARGO_BIN_EXE_boba"))
+                    .current_dir(root)
+                    .args(["--cache-dir", "cache"])
+                    .args(args)
+            )
+        );
+    };
+    run(&["lock"]);
+    run(&["install"]);
+    let prefix = root.join(".boba/prefix");
+    let library = prefix.join("lib/libz.so");
+    assert!(library.is_file());
+    let cas = boba_cas::LocalCas::open(root.join("cache/cas")).unwrap();
+    let artifact = boba_cache::ArtifactManifest::capture(&cas, &prefix).unwrap();
+    assert!(
+        !artifact
+            .files
+            .iter()
+            .find(|file| file.path == "lib/libz.so")
+            .unwrap()
+            .needs_relocation
+    );
+    println!("zlib shared library has an origin-relative RUNPATH");
+    compile_consumer(root, &prefix, true);
+    run(&["install", "--verify"]);
+}
+
+#[test]
+#[ignore = "requires network access, curl, Meson, Ninja, and a native C compiler"]
+fn inih_meson_installs_and_links_a_consumer() {
+    if Command::new("meson").arg("--version").output().is_err() {
+        eprintln!("skipping inih: Meson is not installed");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let archive = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--max-time",
+            "120",
+            "https://codeload.github.com/benhoyt/inih/tar.gz/refs/tags/r58",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        archive.status.success(),
+        "{}",
+        String::from_utf8_lossy(&archive.stderr)
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&archive.stdout)),
+        "e79216260d5dffe809bda840be48ab0eec7737b2bb9f02d2275c1b46344ea7b7"
+    );
+    let digest = Digest::of(&archive.stdout);
+    fs::create_dir_all(root.join("registry/index/benhoyt")).unwrap();
+    fs::write(root.join("registry/inih-r58.tar.gz"), archive.stdout).unwrap();
+    fs::write(
+        root.join("registry/config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://inih.fixture.invalid/'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("registry/index/benhoyt/inih.toml"),
+        format!(
+            r#"
+[[version]]
+version = "58.0.0"
+checksum = "{digest}"
+archive = "inih-r58.tar.gz"
+build = {{ backend = "meson", options = {{ "meson.with_INIReader" = "false" }} }}
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("boba.toml"),
+        r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+[registries]
+fixture = { url = "registry" }
+[dependencies]
+"benhoyt/inih" = { registry = "fixture", version = "58" }
+"#,
+    )
+    .unwrap();
+    let mut env = boba_toolchain::ProbeEnv::from_process();
+    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
+        env.vars.insert("CC".into(), "/usr/bin/clang".into());
+    }
+    let toolchain = boba_toolchain::detect(&env)
+        .0
+        .into_iter()
+        .find(|tc| tc.target == boba_core::Target::host())
+        .expect("native compiler");
+    let run = |args: &[&str]| {
+        let output = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env("CC", &toolchain.cc)
+                .args(["--cache-dir", "cache"])
+                .args(args),
+        );
+        print!("{output}");
+        output
+    };
+    run(&["lock"]);
+    assert!(run(&["build"]).starts_with("built benhoyt/inih 58.0.0 "));
+    assert!(run(&["build"]).starts_with("cached benhoyt/inih 58.0.0 "));
+    assert!(run(&["install"]).starts_with("installed benhoyt/inih 58.0.0 -> "));
+    fs::write(
+        root.join("consumer.c"),
+        r#"
+#include <ini.h>
+#include <stdio.h>
+#include <string.h>
+static int handle(void *seen, const char *section, const char *name, const char *value) {
+    *(int *)seen = !strcmp(section, "test") && !strcmp(name, "answer") && !strcmp(value, "42");
+    return 1;
+}
+int main(void) {
+    int seen = 0;
+    if (ini_parse_string("[test]\nanswer=42\n", handle, &seen) || !seen) return 1;
+    puts("inih parsed test.answer=42");
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let prefix = root.join(".boba/prefix");
+    let out = root.join(format!("consumer{}", std::env::consts::EXE_SUFFIX));
+    let mut cc = Command::new(&toolchain.cc);
+    cc.current_dir(root);
+    if toolchain.target.env == boba_core::Env::Msvc {
+        cc.args(["/nologo", "/I"])
+            .arg(prefix.join("include"))
+            .arg("consumer.c")
+            .arg(prefix.join("lib/inih.lib"))
+            .arg(format!("/Fe{}", out.display()));
+    } else {
+        cc.arg("-I")
+            .arg(prefix.join("include"))
+            .arg("consumer.c")
+            .arg(prefix.join("lib/libinih.a"))
+            .arg("-o")
+            .arg(&out);
+    }
+    command_output(&mut cc);
+    let result = command_output(&mut Command::new(out));
+    assert_eq!(result.trim(), "inih parsed test.answer=42");
+    print!("{result}");
 }
 
 fn lz4_fixture(root: &Path) {

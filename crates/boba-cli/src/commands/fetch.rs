@@ -20,6 +20,8 @@ pub(crate) fn run(
     let project = LockedProject::open(manifest_path, paths, offline)?;
     let packages = project.sources(target)?;
     let cas = LocalCas::open(&paths.cas)?;
+    let _lock = cas.lock(false)?;
+    super::cache::register(paths, manifest_path, &project.lock)?;
     for (package, checksum) in packages {
         project.fetch(&package, &checksum, &cas)?;
     }

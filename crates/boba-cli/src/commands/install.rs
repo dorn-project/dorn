@@ -40,6 +40,7 @@ pub(crate) fn run(
         return Ok(());
     }
     let cas = LocalCas::open(&paths.cas)?;
+    let _lock = cas.lock(false)?;
     let cache = LocalBinaryCache {
         root: paths.binary_cache.clone(),
         cas: &cas,

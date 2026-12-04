@@ -28,6 +28,8 @@ blake3 = "1"
 clap = { version = "4", features = ["derive"] }
 criterion = { version = "0.7", default-features = false }
 flate2 = "1"
+fs2 = "0.4"
+goblin = { version = "=0.10.5", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }
 predicates = "3"
 pubgrub = "=0.3.0"
 rustix = { version = "1", features = ["fs"] }

@@ -172,6 +172,17 @@ index = "registry"
     fs::write(path.join("registry/zlib.tar"), b"fixture archive").unwrap();
     fetch("x86_64-windows-msvc").assert().success();
     cas.verify(&digest).unwrap();
+    let rooted = fs::read_dir(cache.join("roots"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(
+        fs::read_to_string(rooted)
+            .unwrap()
+            .contains(&digest.to_string())
+    );
     run().arg("--locked").assert().success();
     let file_url = url::Url::from_directory_path(path.join("registry")).unwrap();
     fs::write(
@@ -192,6 +203,83 @@ index = "registry"
     assert_eq!(fs::read_to_string(&lock_path).unwrap(), original);
     run().assert().success();
     assert_ne!(fs::read_to_string(&lock_path).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn cache_gc_keeps_roots_artifacts_and_fresh_objects() {
+    use std::{
+        fs,
+        time::{Duration, SystemTime},
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let cas = boba_cas::LocalCas::open(root.join("cas")).unwrap();
+    let run = |args: &[&str]| {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("boba"));
+        command.arg("--cache-dir").arg(root).arg("cache").args(args);
+        command
+    };
+    run(&["verify"])
+        .assert()
+        .success()
+        .stdout("verified 0 CAS objects\n");
+    let old = |bytes: &[u8]| {
+        let digest = cas.put_bytes(bytes).unwrap();
+        fs::File::open(cas.path(&digest))
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(7200)),
+            )
+            .unwrap();
+        digest
+    };
+    let archive = old(b"source archive");
+    let file = old(b"installed file");
+    let garbage = old(b"garbage");
+    let fresh = cas.put_bytes(b"fresh").unwrap();
+    fs::create_dir(root.join("roots")).unwrap();
+    fs::write(
+        root.join("roots/project.toml"),
+        format!("digests = ['{archive}']\n"),
+    )
+    .unwrap();
+    let index = root.join("binary-cache/index-v3/ab");
+    fs::create_dir_all(&index).unwrap();
+    let artifact = old(format!("schema = 3\nnon_hermetic = false\n[[files]]\npath = 'lib/demo.a'\ndigest = '{file}'\nexecutable = false\nneeds_relocation = false\n").as_bytes());
+    fs::write(index.join("a".repeat(62)), artifact.to_string()).unwrap();
+    run(&["gc", "--dry-run"])
+        .assert()
+        .success()
+        .stdout("would free 7 bytes (1 CAS objects)\n");
+    assert!(cas.contains(&garbage));
+    run(&["gc"])
+        .assert()
+        .success()
+        .stdout("freed 7 bytes (1 CAS objects)\n");
+    assert!(!cas.contains(&garbage));
+    run(&["verify"])
+        .assert()
+        .success()
+        .stdout("verified 4 CAS objects\n");
+    for digest in [archive, file, artifact, fresh] {
+        assert!(cas.contains(&digest));
+    }
+    fs::write(root.join("roots/project.toml"), "digests = ['invalid']").unwrap();
+    run(&["gc"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("read cache roots"));
+    assert!(cas.contains(&archive));
+    let corrupt = boba_core::Digest::of(b"missing bytes");
+    let path = cas.path(&corrupt);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, b"wrong bytes").unwrap();
+    run(&["verify"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("contains bytes with digest"));
 }
 
 #[test]

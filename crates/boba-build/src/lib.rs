@@ -2,6 +2,7 @@
 
 mod cmake;
 mod executor;
+mod meson;
 mod recipe;
 pub mod staging;
 
@@ -18,6 +19,7 @@ use boba_toolchain::{ProbeEnv, Toolchain};
 
 pub use cmake::CMakeBackend;
 pub use executor::{ExecutionContext, execute};
+pub use meson::MesonBackend;
 pub use recipe::RecipeBackend;
 
 #[derive(Debug, thiserror::Error)]
@@ -28,16 +30,18 @@ pub enum Error {
     InvalidDependency { unit: usize, dependency: usize },
     #[error("build I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("cmake was not found on PATH")]
-    CMakeNotFound,
-    #[error("could not run cmake {phase}; log: {log:?}: {source}")]
-    CMakeIo {
+    #[error("{0} was not found on PATH")]
+    ProgramNotFound(&'static str),
+    #[error("could not run {program} {phase}; log: {log:?}: {source}")]
+    CommandIo {
+        program: &'static str,
         phase: &'static str,
         log: PathBuf,
         source: std::io::Error,
     },
-    #[error("cmake {phase} failed ({status}); log: {log:?}\n{tail}")]
-    CMakeFailed {
+    #[error("{program} {phase} failed ({status}); log: {log:?}\n{tail}")]
+    CommandFailed {
+        program: &'static str,
         phase: &'static str,
         log: PathBuf,
         status: std::process::ExitStatus,
@@ -155,7 +159,6 @@ macro_rules! stub_backend {
     };
 }
 
-stub_backend!(MesonBackend, "meson");
 stub_backend!(AutotoolsBackend, "autotools");
 stub_backend!(MsBuildBackend, "msbuild");
 

@@ -1,6 +1,8 @@
 use std::{num::NonZeroUsize, path::Path};
 
-use boba_build::{BuildBackend, CMakeBackend, ExecutionContext, RecipeBackend, execute};
+use boba_build::{
+    BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend, execute,
+};
 use boba_cache::LocalBinaryCache;
 use boba_cas::LocalCas;
 use boba_core::Target;
@@ -21,6 +23,7 @@ pub(crate) fn run(
     offline: bool,
 ) -> Result<(), Error> {
     let cas = LocalCas::open(&paths.cas)?;
+    let _lock = cas.lock(false)?;
     let cache = LocalBinaryCache {
         root: paths.binary_cache.clone(),
         cas: &cas,
@@ -50,6 +53,7 @@ pub(super) fn build(
 ) -> Result<Vec<PlannedUnit>, Error> {
     let project = LockedProject::open(manifest_path, paths, offline)?;
     let sources = project.sources(&target)?;
+    super::cache::register(paths, manifest_path, &project.lock)?;
     if sources.is_empty() {
         return Ok(Vec::new());
     }
@@ -80,6 +84,7 @@ pub(super) fn build(
         }
         let backend: &dyn BuildBackend = match summary.build.backend.as_str() {
             "cmake" => &CMakeBackend,
+            "meson" => &MesonBackend,
             "recipe" => &RecipeBackend,
             _ => {
                 return Err(Error::UnsupportedBackend {
@@ -91,6 +96,9 @@ pub(super) fn build(
         backends.insert(package.clone(), backend);
         let mut options = summary.build.options;
         options.insert("boba.backend".into(), summary.build.backend);
+        if matches!(backend.name(), "cmake" | "meson") && target.os == boba_core::Os::Linux {
+            options.insert("boba.elf-rpath".into(), "origin-v1".into());
+        }
         configs.insert(
             package.key(),
             vec![BuildConfig {

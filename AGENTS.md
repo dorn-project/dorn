@@ -75,6 +75,8 @@ To run the networked zlib build/cache fixture, use
   digest failures when changing resolver or registry behavior.
 - Test sparse HTTP behavior with a loopback listener. Recipe steps are not sandboxed;
   `--offline` disables registry requests, not build-time network access.
+- Keep CAS publication and removal in `boba-cas`. CLI operations that use or publish
+  cache references must hold the shared CAS GC lock; the collector holds it exclusively.
 - Use Conventional Commits (e.g. `feat: add local binary cache lookup`). Keep commits
   focused on the claimed roadmap item.
 
