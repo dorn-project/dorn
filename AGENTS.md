@@ -10,6 +10,7 @@
 - [ARCHITECTURE.md](ARCHITECTURE.md) owns contracts and accepted decisions.
   [ROADMAP.md](ROADMAP.md) owns work items and prerequisites. CI lives in
   `.github/workflows/ci.yml`.
+- This repo uses SHA-256 object IDs. `actions/checkout` does not support them, so CI checks out manually.
 
 From the workspace root (Rust stable except for the explicit MSRV check):
 
