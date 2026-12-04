@@ -25,7 +25,7 @@ mod discovery {
     use std::{collections::BTreeSet, path::Path};
 
     use boba_abi::{CompilerFamily, CompilerId};
-    use boba_core::{Env, Os, Target, Version};
+    use boba_core::{Arch, Env, Os, Target, Version};
 
     use super::*;
     use crate::msvc::env_path;
@@ -50,14 +50,21 @@ mod discovery {
             if !seen.insert(canonical) {
                 continue;
             }
-            let (version, target) =
-                version_and_target(&run(&cc, &["--version"])?).ok_or_else(|| Error::Probe {
-                    probe: NAME,
-                    message: format!("{}: missing or invalid version or target", cc.display()),
-                })?;
-            if target.os != Os::Windows || target.env != Env::Msvc {
+            let output = run(&cc, &["--version"])?;
+            let invalid = || Error::Probe {
+                probe: NAME,
+                message: format!("{}: missing or invalid version or target", cc.display()),
+            };
+            let triple = output
+                .lines()
+                .find_map(|line| line.strip_prefix("Target: "))
+                .map(str::trim)
+                .filter(|triple| triple.contains('-') && !triple.split('-').any(str::is_empty))
+                .ok_or_else(invalid)?;
+            let Some(target) = supported_target(triple) else {
                 continue;
-            }
+            };
+            let version = clang_version(&output).ok_or_else(invalid)?;
             let sibling = |name| {
                 let path = dir.join(name);
                 path.is_file().then_some(path)
@@ -79,21 +86,28 @@ mod discovery {
         Ok(candidates)
     }
 
-    fn version_and_target(output: &str) -> Option<(Version, Target)> {
-        let version = output.lines().find_map(|line| {
+    fn clang_version(output: &str) -> Option<Version> {
+        output.lines().find_map(|line| {
             let (_, version) = line.split_once("clang version ")?;
             version.split_whitespace().next()?.parse().ok()
-        })?;
-        let triple = output
-            .lines()
-            .find_map(|line| line.strip_prefix("Target: "))?;
-        let parts: Vec<_> = triple.trim().split('-').collect();
-        let target = match parts.as_slice() {
-            [arch, _, os, env] => format!("{arch}-{os}-{env}"),
-            [_, _, _] => triple.trim().to_owned(),
+        })
+    }
+
+    fn supported_target(triple: &str) -> Option<Target> {
+        let parts: Vec<_> = triple.split('-').collect();
+        let arch = match parts.as_slice() {
+            [arch, "windows", "msvc"] | [arch, _, "windows", "msvc"] => *arch,
             _ => return None,
         };
-        Some((version, target.parse().ok()?))
+        Some(Target {
+            arch: match arch {
+                "x86_64" => Arch::X86_64,
+                "aarch64" => Arch::Aarch64,
+                _ => return None,
+            },
+            os: Os::Windows,
+            env: Env::Msvc,
+        })
     }
 }
 
@@ -146,6 +160,32 @@ mod tests {
         assert_eq!(candidates[1].target.to_string(), "aarch64-windows-msvc");
         assert_eq!(candidates[1].linker, None);
         assert_eq!(candidates[1].archiver, None);
+    }
+
+    #[test]
+    fn skips_unsupported_targets_before_discovering_supported_clang_cl() {
+        let dir = tempfile::tempdir().unwrap();
+        let triples = [
+            "i686-pc-windows-msvc",
+            "arm64-apple-darwin24.0.0",
+            "x86_64-pc-windows-msvc",
+        ];
+        let env = ProbeEnv {
+            path_dirs: triples.map(|triple| dir.path().join(triple)).into(),
+            ..ProbeEnv::default()
+        };
+        for bin in &env.path_dirs {
+            fs::create_dir_all(bin).unwrap();
+            fs::write(bin.join("clang-cl.exe"), "").unwrap();
+        }
+        let candidates = discovery::discover(&env, |exe, _| {
+            let triple = exe.parent().unwrap().file_name().unwrap().to_str().unwrap();
+            Ok(format!("clang version 19.1.0\nTarget: {triple}"))
+        })
+        .unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].cc, env.path_dirs[2].join("clang-cl.exe"));
+        assert_eq!(candidates[0].target.to_string(), "x86_64-windows-msvc");
     }
 
     #[test]
