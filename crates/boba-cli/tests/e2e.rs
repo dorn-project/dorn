@@ -128,6 +128,9 @@ cmake_path(IS_PREFIX CMAKE_PREFIX_PATH "${ZLIB_LIBRARY_RELEASE}" NORMALIZE insta
 if(NOT installed_zlib)
   message(FATAL_ERROR "ZLIB must be linked from the Boba prefix: ${ZLIB_LIBRARY_RELEASE}")
 endif()
+if(WIN32 AND NOT ZLIB_USE_STATIC_LIBS AND NOT ZLIB_LIBRARY_RELEASE MATCHES "/zlib[.]lib$")
+  message(FATAL_ERROR "Expected the zlib import library: ${ZLIB_LIBRARY_RELEASE}")
+endif()
 add_executable(consumer main.c)
 target_link_libraries(consumer PRIVATE ZLIB::ZLIB)
 set_target_properties(consumer PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin")
@@ -251,6 +254,47 @@ fn zlib_build_reuses_the_binary_cache() {
         );
     }
     println!("verified installed files and original read-only CAS objects");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires network access, curl, CMake, and a native C compiler"]
+fn zlib_shared_windows_installs_and_loads_dll() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(root);
+    let index = root.join("registry/index/madler/zlib.toml");
+    let metadata = fs::read_to_string(&index).unwrap();
+    fs::write(
+        &index,
+        metadata.replace("options = {", "options = { shared = \"ON\","),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let stdout = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .args(["--cache-dir", "cache"])
+                .args(args),
+        );
+        print!("{stdout}");
+        stdout
+    };
+    run(&["lock"]);
+    let first = run(&["build"]);
+    let key = first.strip_prefix("built madler/zlib 1.3.1 ").unwrap();
+    assert_eq!(run(&["build"]), format!("cached madler/zlib 1.3.1 {key}"));
+    let installed = run(&["install"]);
+    let prefix = root.join(".boba/prefix");
+    assert!(prefix.join("bin/zlib1.dll").is_file());
+    assert!(prefix.join("lib/zlib.lib").is_file());
+    let bin = prefix.join("bin").canonicalize().unwrap();
+    assert!(installed.lines().any(|line| {
+        line.strip_prefix("Add to PATH to run programs using these DLLs: ")
+            .is_some_and(|path| Path::new(path) == bin)
+    }));
+    compile_consumer(root, &prefix, true);
+    run(&["install", "--verify"]);
 }
 
 #[cfg(target_os = "linux")]

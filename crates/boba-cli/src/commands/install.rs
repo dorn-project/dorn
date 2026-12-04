@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use boba_cache::{BinaryCache, LocalBinaryCache};
 use boba_cas::LocalCas;
-use boba_core::{PackageName, Target};
+use boba_core::{Os, PackageName, Target};
 use boba_install::{InstallRequest, validate_prefix};
 
 use crate::{Error, paths::CachePaths};
@@ -40,6 +40,7 @@ pub(crate) fn run(
         return Ok(());
     }
     let cas = LocalCas::open(&paths.cas)?;
+    let windows = target.os == Os::Windows;
     let _lock = cas.lock(false)?;
     let cache = LocalBinaryCache {
         root: paths.binary_cache.clone(),
@@ -64,12 +65,27 @@ pub(crate) fn run(
         },
     )
     .map_err(Box::new)?;
+    let mut has_dlls = false;
     for receipt in receipts {
+        has_dlls |= windows
+            && receipt.files.iter().any(|file| {
+                file.path.starts_with("bin/")
+                    && Path::new(&file.path)
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+            });
         println!(
             "installed {} {} -> {}",
             receipt.package.name,
             receipt.package.version,
             prefix.display()
+        );
+    }
+    if has_dlls {
+        println!(
+            "Add to PATH to run programs using these DLLs: {}",
+            prefix.join("bin").display()
         );
     }
     Ok(())

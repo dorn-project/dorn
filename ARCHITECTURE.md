@@ -244,6 +244,8 @@ for `needs_relocation`. Hardlinks are opt-in and must remain read-only; users wh
 permissions can still modify the shared inode. Relocation only patches reflinks or copies.
 Receipts record installed digests for future verification and to limit uninstall to files
 that still match.
+Windows shared builds stage DLLs in `bin/` and import libraries in `lib/`.
+`boba install` prints the prefix's `bin/` directory to add to PATH when it installs DLLs.
 
 ### ADR-18 — Accepted: set ELF RUNPATH at build time
 
