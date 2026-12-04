@@ -50,7 +50,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **I2** Copy and receipts | install | I1 | Any | Verify source blobs, materialize private copies, and record post-relocation digests. |
 | [x] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only. Windows falls back to safe copies. |
 | [x] **I4** Reflink | install | I2 | Ubuntu | Verified Linux FICLONE via rustix with fallback to Copy. |
-| [ ] **I5** Reflink | install | I2 | macOS | Use clonefile; fall back to Copy by default. |
+| [x] **I5** Reflink | install | I2 | macOS | Clone with fclonefileat, verify before publication, and fall back to copy when unsupported. Natively verified on macOS arm64/APFS. |
 | [ ] **I6** Reflink | install | I2 | Windows | ReFS block clone; fall back to Copy on unsupported volumes. |
 | [x] **I7** ELF relocation | install | I2 | Ubuntu | Set origin-relative RUNPATH at build time; verify shared zlib consumer. |
 | [ ] **I8** Mach-O relocation | install | I2 | macOS | Rewrite install names/rpaths on private files; account for signing. |
