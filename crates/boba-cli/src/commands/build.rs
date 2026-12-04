@@ -10,7 +10,7 @@ use boba_core::Target;
 use boba_planner::{
     Action, BuildConfig, Cost, CostModel, GreedyPlanner, PlanRequest, PlannedUnit, Planner,
 };
-use boba_toolchain::ProbeEnv;
+use boba_toolchain::{ProbeEnv, Toolchain};
 
 use crate::{Error, paths::CachePaths};
 
@@ -60,11 +60,8 @@ pub(super) fn build(
     }
     let env = ProbeEnv::from_process();
     let (candidates, errors) = boba_toolchain::detect(&env);
-    let toolchain = candidates
-        .into_iter()
-        .filter(|toolchain| toolchain.target == target)
-        .min_by_key(|toolchain| target.env == boba_core::Env::Msvc && toolchain.runtime.is_none())
-        .ok_or_else(|| Error::NoToolchain {
+    let toolchain =
+        select_toolchain(candidates, &target, &env).ok_or_else(|| Error::NoToolchain {
             target: target.clone(),
             details: errors
                 .into_iter()
@@ -159,6 +156,85 @@ pub(super) fn build(
     )
     .map_err(Box::new)?;
     Ok(plan.units)
+}
+
+fn select_toolchain(
+    candidates: Vec<Toolchain>,
+    target: &Target,
+    env: &ProbeEnv,
+) -> Option<Toolchain> {
+    let msvc = target.env == boba_core::Env::Msvc;
+    let requested = if msvc {
+        env.vars
+            .iter()
+            .find(|(key, value)| key.eq_ignore_ascii_case("CC") && !value.is_empty())
+            .and_then(|(_, value)| env.find_program(Path::new(value)))
+            .and_then(|path| path.canonicalize().ok())
+    } else {
+        None
+    };
+    candidates
+        .into_iter()
+        .filter(|toolchain| toolchain.target == *target)
+        .min_by_key(|toolchain| {
+            let is_requested = requested
+                .as_ref()
+                .is_some_and(|path| toolchain.cc.canonicalize().is_ok_and(|cc| cc == *path));
+            (msvc && toolchain.runtime.is_none(), !is_requested)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use boba_abi::{CRuntime, CompilerFamily, CompilerId};
+    use boba_core::Version;
+
+    #[test]
+    fn prefers_discovered_clang_cl_when_requested_by_cc() {
+        let dir = tempfile::tempdir().unwrap();
+        let target: Target = "x86_64-windows-msvc".parse().unwrap();
+        let candidate = |family, name| Toolchain {
+            compiler: CompilerId {
+                family,
+                version: Version::new(20, 0, 0),
+            },
+            cc: dir.path().join(name),
+            cxx: None,
+            linker: None,
+            archiver: None,
+            target: target.clone(),
+            runtime: Some(CRuntime::Msvcrt {
+                static_link: false,
+                debug: false,
+            }),
+            cxx_stdlib: None,
+        };
+        let msvc = candidate(CompilerFamily::Msvc, "cl.exe");
+        let clang_cl = candidate(CompilerFamily::ClangCl, "clang-cl.exe");
+        std::fs::write(&clang_cl.cc, []).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&clang_cl.cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut unidentified = clang_cl.clone();
+        unidentified.runtime = None;
+        let candidates = [unidentified, msvc.clone(), clang_cl.clone()];
+        let mut env = ProbeEnv {
+            path_dirs: vec![dir.path().into()],
+            ..ProbeEnv::default()
+        };
+        assert_eq!(
+            select_toolchain(candidates.to_vec(), &target, &env),
+            Some(msvc)
+        );
+        env.vars.insert("CC".into(), "clang-cl.exe".into());
+        assert_eq!(
+            select_toolchain(candidates.to_vec(), &target, &env),
+            Some(clang_cl)
+        );
+    }
 }
 
 struct NoCosts;
