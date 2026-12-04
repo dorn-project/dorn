@@ -73,13 +73,14 @@ pub(super) fn run(
     exe: &std::path::Path,
     args: &[&str],
 ) -> Result<String, Error> {
-    let output = std::process::Command::new(exe)
-        .args(args)
-        .output()
-        .map_err(|err| Error::Probe {
-            probe,
-            message: format!("{}: {err}", exe.display()),
-        })?;
+    let mut command = std::process::Command::new(exe);
+    if probe == NAME && exe.file_name().is_some_and(|name| name == "cl.exe") {
+        command.env_remove("CL").env_remove("_CL_");
+    }
+    let output = command.args(args).output().map_err(|err| Error::Probe {
+        probe,
+        message: format!("{}: {err}", exe.display()),
+    })?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
         return Err(Error::Probe {
