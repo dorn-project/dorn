@@ -796,8 +796,10 @@ trusted-keys = ["ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="]
         .collect();
     fs::write(root.join("test-seed"), seed).unwrap();
     let mut env = boba_toolchain::ProbeEnv::from_process();
-    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
-        env.vars.insert("CC".into(), "/usr/bin/clang".into());
+    if cfg!(target_os = "macos") {
+        for name in ["CC", "CXX", "MACOSX_DEPLOYMENT_TARGET"] {
+            env.vars.remove(name);
+        }
     }
     let toolchain = boba_toolchain::detect(&env)
         .0
@@ -806,9 +808,14 @@ trusted-keys = ["ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="]
         .expect("native compiler");
     let command = |cache: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_boba"));
-        cmd.current_dir(root)
-            .env("CC", &toolchain.cc)
-            .args(["--cache-dir", cache]);
+        cmd.current_dir(root).args(["--cache-dir", cache]);
+        if cfg!(target_os = "macos") {
+            cmd.env_remove("CC")
+                .env_remove("CXX")
+                .env_remove("MACOSX_DEPLOYMENT_TARGET");
+        } else {
+            cmd.env("CC", &toolchain.cc);
+        }
         cmd
     };
     command_output(command("cache").arg("lock"));
@@ -866,9 +873,34 @@ int main(void) {
     .unwrap();
     let prefix = root.join(".boba/prefix");
     let consumer = root.join("consumer");
+    let mut cc = Command::new(&toolchain.cc);
+    #[cfg(target_os = "macos")]
+    {
+        let sdk = toolchain.apple_sdk.as_ref().unwrap();
+        cc.arg("-isysroot").arg(&sdk.path);
+        let archive = prefix.join("lib/libogg.a");
+        let commands = command_output(Command::new("otool").arg("-l").arg(&archive));
+        let mins: Vec<_> = commands
+            .lines()
+            .filter_map(|line| {
+                let (field, value) = line.trim().split_once(char::is_whitespace)?;
+                (field == "minos").then(|| boba_toolchain::macos_version(value))
+            })
+            .collect();
+        assert!(
+            !mins.is_empty()
+                && mins
+                    .iter()
+                    .all(|min| min.as_ref() == Some(&sdk.deployment_target)),
+            "{commands}"
+        );
+        println!(
+            "libogg.a: SDK default deployment minimum {}",
+            sdk.deployment_target
+        );
+    }
     command_output(
-        Command::new(toolchain.cc)
-            .current_dir(root)
+        cc.current_dir(root)
             .arg("-I")
             .arg(prefix.join("include"))
             .arg("consumer.c")

@@ -55,10 +55,14 @@ impl BuildBackend for AutotoolsBackend {
                 } else {
                     "-O2"
                 };
+                let mut flags = flags.to_owned();
+                if let Some((_, min_os)) = ctx.darwin_target() {
+                    flags.push_str(&format!(" -mmacosx-version-min={min_os}"));
+                }
                 cmd.current_dir(&ctx.build_dir)
                     .env("CC", &ctx.toolchain.cc)
-                    .env("CFLAGS", flags)
-                    .env("CXXFLAGS", flags)
+                    .env("CFLAGS", &flags)
+                    .env("CXXFLAGS", &flags)
                     .env(
                         "PKG_CONFIG_PATH",
                         std::env::join_paths(pkg_config).map_err(io::Error::other)?,

@@ -240,6 +240,9 @@ fn record_backend_options(
         (Os::Macos, "recipe") => {
             options.insert("boba.darwin-backend-args".into(), "1".into());
         }
+        (Os::Macos, "autotools") => {
+            options.insert("boba.darwin-backend-args".into(), "1".into());
+        }
         _ => {}
     }
 }
@@ -304,7 +307,7 @@ mod tests {
 
     #[test]
     fn darwin_backend_revision_invalidates_old_cache_keys() {
-        for backend in ["cmake", "meson", "recipe"] {
+        for backend in ["cmake", "meson", "recipe", "autotools"] {
             let mut input = BuildKeyInput {
                 package: PackageId {
                     name: "test".parse().unwrap(),
