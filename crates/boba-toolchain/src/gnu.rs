@@ -82,9 +82,9 @@ pub(crate) fn identify_with(
     }
     let archiver = sibling(&archive_names);
     let runtime = if compiler_id.family == CompilerFamily::AppleClang && target.os == Os::Macos {
-        runner(compiler, &["-print-effective-triple"], env)
+        runner(compiler, &["-dM", "-E", "-x", "c", "-"], env)
             .ok()
-            .and_then(|triple| darwin_runtime(triple.trim()))
+            .and_then(|macros| darwin_runtime(&macros))
     } else {
         runtime(&target, host, env, runner)
     };
@@ -113,10 +113,17 @@ pub(crate) fn identify_with(
     }))
 }
 
-fn darwin_runtime(triple: &str) -> Option<CRuntime> {
-    let (_, version) = triple.split_once("-apple-macosx")?;
+fn darwin_runtime(macros: &str) -> Option<CRuntime> {
+    let version: u64 = macros
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("#define __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ ")
+        })?
+        .trim()
+        .parse()
+        .ok()?;
     Some(CRuntime::Darwin {
-        min_os: numeric_version(version)?,
+        min_os: Version::new(version / 10_000, version / 100 % 100, version % 100),
     })
 }
 
@@ -463,7 +470,9 @@ pub(crate) mod tests {
         let runner = |_: &Path, args: &[&str], _: &ProbeEnv| match args {
             ["--version"] => Ok("Apple clang version 17.0.0".into()),
             ["-dumpmachine"] => Ok("arm64-apple-darwin25.1".into()),
-            ["-print-effective-triple"] => Ok("arm64-apple-macosx15.2.0".into()),
+            ["-dM", "-E", "-x", "c", "-"] => {
+                Ok("#define __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ 150201\n".into())
+            }
             _ => panic!("unexpected probe {args:?}"),
         };
         let result = identify_with(
@@ -477,10 +486,10 @@ pub(crate) mod tests {
         assert_eq!(
             result.runtime,
             Some(CRuntime::Darwin {
-                min_os: Version::new(15, 2, 0)
+                min_os: Version::new(15, 2, 1)
             })
         );
-        assert_eq!(darwin_runtime("arm64-apple-darwin25.1"), None);
+        assert_eq!(darwin_runtime("#define __APPLE__ 1"), None);
     }
 
     #[test]
