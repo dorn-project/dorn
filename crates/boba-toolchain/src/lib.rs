@@ -111,8 +111,8 @@ stub_probe!(MsvcProbe, "msvc (vswhere)");
 pub fn default_probes() -> Vec<Box<dyn ToolchainProbe>> {
     vec![
         Box::new(EnvProbe),
-        Box::new(GccProbe),
         Box::new(AppleProbe),
+        Box::new(GccProbe),
         Box::new(ClangProbe),
         Box::new(MsvcProbe),
     ]
@@ -157,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn probes_explicit_compilers_first_and_apple_sdk_before_path_clang() {
+    fn probes_explicit_compilers_first_and_apple_sdk_before_path_compilers() {
         assert_eq!(
             default_probes()
                 .iter()
@@ -165,8 +165,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "env-vars (CC/CXX)",
-                "gcc",
                 "apple (xcrun)",
+                "gcc",
                 "clang",
                 "msvc (vswhere)"
             ]
