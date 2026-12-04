@@ -119,7 +119,7 @@ fn native_consumer_compiler() -> (boba_toolchain::Toolchain, boba_toolchain::Pro
     (toolchain, env)
 }
 
-fn compile_consumer(root: &Path, prefix: &Path, shared: bool) {
+fn compile_consumer(root: &Path, prefix: &Path, shared: bool, dll_dir: Option<&Path>) {
     fs::write(root.join("CMakeLists.txt"), r#"
 cmake_minimum_required(VERSION 3.24)
 project(zlib_consumer C)
@@ -185,10 +185,13 @@ int main(void) {
         "consumer-build/bin/consumer{}",
         std::env::consts::EXE_SUFFIX
     );
-    let version = run_consumer(
-        Command::new(root.join(program)).env_remove("LD_LIBRARY_PATH"),
-        prefix,
-    );
+    let mut consumer = Command::new(root.join(program));
+    consumer.env_remove("LD_LIBRARY_PATH");
+    let version = if let Some(dir) = dll_dir {
+        command_output(consumer.env("PATH", dir))
+    } else {
+        run_consumer(&mut consumer, prefix)
+    };
     assert!(
         version.contains("1.3.1"),
         "unexpected zlib version: {version}"
@@ -241,7 +244,7 @@ fn zlib_build_reuses_the_binary_cache() {
             .join(".boba/receipts/madler__zlib-1.3.1.toml")
             .is_file()
     );
-    compile_consumer(temp.path(), &prefix, false);
+    compile_consumer(temp.path(), &prefix, false, None);
     run(&["install", "--verify"]);
     assert_eq!(cas_objects(&cas), before);
     for digest in before {
@@ -288,12 +291,25 @@ fn zlib_shared_windows_installs_and_loads_dll() {
     let prefix = root.join(".boba/prefix");
     assert!(prefix.join("bin/zlib1.dll").is_file());
     assert!(prefix.join("lib/zlib.lib").is_file());
-    let bin = prefix.join("bin").canonicalize().unwrap();
-    assert!(installed.lines().any(|line| {
-        line.strip_prefix("Add to PATH to run programs using these DLLs: ")
-            .is_some_and(|path| Path::new(path) == bin)
-    }));
-    compile_consumer(root, &prefix, true);
+    let installed_prefix = installed
+        .lines()
+        .find_map(|line| line.strip_prefix("installed madler/zlib 1.3.1 -> "))
+        .unwrap();
+    let dll_dir = installed
+        .lines()
+        .find_map(|line| line.strip_prefix("Add to PATH to run programs using these DLLs: "))
+        .unwrap();
+    assert!(!installed_prefix.starts_with(r"\\?\"));
+    assert!(!dll_dir.starts_with(r"\\?\"));
+    assert_eq!(
+        Path::new(installed_prefix).canonicalize().unwrap(),
+        prefix.canonicalize().unwrap()
+    );
+    assert_eq!(
+        Path::new(dll_dir).canonicalize().unwrap(),
+        prefix.join("bin").canonicalize().unwrap()
+    );
+    compile_consumer(root, &prefix, true, Some(Path::new(dll_dir)));
     run(&["install", "--verify"]);
 }
 
@@ -338,7 +354,7 @@ fn zlib_shared_elf_has_origin_runpath() {
             .needs_relocation
     );
     println!("zlib shared library has an origin-relative RUNPATH");
-    compile_consumer(root, &prefix, true);
+    compile_consumer(root, &prefix, true, None);
     run(&["install", "--verify"]);
 }
 
