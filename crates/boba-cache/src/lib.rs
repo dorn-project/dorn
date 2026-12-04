@@ -1,15 +1,20 @@
 //! Defines build keys and artifact indexes over CAS blobs. Does not produce artifacts or install them.
 
 mod local;
+mod remote;
 
 use std::collections::BTreeMap;
 
+use boba_abi::AbiProfile;
 use boba_core::{Digest, PackageId};
 pub use local::{LocalBinaryCache, validate_path};
+pub use remote::RemoteBinaryCache;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("remote binary cache: {0}")]
+    Remote(String),
     #[error("binary cache I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -36,7 +41,15 @@ pub enum Error {
 #[serde(transparent)]
 pub struct BuildKey(Digest);
 
-#[derive(Clone, Debug)]
+impl std::str::FromStr for BuildKey {
+    type Err = boba_core::Error;
+
+    fn from_str(hex: &str) -> Result<Self, Self::Err> {
+        format!("blake3:{hex}").parse().map(Self)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BuildKeyInput {
     pub package: PackageId,
     pub source_checksum: Digest,
@@ -96,6 +109,14 @@ pub struct ArtifactFile {
 pub trait BinaryCache {
     fn lookup(&self, key: &BuildKey) -> Result<Option<ArtifactManifest>, Error>;
     fn store(&self, key: &BuildKey, manifest: &ArtifactManifest) -> Result<(), Error>;
+    fn compatible_key(
+        &self,
+        _input: &BuildKeyInput,
+        _abi: &AbiProfile,
+        _c_only: bool,
+    ) -> Result<Option<BuildKey>, Error> {
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

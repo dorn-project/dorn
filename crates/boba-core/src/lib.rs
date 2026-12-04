@@ -532,6 +532,7 @@ pub struct PackageSummary {
     pub dependencies: Vec<DependencySpec>,
     pub features: BTreeMap<String, Vec<String>>,
     pub build: PackageBuild,
+    pub language: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]

@@ -37,6 +37,7 @@ fn add(
                 dependencies,
                 features: BTreeMap::new(),
                 build: Default::default(),
+                language: None,
             },
             Vec::new(),
         )
@@ -45,15 +46,17 @@ fn add(
 
 fn request(roots: Vec<DependencySpec>) -> ResolveRequest {
     ResolveRequest {
-        root: PackageId {
-            source: SourceId::path(".").unwrap(),
-            name: "project".parse().unwrap(),
-            version: version("0.1.0"),
-        },
-        roots,
-        targets: ["x86_64-linux-gnu", "x86_64-windows-msvc", "aarch64-macos"]
-            .map(|target| target.parse().unwrap())
-            .into(),
+        roots: vec![ResolveRoot {
+            package: PackageId {
+                source: SourceId::path(".").unwrap(),
+                name: "project".parse().unwrap(),
+                version: version("0.1.0"),
+            },
+            dependencies: roots,
+            targets: ["x86_64-linux-gnu", "x86_64-windows-msvc", "aarch64-macos"]
+                .map(|target| target.parse().unwrap())
+                .into(),
+        }],
         locked: None,
         policy: VersionPolicy::Newest,
     }
@@ -66,6 +69,87 @@ fn graph_version(lock: &Lockfile, target: &Target, name: &str) -> Option<Version
         .into_iter()
         .find(|pkg| pkg.name.to_string() == name)
         .map(|pkg| pkg.version.clone())
+}
+
+#[test]
+fn unifies_features_by_target_and_backtracks_when_a_version_lacks_one() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("test");
+    add(&mut registry, &source, "leaf", "1.0.0", vec![]);
+    add(&mut registry, &source, "lib", "2.0.0", vec![]);
+    let mut optional = dep("leaf", "*");
+    optional.optional = true;
+    registry
+        .add(
+            PackageSummary {
+                id: PackageId {
+                    name: "lib".parse().unwrap(),
+                    version: version("1.0.0"),
+                    source: source.clone(),
+                },
+                checksum: Digest::of(b""),
+                dependencies: vec![optional],
+                features: BTreeMap::from([
+                    ("default".into(), vec!["plain".into()]),
+                    ("plain".into(), vec![]),
+                    ("extra".into(), vec!["plain".into(), "dep:leaf".into()]),
+                ]),
+                build: Default::default(),
+                language: None,
+            },
+            Vec::new(),
+        )
+        .unwrap();
+    let mut always = dep("lib", "^1");
+    always.default_features = false;
+    let mut unix = dep("lib", "*");
+    unix.default_features = false;
+    unix.features.push("extra".into());
+    unix.cfg = Some("cfg(unix)".parse().unwrap());
+    let mut linux = dep("lib", "*");
+    linux.cfg = Some("cfg(target_os = \"linux\")".parse().unwrap());
+    let mut req = request(vec![always, unix, linux]);
+    let registries = Registries::from([(source, Box::new(registry) as Box<dyn Registry>)]);
+    let lock = PubGrubSolver.solve(&req, &registries).unwrap();
+    let package = lock
+        .packages
+        .iter()
+        .find(|p| p.name.to_string() == "lib")
+        .unwrap();
+    for target in &lock.targets {
+        let enabled: Vec<_> = package
+            .features
+            .iter()
+            .filter(|(_, uses)| uses.contains(target))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(
+            enabled,
+            match target.os {
+                boba_core::Os::Linux => vec!["default", "extra", "plain"],
+                boba_core::Os::Macos => vec!["extra", "plain"],
+                _ => vec![],
+            }
+        );
+        assert_eq!(
+            graph_version(&lock, target, "leaf").is_some(),
+            target.os != boba_core::Os::Windows
+        );
+    }
+    let encoded = lock.to_string().unwrap();
+    assert_eq!(
+        Lockfile::from_str(&encoded).unwrap().to_string().unwrap(),
+        encoded
+    );
+    req.roots[0].dependencies.remove(0);
+    let lock = PubGrubSolver.solve(&req, &registries).unwrap();
+    let linux = "x86_64-linux-gnu".parse().unwrap();
+    assert_eq!(graph_version(&lock, &linux, "lib"), Some(version("1.0.0")));
+    req.roots[0].dependencies[0].features = vec!["unknown".into()];
+    assert!(matches!(
+        PubGrubSolver.solve(&req, &registries),
+        Err(Error::Conflict(_))
+    ));
 }
 
 #[test]
@@ -97,14 +181,20 @@ fn solves_cross_registry_diamond_and_respects_version_policies() {
     let solver: &dyn Solver = &PubGrubSolver;
     let lock = solver.solve(&req, &registries).unwrap();
     assert_eq!(
-        graph_version(&lock, &req.targets[0], "leaf"),
+        graph_version(&lock, &req.roots[0].targets[0], "leaf"),
         Some(version("1.2.0"))
     );
-    assert_eq!(lock.graph_for(&req.targets[0]).unwrap().edges.len(), 5);
+    assert_eq!(
+        lock.graph_for(&req.roots[0].targets[0])
+            .unwrap()
+            .edges
+            .len(),
+        5
+    );
     req.policy = VersionPolicy::Minimal;
     let lock = solver.solve(&req, &registries).unwrap();
     assert_eq!(
-        graph_version(&lock, &req.targets[0], "leaf"),
+        graph_version(&lock, &req.roots[0].targets[0], "leaf"),
         Some(version("1.1.0"))
     );
     req.policy = VersionPolicy::PreferLocked;
@@ -141,23 +231,23 @@ fn merges_target_forks_and_preserves_declared_cfg() {
     registries.insert(source, Box::new(registry));
     let lock = PubGrubSolver.solve(&req, &registries).unwrap();
     assert_eq!(
-        graph_version(&lock, &req.targets[0], "common"),
+        graph_version(&lock, &req.roots[0].targets[0], "common"),
         Some(version("2.0.0"))
     );
     assert_eq!(
-        graph_version(&lock, &req.targets[1], "common"),
+        graph_version(&lock, &req.roots[0].targets[1], "common"),
         Some(version("1.0.0"))
     );
     assert_eq!(
-        graph_version(&lock, &req.targets[2], "common"),
+        graph_version(&lock, &req.roots[0].targets[2], "common"),
         Some(version("2.0.0"))
     );
-    assert!(graph_version(&lock, &req.targets[0], "win-extra").is_none());
-    assert!(graph_version(&lock, &req.targets[1], "win-extra").is_some());
+    assert!(graph_version(&lock, &req.roots[0].targets[0], "win-extra").is_none());
+    assert!(graph_version(&lock, &req.roots[0].targets[1], "win-extra").is_some());
     let root = lock
         .packages
         .iter()
-        .find(|pkg| pkg.source == req.root.source)
+        .find(|pkg| pkg.source == req.roots[0].package.source)
         .unwrap();
     let win = root
         .dependencies
@@ -169,8 +259,8 @@ fn merges_target_forks_and_preserves_declared_cfg() {
         "cfg(target_family = \"windows\")"
     );
     let text = lock.to_string().unwrap();
-    req.targets.reverse();
-    req.roots.reverse();
+    req.roots[0].targets.reverse();
+    req.roots[0].dependencies.reverse();
     assert_eq!(
         PubGrubSolver
             .solve(&req, &registries)

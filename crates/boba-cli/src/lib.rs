@@ -169,17 +169,18 @@ pub fn run() -> ExitCode {
             std::env::var_os(key)
         })
     };
+    let manifest_path = || commands::lock::workspace_manifest(&cli.manifest_path);
     let result = match cli.command {
         Command::Init { path } => commands::init::run(&path),
         Command::Lock { locked } => commands::lock::run(
-            &cli.manifest_path,
+            &manifest_path(),
             locked,
             cache_paths().as_ref(),
             cli.offline,
         ),
         Command::Fetch => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::fetch::run(
-                &cli.manifest_path,
+                &manifest_path(),
                 cli.target.as_ref().unwrap_or(&host),
                 &paths,
                 cli.offline,
@@ -187,7 +188,7 @@ pub fn run() -> ExitCode {
         }),
         Command::Build { profile } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::build::run(
-                &cli.manifest_path,
+                &manifest_path(),
                 cli.target.clone().unwrap_or_else(|| host.clone()),
                 profile.as_str(),
                 &paths,
@@ -200,7 +201,7 @@ pub fn run() -> ExitCode {
             verify,
         } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::install::run(
-                &cli.manifest_path,
+                &manifest_path(),
                 prefix,
                 &paths,
                 cli.target.unwrap_or(host),
@@ -211,11 +212,13 @@ pub fn run() -> ExitCode {
         }),
         Command::Uninstall { package, prefix } => {
             cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
-                commands::install::uninstall(&cli.manifest_path, prefix, &paths, &package)
+                commands::install::uninstall(&manifest_path(), prefix, &paths, &package)
             })
         }
         Command::Toolchain { action } => commands::toolchain::run(action, cli.verbose),
-        Command::Cache { action } => commands::cache::run(action, cache_paths()),
+        Command::Cache { action } => {
+            commands::cache::run(action, cache_paths(), manifest_path, cli.offline)
+        }
         Command::Abi { action } => commands::abi::run(action),
     };
     match result {

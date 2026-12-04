@@ -423,6 +423,164 @@ int main(void) {
     print!("{result}");
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "requires network access, curl, make, and a native C compiler"]
+fn libogg_autotools_installs_and_links_from_a_signed_remote_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let archive = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--max-time",
+            "120",
+            "https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        archive.status.success(),
+        "{}",
+        String::from_utf8_lossy(&archive.stderr)
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&archive.stdout)),
+        "0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664"
+    );
+    let digest = Digest::of(&archive.stdout);
+    fs::create_dir_all(root.join("registry/index/xiph")).unwrap();
+    fs::write(root.join("registry/libogg.tar.gz"), archive.stdout).unwrap();
+    fs::write(
+        root.join("registry/config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://ogg.fixture.invalid/'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("registry/index/xiph/ogg.toml"),
+        format!(
+            r#"
+[[version]]
+version = "1.3.5"
+checksum = "{digest}"
+archive = "libogg.tar.gz"
+language = "c"
+build = {{ backend = "autotools" }}
+"#
+        ),
+    )
+    .unwrap();
+    let url = url::Url::from_directory_path(root.join("remote")).unwrap();
+    fs::write(
+        root.join("boba.toml"),
+        format!(
+            r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+[registries]
+fixture = {{ url = "registry" }}
+[dependencies]
+"xiph/ogg" = {{ registry = "fixture", version = "1.3" }}
+[cache]
+remote = "{url}"
+trusted-keys = ["ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="]
+"#
+        ),
+    )
+    .unwrap();
+    let seed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    let seed: Vec<_> = seed
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|hex| u8::from_str_radix(std::str::from_utf8(hex).unwrap(), 16).unwrap())
+        .collect();
+    fs::write(root.join("test-seed"), seed).unwrap();
+    let mut env = boba_toolchain::ProbeEnv::from_process();
+    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
+        env.vars.insert("CC".into(), "/usr/bin/clang".into());
+    }
+    let toolchain = boba_toolchain::detect(&env)
+        .0
+        .into_iter()
+        .find(|tc| tc.target == boba_core::Target::host())
+        .expect("native compiler");
+    let command = |cache: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_boba"));
+        cmd.current_dir(root)
+            .env("CC", &toolchain.cc)
+            .args(["--cache-dir", cache]);
+        cmd
+    };
+    command_output(command("cache").arg("lock"));
+    let built = command_output(command("cache").arg("build"));
+    assert!(built.starts_with("built xiph/ogg 1.3.5 "));
+    print!("{built}");
+    let shard = fs::read_dir(root.join("cache/binary-cache/index-v3"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let entry = fs::read_dir(shard.path()).unwrap().next().unwrap().unwrap();
+    let key = format!(
+        "{}{}",
+        shard.file_name().to_str().unwrap(),
+        entry.file_name().to_str().unwrap()
+    );
+    let denied = command("cache")
+        .args(["cache", "push", &key, "--signing-key", "test-seed"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(!root.join("remote").exists());
+    let pushed = command_output(command("cache").args([
+        "cache",
+        "push",
+        &key,
+        "--allow-write",
+        "--signing-key",
+        "test-seed",
+    ]));
+    assert!(pushed.starts_with("pushed "));
+    println!("pushed signed libogg artifact to file cache");
+    fs::remove_file(root.join("registry/libogg.tar.gz")).unwrap();
+    let cached = command_output(command("fresh-cache").arg("build"));
+    assert!(cached.starts_with("cached xiph/ogg 1.3.5 "));
+    print!("{cached}");
+    let installed = command_output(command("fresh-cache").args(["--offline", "install"]));
+    assert!(installed.starts_with("installed xiph/ogg 1.3.5 -> "));
+    print!("{installed}");
+    fs::write(
+        root.join("consumer.c"),
+        r#"
+#include <ogg/ogg.h>
+#include <stdio.h>
+int main(void) {
+    ogg_stream_state state;
+    if (ogg_stream_init(&state, 42) || state.serialno != 42) return 1;
+    if (ogg_stream_clear(&state)) return 2;
+    puts("libogg stream initialized and cleared");
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let prefix = root.join(".boba/prefix");
+    let consumer = root.join("consumer");
+    command_output(
+        Command::new(toolchain.cc)
+            .current_dir(root)
+            .arg("-I")
+            .arg(prefix.join("include"))
+            .arg("consumer.c")
+            .arg(prefix.join("lib/libogg.a"))
+            .arg("-o")
+            .arg(&consumer),
+    );
+    let output = command_output(&mut Command::new(consumer));
+    assert_eq!(output.trim(), "libogg stream initialized and cleared");
+    print!("{output}");
+}
+
 fn lz4_fixture(root: &Path) {
     let output = Command::new("curl")
         .args([

@@ -1,0 +1,88 @@
+use crate::{BuildBackend, BuildContext, Error};
+
+pub struct AutotoolsBackend;
+
+impl BuildBackend for AutotoolsBackend {
+    fn name(&self) -> &'static str {
+        "autotools"
+    }
+
+    fn configure(&self, ctx: &BuildContext) -> Result<(), Error> {
+        platform(ctx)?;
+        #[cfg(unix)]
+        {
+            use std::{ffi::OsString, io};
+
+            let mut args = vec![
+                ctx.source_dir.join("configure").into_os_string(),
+                "--prefix".into(),
+                ctx.install_dir.clone().into_os_string(),
+                "--disable-shared".into(),
+                "--enable-static".into(),
+            ];
+            args.extend(ctx.options.iter().filter_map(|(key, value)| {
+                let flag = key.strip_prefix("autotools.")?;
+                Some(OsString::from(if value.is_empty() {
+                    format!("--{flag}")
+                } else {
+                    format!("--{flag}={value}")
+                }))
+            }));
+            crate::cmake::run(ctx, "sh", "configure", args, |cmd| {
+                let mut pkg_config: Vec<_> = ctx
+                    .dependency_prefixes
+                    .iter()
+                    .flat_map(|p| [p.join("lib/pkgconfig"), p.join("share/pkgconfig")])
+                    .collect();
+                if let Some(paths) = ctx.env.vars.get("PKG_CONFIG_PATH") {
+                    pkg_config.extend(std::env::split_paths(paths));
+                }
+                let flags = if ctx.profile.eq_ignore_ascii_case("debug") {
+                    "-O0 -g"
+                } else {
+                    "-O2"
+                };
+                cmd.current_dir(&ctx.build_dir)
+                    .env("CC", &ctx.toolchain.cc)
+                    .env("CFLAGS", flags)
+                    .env("CXXFLAGS", flags)
+                    .env(
+                        "PKG_CONFIG_PATH",
+                        std::env::join_paths(pkg_config).map_err(io::Error::other)?,
+                    );
+                if let Some(cxx) = &ctx.toolchain.cxx {
+                    cmd.env("CXX", cxx);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    fn build(&self, ctx: &BuildContext) -> Result<(), Error> {
+        make(ctx, ["-j".into(), ctx.jobs.to_string().into()], "build")
+    }
+
+    fn install(&self, ctx: &BuildContext) -> Result<(), Error> {
+        make(ctx, ["install".into(), "DESTDIR=".into()], "install")
+    }
+}
+
+fn platform(ctx: &BuildContext) -> Result<(), Error> {
+    if !cfg!(unix) || ctx.toolchain.target.os == boba_core::Os::Windows {
+        return Err(Error::UnsupportedPlatform("autotools"));
+    }
+    Ok(())
+}
+
+fn make<const N: usize>(
+    ctx: &BuildContext,
+    args: [std::ffi::OsString; N],
+    phase: &'static str,
+) -> Result<(), Error> {
+    platform(ctx)?;
+    crate::cmake::run(ctx, "make", phase, args, |cmd| {
+        cmd.current_dir(&ctx.build_dir);
+        Ok(())
+    })
+}

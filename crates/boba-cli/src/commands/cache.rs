@@ -1,6 +1,10 @@
-use std::{collections::BTreeSet, fs, io, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
-use boba_cache::LocalBinaryCache;
+use boba_cache::{BuildKey, LocalBinaryCache, RemoteBinaryCache};
 use boba_cas::LocalCas;
 use boba_core::Digest;
 use boba_lockfile::Lockfile;
@@ -19,6 +23,15 @@ pub(crate) enum Action {
     },
     /// Rehash CAS objects and report corruption.
     Verify,
+    /// Publish an exact local build key to the configured remote.
+    Push {
+        key: BuildKey,
+        #[arg(long, required = true)]
+        allow_write: bool,
+        /// File containing the 32-byte Ed25519 seed for a configured pin.
+        #[arg(long)]
+        signing_key: PathBuf,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -91,9 +104,46 @@ fn source_roots(dir: &Path) -> Result<BTreeSet<Digest>, Error> {
     Ok(marked)
 }
 
-pub(crate) fn run(action: Action, paths: Option<CachePaths>) -> Result<(), Error> {
+pub(crate) fn run(
+    action: Action,
+    paths: Option<CachePaths>,
+    manifest: impl FnOnce() -> PathBuf,
+    offline: bool,
+) -> Result<(), Error> {
     match action {
         Action::Stats => return Err(Error::Unimplemented("cache stats")),
+        Action::Push {
+            key,
+            allow_write,
+            signing_key,
+        } => {
+            if !allow_write || offline {
+                return Err(Error::RegistryConfig(
+                    "cache push requires --allow-write and cannot run offline".into(),
+                ));
+            }
+            let path = manifest();
+            let text = fs::read_to_string(&path).map_err(|source| Error::Io {
+                action: "read",
+                path,
+                source,
+            })?;
+            let doc = toml::from_str(&text).map_err(boba_manifest::Error::from)?;
+            let config = super::lock::cache_config(&doc)?
+                .ok_or_else(|| Error::RegistryConfig("no [cache] remote configured".into()))?;
+            let paths = paths.ok_or(Error::MissingCache)?;
+            let cas = LocalCas::open(&paths.cas)?;
+            let _lock = cas.lock(false)?;
+            let local = LocalBinaryCache {
+                root: paths.binary_cache,
+                cas: &cas,
+            };
+            RemoteBinaryCache::open(&local, &config.remote, &config.trusted_keys)
+                .and_then(|remote| remote.push(&key, &signing_key))
+                .map_err(boba_build::Error::from)
+                .map_err(Box::new)?;
+            println!("pushed {}", key.hex());
+        }
         Action::Verify => {
             let paths = paths.ok_or(Error::MissingCache)?;
             let cas = LocalCas::open(&paths.cas)?;

@@ -18,6 +18,7 @@ pub struct LocalRegistry {
     root: PathBuf,
     source: SourceId,
     url: String,
+    keys: Vec<ed25519_dalek::VerifyingKey>,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +27,8 @@ struct Config {
     index: u32,
     protocol: String,
     url: String,
+    #[serde(default)]
+    keys: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +45,7 @@ pub(super) struct Entry {
     pub archive: String,
     #[serde(default)]
     pub yanked: bool,
+    pub language: Option<String>,
     #[serde(default)]
     dependency: Vec<Dependency>,
     #[serde(default)]
@@ -71,9 +75,18 @@ fn enabled() -> bool {
 
 impl LocalRegistry {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, Error> {
+        Self::open_pinned(root, &[])
+    }
+
+    pub fn open_pinned(root: impl AsRef<Path>, pins: &[String]) -> Result<Self, Error> {
         let root = fs::canonicalize(root.as_ref())?;
         let (source, url) = parse_config(&fs::read_to_string(inside(&root, "config.toml")?)?)?;
-        Ok(Self { root, source, url })
+        Ok(Self {
+            root,
+            source,
+            url,
+            keys: crate::signing::keys(pins)?,
+        })
     }
 
     pub fn source(&self) -> &SourceId {
@@ -88,12 +101,23 @@ impl LocalRegistry {
             }
             Err(error) => return Err(error),
         };
-        parse_entries(&fs::read_to_string(path)?, name, validate_archive)
+        let text = fs::read_to_string(path)?;
+        if !self.keys.is_empty() {
+            let relative = format!("index/{name}.toml");
+            let signature = match inside(&self.root, &format!("{relative}.sig")) {
+                Ok(path) => Some(fs::read(path)?),
+                Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
+            crate::signing::verify(&self.keys, &relative, text.as_bytes(), signature.as_deref())?;
+        }
+        parse_entries(&text, name, validate_archive)
     }
 }
 
 pub(super) fn parse_config(input: &str) -> Result<(SourceId, String), Error> {
     let config: Config = toml::from_str(input)?;
+    crate::signing::keys(&config.keys)?;
     if config.index != 1 || config.protocol != "boba" {
         return Err(Error::Index(
             "expected index = 1 and protocol = 'boba'".into(),
@@ -208,6 +232,7 @@ impl Entry {
                 .collect(),
             features: self.features,
             build: self.build,
+            language: self.language,
         }
     }
 }

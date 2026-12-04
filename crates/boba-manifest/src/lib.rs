@@ -24,10 +24,27 @@ pub struct Manifest {
     pub package: Package,
     pub registries: BTreeMap<String, SourceId>,
     pub registry_indexes: BTreeMap<String, String>,
+    pub registry_keys: BTreeMap<String, Vec<String>>,
     pub dependencies: BTreeMap<PackageName, Dependency>,
     pub features: BTreeMap<String, Vec<String>>,
     pub target: BTreeMap<CfgExpr, TargetDependencies>,
     pub build: Option<Build>,
+    pub workspace: Option<Workspace>,
+    pub cache: Option<Cache>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Cache {
+    pub remote: String,
+    #[serde(default)]
+    pub trusted_keys: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workspace {
+    pub members: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +60,8 @@ struct ManifestData {
     #[serde(default)]
     target: BTreeMap<String, TargetData>,
     build: Option<Build>,
+    workspace: Option<Workspace>,
+    cache: Option<Cache>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +71,8 @@ struct RegistryData {
     protocol: String,
     url: String,
     index: Option<String>,
+    #[serde(default, rename = "trusted-keys")]
+    trusted_keys: Vec<String>,
 }
 
 fn boba_protocol() -> String {
@@ -138,6 +159,7 @@ impl TryFrom<ManifestData> for Manifest {
         }
         let mut registries = BTreeMap::from([("default".into(), SourceId::default_registry())]);
         let mut registry_indexes = BTreeMap::new();
+        let mut registry_keys = BTreeMap::new();
         for (alias, registry) in data.registries {
             if alias == "default" {
                 return Err("registry alias 'default' is reserved".into());
@@ -146,6 +168,11 @@ impl TryFrom<ManifestData> for Manifest {
                 return Err(format!(
                     "unsupported protocol for registry '{alias}': {}",
                     registry.protocol
+                ));
+            }
+            if registry.protocol != "boba" && !registry.trusted_keys.is_empty() {
+                return Err(format!(
+                    "trusted-keys requires the Boba protocol for registry '{alias}'"
                 ));
             }
             let source = if registry.protocol == "boba"
@@ -176,6 +203,7 @@ impl TryFrom<ManifestData> for Manifest {
                 }
                 registry_indexes.insert(alias.clone(), index);
             }
+            registry_keys.insert(alias.clone(), registry.trusted_keys);
             registries.insert(alias, source);
         }
         let dependencies = resolve_dependencies(data.dependencies, &registries)?;
@@ -196,6 +224,9 @@ impl TryFrom<ManifestData> for Manifest {
             package: data.package,
             registries,
             registry_indexes,
+            registry_keys,
+            workspace: data.workspace,
+            cache: data.cache,
             dependencies,
             features: data.features,
             target,

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use boba_abi::AbiProfile;
 use boba_cache::{BinaryCache, BuildKey, BuildKeyInput};
-use boba_core::{PackageId, PackageKey, SourceId, Target};
+use boba_core::{PackageId, PackageKey, Target};
 use boba_lockfile::Lockfile;
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +54,7 @@ pub struct PlannedUnit {
     pub key: BuildKey,
     pub action: Action,
     pub deps: Vec<usize>,
+    pub key_input: BuildKeyInput,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -123,7 +124,12 @@ impl Planner for GreedyPlanner {
         let abi_fingerprint = req.abi.fingerprint();
         for index in order {
             let locked = graph.packages[index];
-            if matches!(&locked.source, SourceId::Path(path) if path == ".") {
+            if req
+                .lock
+                .roots
+                .iter()
+                .any(|root| root.source == locked.source)
+            {
                 continue;
             }
             let package = PackageId {
@@ -137,7 +143,7 @@ impl Planner for GreedyPlanner {
                     unit_index[dep].ok_or_else(|| Error::ConsumerDependency(package.clone()))
                 })
                 .collect::<Result<Vec<usize>, _>>()?;
-            let config = req
+            let mut config = req
                 .configs
                 .get(&package.key())
                 .and_then(|variants| variants.first())
@@ -146,13 +152,27 @@ impl Planner for GreedyPlanner {
                     profile: "release".into(),
                     options: BTreeMap::new(),
                 });
+            for (feature, targets) in &locked.features {
+                if targets.contains(&req.target) {
+                    config
+                        .options
+                        .insert(format!("feature.{feature}"), "ON".into());
+                }
+            }
             let mut options: BTreeMap<_, _> = config
                 .options
                 .iter()
-                .map(|(name, value)| (format!("option.{name}"), value.clone()))
+                .map(|(name, value)| {
+                    let key = if name.starts_with("feature.") {
+                        name.clone()
+                    } else {
+                        format!("option.{name}")
+                    };
+                    (key, value.clone())
+                })
                 .collect();
             options.insert("profile".into(), config.profile.clone());
-            let key = BuildKey::compute(&BuildKeyInput {
+            let key_input = BuildKeyInput {
                 package: package.clone(),
                 source_checksum: locked
                     .checksum
@@ -160,12 +180,24 @@ impl Planner for GreedyPlanner {
                 abi_fingerprint,
                 options,
                 dependency_keys: deps.iter().map(|&dep| units[dep].key).collect(),
-            });
-            let action = if cache.lookup(&key)?.is_some() {
-                Action::FetchBinary { key }
-            } else {
-                Action::BuildFromSource { key }
             };
+            let exact = BuildKey::compute(&key_input);
+            let hit = if cache.lookup(&exact)?.is_some() {
+                Some(exact)
+            } else {
+                cache.compatible_key(
+                    &key_input,
+                    &req.abi,
+                    config
+                        .options
+                        .get("boba.language")
+                        .is_some_and(|value| value == "c"),
+                )?
+            };
+            let key = hit.unwrap_or(exact);
+            let action = hit.map_or(Action::BuildFromSource { key }, |key| Action::FetchBinary {
+                key,
+            });
             unit_index[index] = Some(units.len());
             units.push(PlannedUnit {
                 package,
@@ -173,6 +205,7 @@ impl Planner for GreedyPlanner {
                 key,
                 action,
                 deps,
+                key_input,
             });
         }
         Ok(Plan {

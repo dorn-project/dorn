@@ -5,6 +5,7 @@ use std::{
     fs::{self, File},
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    time::{Duration, UNIX_EPOCH},
 };
 
 use boba_cas::LocalCas;
@@ -142,7 +143,12 @@ impl Extraction {
             if kind.is_dir() {
                 fs::create_dir_all(self.tree.join(path))?;
             } else if kind.is_file() {
-                self.file(&path, &mut entry, |entry| entry.header().mode())?;
+                let header = entry.header();
+                let mode = header.mode()?;
+                let modified = UNIX_EPOCH
+                    .checked_add(Duration::from_secs(header.mtime()?))
+                    .ok_or_else(|| Error::Entry(path.clone()))?;
+                self.file(&path, &mut entry, mode)?.set_modified(modified)?;
             } else if kind.is_symlink() || kind.is_hard_link() {
                 let bytes = entry
                     .link_name_bytes()
@@ -165,7 +171,9 @@ impl Extraction {
             self.register(&path, entry.is_dir())?;
             match (mode & 0o170000, entry.is_dir()) {
                 (0 | 0o040000, true) => fs::create_dir_all(self.tree.join(path))?,
-                (0 | 0o100000, false) => self.file(&path, &mut entry, |_| Ok(mode))?,
+                (0 | 0o100000, false) => {
+                    self.file(&path, &mut entry, mode)?;
+                }
                 (0o120000, false) => {
                     let mut target = Vec::new();
                     (&mut entry).take(16_385).read_to_end(&mut target)?;
@@ -202,13 +210,7 @@ impl Extraction {
         Ok(())
     }
 
-    fn file<R: Read>(
-        &self,
-        path: &str,
-        entry: &mut R,
-        mode: impl FnOnce(&R) -> io::Result<u32>,
-    ) -> Result<(), Error> {
-        let mode = mode(entry)?;
+    fn file<R: Read>(&self, path: &str, entry: &mut R, mode: u32) -> Result<File, Error> {
         let destination = self.tree.join(path);
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
@@ -216,7 +218,7 @@ impl Extraction {
         let mut file = File::create_new(&destination)?;
         io::copy(entry, &mut file)?;
         set_executable(&file, mode)?;
-        Ok(())
+        Ok(file)
     }
 
     fn link(&mut self, path: String, bytes: &[u8], hard: bool) -> Result<(), Error> {

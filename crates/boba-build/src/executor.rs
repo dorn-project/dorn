@@ -98,6 +98,7 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
         let mut manifest = ArtifactManifest::capture(ctx.cache.cas, &context.install_dir)?;
         manifest.non_hermetic = non_hermetic;
         ctx.cache.store(&unit.key, &manifest)?;
+        ctx.cache.record_abi(&unit.key_input, ctx.abi)?;
     }
     Ok(())
 }

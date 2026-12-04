@@ -1,6 +1,8 @@
 //! Provides package metadata and imports source blobs into CAS. Does not resolve versions or unpack sources.
 
+pub mod foreign;
 mod local;
+pub mod signing;
 mod sparse;
 
 use std::collections::BTreeMap;
@@ -13,6 +15,8 @@ pub use sparse::SparseHttpRegistry;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("registry signature: {0}")]
+    Signature(String),
     #[error("registry I/O: {0}")]
     Io(#[from] std::io::Error),
     #[error("invalid registry index: {0}")]
@@ -134,6 +138,7 @@ mod tests {
             dependencies: Vec::new(),
             features: BTreeMap::new(),
             build: Default::default(),
+            language: None,
         };
         assert!(registry.versions(&summary.id.name).unwrap().is_empty());
         assert!(matches!(

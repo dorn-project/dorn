@@ -66,18 +66,18 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
 | [x] **G2** Sparse HTTP | registry | F1 | Any | HTTPS index v1 with ETag revalidation, offline cache, and verified archive streaming. |
-| [ ] **G3** Registry trust | registry, cli | G2, C2 | Any | Index signing, trust policy, key rotation, and verified downloads. |
-| [ ] **G4** Foreign version mapping | registry | F1 | Any | **Ready.** Specify upstream string retention and deterministic ordering; fixture Conan revisions and vcpkg port-version. |
+| [x] **G3** Registry trust | registry, cli | G2, C2 | Any | Manifest-pinned Ed25519 index signatures and overlapping rotation keys. |
+| [x] **G4** Foreign version mapping | registry | F1 | Any | Helpers for vcpkg SemVer plus numeric port-version and Conan recipe revision sources. |
 | [ ] **G5** Conan adapter | registry | G4 | Any | Translate names, metadata, and build information into the Conan source scope. |
 | [ ] **G6** vcpkg adapter | registry | G4 | Any | Translate ports, versions, and build information into the vcpkg source scope. |
-| [ ] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | HTTP/S3 indexes and checksum-verified CAS import. |
+| [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
-| [ ] **B5** Autotools | build | B4 | Any | Verify Linux/macOS builds; specify Windows shell/tool limits. |
+| [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; Linux libogg consumer verified, macOS unverified. |
 | [ ] **B6** MSBuild | build | B4, T4 | Windows | Verify configurations on x86-64 and ARM64. |
 | [ ] **N6** Recipe steps | build, cache | N2 | Any | Declared argv steps run with filtered environment and non-hermetic metadata; isolate filesystem and network access. |
-| [ ] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional compatibility and candidate lookup without weakening keys. |
-| [ ] **M2** Workspaces | manifest, cli | C1 | Any | Deterministic member selection and shared locking. |
-| [ ] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features; test target splits without extending cfg keys. |
+| [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
+| [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |
+| [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |
 | [ ] **P3** Joint solver | planner | R1, P2, K1 | Any | Compare `Cost` and score locks by ABI, config, compile cost, and cache reuse; planner may depend on resolver. |
 
 ### Phase 3 — Cross-platform workflows and ecosystem

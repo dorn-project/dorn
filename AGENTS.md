@@ -52,7 +52,7 @@ To run the networked zlib build/cache fixture, use
    dependent-crate owners before editing.
 3. Update ARCHITECTURE.md for public `boba-core` type changes and encoding changes.
    Changing an encoding requires bumping its version and updating compatibility tests
-   and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v2, recipe v1,
+   and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v3, recipe v1,
    artifact manifest v3.
 4. Mark the ROADMAP checkbox only after the behavior and checks are complete; record
    unverified platforms explicitly. Split unrelated work rather than absorbing its scope.
@@ -67,6 +67,11 @@ To run the networked zlib build/cache fixture, use
 - Add external dependencies under `[workspace.dependencies]` first, then inherit them in
   crate manifests. Respect the existing DAG and MSRV.
 - Write tests for implemented behaviors, including empty and error cases where applicable.
+- Trust registry signing keys only when pinned in the manifest, not when advertised by
+  the registry. Keep resolved features target-specific, separate from cfg evaluation.
+- Remote cache imports require a pinned key signature binding the digest to the build
+  key. ABI relaxation never changes the producer key or drops source, options or
+  dependency keys from candidate matching.
   Keep serialized output and tie-breaking deterministic. Test platform-neutral logic with
   explicit target data. Gate native-only tests and implementations with `#[cfg(...)]`
   on behavior, not shared types; report native platform checks separately.
