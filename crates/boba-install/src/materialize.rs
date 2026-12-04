@@ -270,7 +270,8 @@ fn stage(
 ) -> Result<(tempfile::TempPath, InstalledFile), Error> {
     let source = cas.path(&file.digest);
     let mut digest = file.digest;
-    if choose_strategy(file, strategies) == LinkStrategy::Hardlink {
+    let preferred = choose_strategy(file, strategies);
+    if preferred == LinkStrategy::Hardlink {
         cas.verify(&digest)?;
         if can_hardlink(&fs::metadata(&source)?, file.executable) {
             let path = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
@@ -288,7 +289,29 @@ fn stage(
         }
     }
     let mut copy = tempfile::NamedTempFile::new_in(parent)?;
-    let actual = Digest::copy(File::open(&source)?, &mut copy)?;
+    let input = File::open(&source)?;
+    #[cfg(target_os = "linux")]
+    let strategy = if preferred == LinkStrategy::Reflink {
+        match rustix::fs::ioctl_ficlone(copy.as_file(), &input) {
+            Ok(()) => LinkStrategy::Reflink,
+            Err(
+                rustix::io::Errno::OPNOTSUPP
+                | rustix::io::Errno::XDEV
+                | rustix::io::Errno::NOTTY
+                | rustix::io::Errno::NOSYS,
+            ) => LinkStrategy::Copy,
+            Err(error) => return Err(io::Error::from(error).into()),
+        }
+    } else {
+        LinkStrategy::Copy
+    };
+    #[cfg(not(target_os = "linux"))]
+    let strategy = LinkStrategy::Copy;
+    let actual = if strategy == LinkStrategy::Reflink {
+        Digest::copy(copy.as_file(), io::sink())?
+    } else {
+        Digest::copy(input, &mut copy)?
+    };
     if actual != digest {
         return Err(boba_cas::Error::Corrupt {
             expected: digest,
@@ -347,7 +370,7 @@ fn stage(
         InstalledFile {
             path: file.path.clone(),
             digest,
-            strategy: LinkStrategy::Copy,
+            strategy,
         },
     ))
 }
@@ -480,6 +503,35 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reflink_or_copy_verifies_and_keeps_cas_private() {
+        let (temp, cas, _) = setup();
+        let file = file(&cas, "lib/demo.a", b"original", false);
+        let dir = temp.path();
+        let manifest = ArtifactManifest::default();
+        let (path, installed) = stage(&cas, &manifest, &file, dir, dir, &[]).unwrap();
+        let cloned = tempfile::NamedTempFile::new_in(dir).unwrap();
+        let input = File::open(cas.path(&file.digest)).unwrap();
+        let expected = if rustix::fs::ioctl_ficlone(cloned.as_file(), &input).is_ok() {
+            LinkStrategy::Reflink
+        } else {
+            LinkStrategy::Copy
+        };
+        assert_eq!(installed.strategy, expected);
+        fs::write(&path, b"modified").unwrap();
+        assert_eq!(cas.read(&file.digest).unwrap(), b"original");
+        let mut corrupt = file.clone();
+        corrupt.digest = Digest::of(b"different");
+        let candidate = cas.path(&corrupt.digest);
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(candidate, b"bad").unwrap();
+        assert!(matches!(
+            stage(&cas, &manifest, &corrupt, dir, dir, &[]),
+            Err(Error::Cas(boba_cas::Error::Corrupt { .. }))
+        ));
+    }
+
     #[test]
     fn relocates_private_text_and_leaves_modified_files_on_uninstall() {
         let (_temp, cas, mut req) = setup();
@@ -489,6 +541,7 @@ mod tests {
         req.packages.push((
             package.clone(),
             ArtifactManifest {
+                non_hermetic: false,
                 relocation_prefixes: vec!["/build/demo".into()],
                 files: vec![text.clone(), archive.clone()],
             },

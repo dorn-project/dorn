@@ -1,12 +1,13 @@
 //! Stores and verifies immutable content-addressed bytes. Does not interpret artifacts or maintain cache indexes.
 //!
-//! Nothing outside this crate may write under the CAS root. Future garbage collection must
-//! clear read-only attributes before deleting objects on Windows.
+//! Nothing outside this crate may write under the CAS root.
 
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     io::{self, Read},
     path::PathBuf,
+    time::{Duration, SystemTime},
 };
 
 use boba_core::Digest;
@@ -29,6 +30,96 @@ pub struct LocalCas {
 }
 
 impl LocalCas {
+    /// Keep GC out while a caller resolves, publishes, or materializes references.
+    pub fn lock(&self, exclusive: bool) -> Result<File, Error> {
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.root.join("gc.lock"))?;
+        if exclusive {
+            fs2::FileExt::lock_exclusive(&file)?;
+        } else {
+            fs2::FileExt::lock_shared(&file)?;
+        }
+        Ok(file)
+    }
+
+    pub fn verify_all(&self) -> Result<usize, Error> {
+        let objects = self.objects()?;
+        for (digest, _) in &objects {
+            self.verify(digest)?;
+        }
+        Ok(objects.len())
+    }
+
+    /// Sweep with the exclusive cache lock held by the caller.
+    pub fn sweep(&self, marked: &BTreeSet<Digest>, dry_run: bool) -> Result<(usize, u64), Error> {
+        let now = SystemTime::now();
+        let mut count = 0;
+        let mut bytes = 0;
+        for (digest, metadata) in self.objects()? {
+            if marked.contains(&digest)
+                || now.duration_since(metadata.modified()?).unwrap_or_default()
+                    < Duration::from_secs(3600)
+            {
+                continue;
+            }
+            if !dry_run {
+                let path = self.path(&digest);
+                #[cfg(windows)]
+                {
+                    let original = metadata.permissions();
+                    if original.readonly() {
+                        let mut writable = original.clone();
+                        writable.set_readonly(false);
+                        fs::set_permissions(&path, writable)?;
+                        if let Err(error) = fs::remove_file(&path) {
+                            fs::set_permissions(&path, original)?;
+                            return Err(error.into());
+                        }
+                    } else {
+                        fs::remove_file(path)?;
+                    }
+                }
+                #[cfg(not(windows))]
+                fs::remove_file(path)?;
+            }
+            count += 1;
+            bytes += metadata.len();
+        }
+        Ok((count, bytes))
+    }
+
+    fn objects(&self) -> Result<Vec<(Digest, fs::Metadata)>, Error> {
+        let mut objects = Vec::new();
+        for shard in fs::read_dir(self.root.join("objects"))? {
+            let shard = shard?;
+            let name = shard.file_name();
+            let Some(prefix) = name.to_str().filter(|name| name.len() == 2) else {
+                continue;
+            };
+            if !shard.file_type()?.is_dir() {
+                continue;
+            }
+            for entry in fs::read_dir(shard.path())? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let Some(suffix) = name.to_str().filter(|name| name.len() == 62) else {
+                    continue;
+                };
+                if let Ok(digest) = format!("blake3:{prefix}{suffix}").parse() {
+                    if self.path(&digest) == entry.path() && entry.file_type()?.is_file() {
+                        objects.push((digest, entry.metadata()?));
+                    }
+                }
+            }
+        }
+        objects.sort_unstable_by_key(|(digest, _)| *digest);
+        Ok(objects)
+    }
+
     pub fn root(&self) -> &std::path::Path {
         &self.root
     }

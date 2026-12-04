@@ -36,12 +36,12 @@ struct Index {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Entry {
-    version: Version,
-    checksum: Digest,
-    archive: String,
+pub(super) struct Entry {
+    pub version: Version,
+    pub checksum: Digest,
+    pub archive: String,
     #[serde(default)]
-    yanked: bool,
+    pub yanked: bool,
     #[serde(default)]
     dependency: Vec<Dependency>,
     #[serde(default)]
@@ -72,20 +72,8 @@ fn enabled() -> bool {
 impl LocalRegistry {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, Error> {
         let root = fs::canonicalize(root.as_ref())?;
-        let config: Config = toml::from_str(&fs::read_to_string(inside(&root, "config.toml")?)?)?;
-        if config.index != 1 || config.protocol != "boba" {
-            return Err(Error::Index(
-                "expected index = 1 and protocol = 'boba'".into(),
-            ));
-        }
-        let source = format!("registry+boba+{}", config.url)
-            .parse()
-            .map_err(|error: boba_core::Error| Error::Index(error.to_string()))?;
-        Ok(Self {
-            root,
-            source,
-            url: config.url,
-        })
+        let (source, url) = parse_config(&fs::read_to_string(inside(&root, "config.toml")?)?)?;
+        Ok(Self { root, source, url })
     }
 
     pub fn source(&self) -> &SourceId {
@@ -100,23 +88,44 @@ impl LocalRegistry {
             }
             Err(error) => return Err(error),
         };
-        let mut index: Index = toml::from_str(&fs::read_to_string(path)?)?;
-        let mut versions = BTreeSet::new();
-        for entry in &index.version {
-            if !versions.insert(&entry.version) {
-                return Err(Error::Index(format!(
-                    "duplicate version {} for {name}",
-                    entry.version
-                )));
-            }
-            validate_archive(&entry.archive)?;
-        }
-        index.version.sort_by(|a, b| a.version.cmp(&b.version));
-        Ok(index.version)
+        parse_entries(&fs::read_to_string(path)?, name, validate_archive)
     }
 }
 
-fn validate_archive(path: &str) -> Result<(), Error> {
+pub(super) fn parse_config(input: &str) -> Result<(SourceId, String), Error> {
+    let config: Config = toml::from_str(input)?;
+    if config.index != 1 || config.protocol != "boba" {
+        return Err(Error::Index(
+            "expected index = 1 and protocol = 'boba'".into(),
+        ));
+    }
+    let source = format!("registry+boba+{}", config.url)
+        .parse()
+        .map_err(|error: boba_core::Error| Error::Index(error.to_string()))?;
+    Ok((source, config.url))
+}
+
+pub(super) fn parse_entries(
+    input: &str,
+    name: &PackageName,
+    archive: impl Fn(&str) -> Result<(), Error>,
+) -> Result<Vec<Entry>, Error> {
+    let mut index: Index = toml::from_str(input)?;
+    let mut versions = BTreeSet::new();
+    for entry in &index.version {
+        if !versions.insert(&entry.version) {
+            return Err(Error::Index(format!(
+                "duplicate version {} for {name}",
+                entry.version
+            )));
+        }
+        archive(&entry.archive)?;
+    }
+    index.version.sort_by(|a, b| a.version.cmp(&b.version));
+    Ok(index.version)
+}
+
+pub(super) fn validate_archive(path: &str) -> Result<(), Error> {
     if SourceId::path(path).is_err()
         || path == "."
         || path.contains(['<', '>', '"', '|', '?', '*'])
@@ -148,12 +157,12 @@ impl Registry for LocalRegistry {
             .entries(name)?
             .into_iter()
             .filter(|entry| !entry.yanked)
-            .map(|entry| self.summary(name, entry))
+            .map(|entry| entry.summary(&self.source, name))
             .collect())
     }
 
     fn package(&self, id: &PackageId) -> Result<PackageSummary, Error> {
-        Ok(self.summary(&id.name, self.exact(id)?))
+        Ok(self.exact(id)?.summary(&self.source, &id.name))
     }
 
     fn fetch_source(
@@ -175,21 +184,21 @@ impl Registry for LocalRegistry {
     }
 }
 
-impl LocalRegistry {
-    fn summary(&self, name: &PackageName, entry: Entry) -> PackageSummary {
+impl Entry {
+    pub fn summary(self, source: &SourceId, name: &PackageName) -> PackageSummary {
         PackageSummary {
             id: PackageId {
                 name: name.clone(),
-                version: entry.version,
-                source: self.source.clone(),
+                version: self.version,
+                source: source.clone(),
             },
-            checksum: entry.checksum,
-            dependencies: entry
+            checksum: self.checksum,
+            dependencies: self
                 .dependency
                 .into_iter()
                 .map(|dep| DependencySpec {
                     name: dep.name,
-                    source: dep.source.unwrap_or_else(|| self.source.clone()),
+                    source: dep.source.unwrap_or_else(|| source.clone()),
                     req: dep.req,
                     cfg: dep.cfg,
                     features: dep.features,
@@ -197,11 +206,13 @@ impl LocalRegistry {
                     default_features: dep.default_features,
                 })
                 .collect(),
-            features: entry.features,
-            build: entry.build,
+            features: self.features,
+            build: self.build,
         }
     }
+}
 
+impl LocalRegistry {
     fn exact(&self, id: &PackageId) -> Result<Entry, Error> {
         if id.source == self.source {
             if let Some(entry) = self

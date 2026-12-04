@@ -78,6 +78,7 @@ impl BuildKey {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactManifest {
+    pub non_hermetic: bool,
     pub relocation_prefixes: Vec<String>,
     pub files: Vec<ArtifactFile>,
 }
@@ -184,7 +185,7 @@ mod tests {
         )
         .unwrap();
         fs::write(staging.join("lib/b.cmake"), "no staging prefix").unwrap();
-        let manifest = ArtifactManifest::capture(&cas, &staging).unwrap();
+        let mut manifest = ArtifactManifest::capture(&cas, &staging).unwrap();
         assert_eq!(
             manifest
                 .files
@@ -201,15 +202,16 @@ mod tests {
 
         let key = BuildKey::compute(&input());
         assert_eq!(cache.lookup(&key).unwrap(), None);
+        manifest.non_hermetic = true;
         let mut unsorted = manifest.clone();
         unsorted.files.reverse();
         cache.store(&key, &unsorted).unwrap();
         cache.store(&key, &manifest).unwrap();
         assert_eq!(cache.lookup(&key).unwrap(), Some(manifest.clone()));
         let hex = key.0.hex();
-        let index = cache.root.join("index-v2").join(&hex[..2]).join(&hex[2..]);
+        let index = cache.root.join("index-v3").join(&hex[..2]).join(&hex[2..]);
         let digest: Digest = fs::read_to_string(&index).unwrap().trim().parse().unwrap();
-        assert!(cas.read(&digest).unwrap().starts_with(b"schema = 2\n"));
+        assert!(cas.read(&digest).unwrap().starts_with(b"schema = 3\n"));
         unsorted.files[0].executable = false;
         assert!(matches!(
             cache.store(&key, &unsorted),
@@ -228,6 +230,7 @@ mod tests {
         };
         let key = BuildKey::compute(&input());
         let mut manifest = ArtifactManifest {
+            non_hermetic: true,
             relocation_prefixes: vec![],
             files: vec![ArtifactFile {
                 path: "lib/missing.a".into(),
@@ -253,7 +256,7 @@ mod tests {
             ));
         }
         let hex = key.0.hex();
-        let index = cache.root.join("index-v2").join(&hex[..2]).join(&hex[2..]);
+        let index = cache.root.join("index-v3").join(&hex[..2]).join(&hex[2..]);
         let bogus = Digest::of(b"missing manifest");
         fs::write(&index, bogus.to_string()).unwrap();
         assert_eq!(cache.lookup(&key).unwrap(), None);

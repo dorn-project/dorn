@@ -8,7 +8,7 @@ use crate::{Error, ProbeEnv, Toolchain, ToolchainProbe};
 use std::{path::Path, process::Command};
 
 #[cfg(any(test, target_os = "macos"))]
-use boba_abi::{CRuntime, CompilerFamily, CompilerId};
+use boba_abi::{CRuntime, CompilerFamily, CompilerId, CxxStdlib};
 #[cfg(any(test, target_os = "macos"))]
 use boba_core::{Arch, Env, Os, Target};
 
@@ -165,7 +165,7 @@ fn discover(
                 runtime: Some(CRuntime::Darwin {
                     min_os: sdk.deployment_target.clone(),
                 }),
-                cxx_stdlib: None,
+                cxx_stdlib: Some(CxxStdlib::Libcxx),
                 apple_sdk: Some(sdk),
             }
         })
@@ -244,6 +244,7 @@ mod tests {
         for candidate in found {
             assert_eq!(candidate.compiler.family, CompilerFamily::AppleClang);
             assert_eq!(candidate.compiler.version, Version::new(21, 0, 0));
+            assert_eq!(candidate.cxx_stdlib, Some(CxxStdlib::Libcxx));
             assert_eq!(candidate.cc, Path::new(CLANG));
             assert_eq!(
                 candidate.cxx.as_deref(),

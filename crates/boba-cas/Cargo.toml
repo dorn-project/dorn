@@ -10,6 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+fs2.workspace = true
 boba-core.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

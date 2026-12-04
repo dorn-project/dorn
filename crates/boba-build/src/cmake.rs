@@ -7,7 +7,7 @@ use std::{
 };
 
 use boba_abi::CRuntime;
-use boba_core::Env;
+use boba_core::{Env, Os};
 
 use crate::{BuildBackend, BuildContext, Error};
 
@@ -19,12 +19,13 @@ impl BuildBackend for CMakeBackend {
     }
 
     fn configure(&self, ctx: &BuildContext) -> Result<(), Error> {
-        run(ctx, "configure", configure_args(ctx))
+        run(ctx, "cmake", "configure", configure_args(ctx), |_| Ok(()))
     }
 
     fn build(&self, ctx: &BuildContext) -> Result<(), Error> {
         run(
             ctx,
+            "cmake",
             "build",
             [
                 "--build".into(),
@@ -34,12 +35,14 @@ impl BuildBackend for CMakeBackend {
                 "--parallel".into(),
                 ctx.jobs.to_string().into(),
             ],
+            |_| Ok(()),
         )
     }
 
     fn install(&self, ctx: &BuildContext) -> Result<(), Error> {
         run(
             ctx,
+            "cmake",
             "install",
             [
                 "--install".into(),
@@ -47,6 +50,7 @@ impl BuildBackend for CMakeBackend {
                 "--config".into(),
                 profile(ctx).into(),
             ],
+            |_| Ok(()),
         )
     }
 }
@@ -95,6 +99,9 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
     if let Some(cxx) = &ctx.toolchain.cxx {
         args.push(define("CMAKE_CXX_COMPILER", cxx));
     }
+    if ctx.toolchain.target.os == Os::Linux {
+        args.push(define("CMAKE_INSTALL_RPATH", "$ORIGIN/../lib"));
+    }
     if let CRuntime::Darwin { min_os } = &ctx.abi.c_runtime {
         args.push(define("CMAKE_OSX_DEPLOYMENT_TARGET", min_os.to_string()));
     }
@@ -115,17 +122,20 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
     args
 }
 
-fn run(
+pub(super) fn run(
     ctx: &BuildContext,
+    program: &'static str,
     phase: &'static str,
     args: impl IntoIterator<Item = OsString>,
+    configure_env: impl FnOnce(&mut Command) -> io::Result<()>,
 ) -> Result<(), Error> {
-    let cmake = ctx
+    let executable = ctx
         .env
-        .find_program(Path::new("cmake"))
-        .ok_or(Error::CMakeNotFound)?;
+        .find_program(Path::new(program))
+        .ok_or(Error::ProgramNotFound(program))?;
     let path = ctx.build_dir.join(format!("boba-{phase}.log"));
-    let io_error = |source| Error::CMakeIo {
+    let io_error = |source| Error::CommandIo {
+        program,
         phase,
         log: path.clone(),
         source,
@@ -136,15 +146,16 @@ fn run(
     let search_path = std::env::join_paths(&ctx.env.path_dirs)
         .map_err(io::Error::other)
         .map_err(io_error)?;
-    let status = Command::new(cmake)
+    let mut command = Command::new(executable);
+    command
         .args(args)
         .env_clear()
         .envs(&ctx.env.vars)
         .env("PATH", search_path)
         .stdout(Stdio::from(log))
-        .stderr(Stdio::from(stderr))
-        .status()
-        .map_err(io_error)?;
+        .stderr(Stdio::from(stderr));
+    configure_env(&mut command).map_err(io_error)?;
+    let status = command.status().map_err(io_error)?;
     if !status.success() {
         let bytes = fs::read(&path).map_err(io_error)?;
         let text = String::from_utf8_lossy(&bytes);
@@ -153,7 +164,8 @@ fn run(
             .skip(text.lines().count().saturating_sub(40))
             .collect::<Vec<_>>()
             .join("\n");
-        return Err(Error::CMakeFailed {
+        return Err(Error::CommandFailed {
+            program,
             phase,
             log: path,
             status,
@@ -181,6 +193,11 @@ mod tests {
             min: Version::new(2, 35, 0),
         };
         BuildContext {
+            package: boba_core::PackageId {
+                name: "test".parse().unwrap(),
+                version: boba_core::Version::new(1, 0, 0),
+                source: boba_core::SourceId::default_registry(),
+            },
             source_dir: dir.join("src with spaces"),
             build_dir: dir.join("build"),
             install_dir: dir.join("install"),
@@ -229,7 +246,7 @@ mod tests {
         assert_eq!(args[1], ctx.source_dir.as_os_str());
         assert!(matches!(
             CMakeBackend.configure(&ctx),
-            Err(Error::CMakeNotFound)
+            Err(Error::ProgramNotFound("cmake"))
         ));
     }
 
@@ -250,7 +267,8 @@ mod tests {
         let mut ctx = context(temp.path());
         ctx.env.path_dirs.push(temp.path().into());
         match CMakeBackend.build(&ctx) {
-            Err(Error::CMakeFailed {
+            Err(Error::CommandFailed {
+                program: "cmake",
                 phase: "build",
                 log,
                 status,

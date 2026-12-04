@@ -1,14 +1,117 @@
+use std::{collections::BTreeSet, fs, io, path::Path};
+
+use boba_cache::LocalBinaryCache;
+use boba_cas::LocalCas;
+use boba_core::Digest;
+use boba_lockfile::Lockfile;
 use clap::Subcommand;
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, paths::CachePaths};
 
 #[derive(Subcommand)]
 pub(crate) enum Action {
     Stats,
+    /// Remove unreferenced CAS objects older than one hour.
+    Gc {
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Rehash CAS objects and report corruption.
+    Verify,
 }
 
-pub(crate) fn run(action: Action, _paths: Option<CachePaths>) -> Result<(), Error> {
-    match action {
-        Action::Stats => Err(Error::Unimplemented("cache stats")),
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Roots {
+    digests: BTreeSet<Digest>,
+}
+
+pub(super) fn register(paths: &CachePaths, manifest: &Path, lock: &Lockfile) -> Result<(), Error> {
+    use std::io::Write;
+
+    let dir = paths.root.join("roots");
+    let io_error = |source| Error::Io {
+        action: "write cache roots under",
+        path: dir.clone(),
+        source,
+    };
+    let key = Digest::of(
+        manifest
+            .canonicalize()
+            .map_err(io_error)?
+            .as_os_str()
+            .as_encoded_bytes(),
+    );
+    let roots = Roots {
+        digests: lock
+            .packages
+            .iter()
+            .filter_map(|package| package.checksum)
+            .collect(),
+    };
+    fs::create_dir_all(&dir).map_err(io_error)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(io_error)?;
+    let text = toml::to_string(&roots)
+        .map_err(io::Error::other)
+        .map_err(io_error)?;
+    temp.write_all(text.as_bytes()).map_err(io_error)?;
+    temp.persist(dir.join(format!("{key}.toml")))
+        .map_err(|e| io_error(e.error))?;
+    Ok(())
+}
+
+fn source_roots(dir: &Path) -> Result<BTreeSet<Digest>, Error> {
+    let io_error = |source| Error::Io {
+        action: "read cache roots under",
+        path: dir.into(),
+        source,
+    };
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(error) => return Err(io_error(error)),
+    };
+    let mut marked = BTreeSet::new();
+    for entry in entries {
+        let entry = entry.map_err(io_error)?;
+        if entry.path().extension().is_some_and(|ext| ext == "toml") {
+            let text = fs::read_to_string(entry.path()).map_err(io_error)?;
+            let roots: Roots = toml::from_str(&text)
+                .map_err(io::Error::other)
+                .map_err(io_error)?;
+            marked.extend(roots.digests);
+        }
     }
+    Ok(marked)
+}
+
+pub(crate) fn run(action: Action, paths: Option<CachePaths>) -> Result<(), Error> {
+    match action {
+        Action::Stats => return Err(Error::Unimplemented("cache stats")),
+        Action::Verify => {
+            let paths = paths.ok_or(Error::MissingCache)?;
+            let cas = LocalCas::open(&paths.cas)?;
+            let _lock = cas.lock(false)?;
+            println!("verified {} CAS objects", cas.verify_all()?);
+        }
+        Action::Gc { dry_run } => {
+            let paths = paths.ok_or(Error::MissingCache)?;
+            let cas = LocalCas::open(&paths.cas)?;
+            let _lock = cas.lock(true)?;
+            let mut marked = source_roots(&paths.root.join("roots"))?;
+            let cache = LocalBinaryCache {
+                root: paths.binary_cache,
+                cas: &cas,
+            };
+            cache
+                .mark(&mut marked)
+                .map_err(boba_build::Error::from)
+                .map_err(Box::new)?;
+            let (objects, bytes) = cas.sweep(&marked, dry_run)?;
+            let action = if dry_run { "would free" } else { "freed" };
+            println!("{action} {bytes} bytes ({objects} CAS objects)");
+        }
+    }
+    Ok(())
 }
