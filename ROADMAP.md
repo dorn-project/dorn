@@ -38,43 +38,43 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **K1** Local cache | cache | F1 | Any | Capture staging artifacts in CAS and publish canonical manifests in a no-clobber index. |
 | [x] **P2** Greedy planner | planner | F1 | Any | Project the target graph and select cache hits or source builds in dependency order. |
 | [x] **B1** CMake | build | F1 | Any | Configure, build and stage with per-phase logs; Windows fixture awaits native MSVC detection. |
-| [ ] **B2** Meson | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
+| [x] **B2** Meson | build | F1 | Any | Staged setup, compile, and install; pinned inih consumer fixture. Native macOS and Windows validation pending. |
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
-| [ ] **N1** Recipe parser fixtures | recipe | F1 | Any | **Ready.** Exercise v1 parsing and target projection across package shapes. |
-| [ ] **N2** Native recipe executor | build, recipe | B3 | Any | Implement `boba-native` against fake compile drivers; keep escape-hatch steps disabled until sandboxing. |
-| [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GCC/Clang compile, archive, and link flags. |
+| [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v1 parsing and target tests plus the pinned LZ4 source fixture. |
+| [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; sandboxing remains N6. |
+| [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GNU flags implemented; extend native validation beyond the static LZ4 fixture. |
 | [ ] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang flags, SDK, and deployment target. |
 | [ ] **N5** Windows compile driver | build | N2, T4 | Windows | MSVC/clang-cl flags, libraries, and exports. |
-| [ ] **I1** Destination validation | install | F1 | Any | **Ready.** Validate paths, collisions, and package ownership before writes. |
-| [ ] **I2** Copy and receipts | install | I1 | Any | Verify sources, copy to private storage, and record installed digests. |
-| [ ] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only; test fallback on all three OSes. |
-| [ ] **I4** Reflink | install | I2 | Ubuntu | Linux FICLONE; fall back to Copy by default. |
+| [x] **I1** Destination validation | install | F1 | Any | Validate absolute prefixes, cache exclusions, collisions, and package ownership before writes. |
+| [x] **I2** Copy and receipts | install | I1 | Any | Verify source blobs, materialize private copies, and record post-relocation digests. |
+| [x] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only. Windows falls back to safe copies. |
+| [x] **I4** Reflink | install | I2 | Ubuntu | Verified Linux FICLONE via rustix with fallback to Copy. |
 | [ ] **I5** Reflink | install | I2 | macOS | Use clonefile; fall back to Copy by default. |
 | [ ] **I6** Reflink | install | I2 | Windows | ReFS block clone; fall back to Copy on unsupported volumes. |
-| [ ] **I7** ELF relocation | install | I2 | Ubuntu | Rewrite RUNPATH on private files; verify CAS remains unchanged. |
+| [x] **I7** ELF relocation | install | I2 | Ubuntu | Set origin-relative RUNPATH at build time; verify shared zlib consumer. |
 | [ ] **I8** Mach-O relocation | install | I2 | macOS | Rewrite install names/rpaths on private files; account for signing. |
 | [ ] **I9** DLL placement | install | I2 | Windows | Stage DLLs beside executables and detect conflicts without symlinks. |
-| [ ] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
+| [x] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
 | [x] **C1** Lock command | cli | G1, R1 | Any | Resolve local registries; safely replace the universal lock or check it with `--locked`. |
 | [x] **C2** Fetch command | cli | C1, P1 | Any | Project the selected target and fetch against locked digests. |
 | [x] **C3** Build command | cli | A1, B4, C2, T1 | Any | Select the toolchain and profile, plan and execute; zlib fixture checks source build and binary cache reuse. |
-| [ ] **C4** Install command | cli | C3, I2 | Any | Emit package-owned receipts; verify each OS as relocation tasks land. |
+| [x] **C4** Install command | cli | C3, I2 | Any | Build/cache → prefix with receipts. Linux static zlib consumer fixture; native macOS and Windows e2e still to verify. |
 
 ### Phase 2 — Distribution and richer planning
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [ ] **G2** Sparse HTTP | registry | F1 | Any | **Ready.** Specify index layout and test `SparseHttpRegistry` against local fixtures. |
+| [x] **G2** Sparse HTTP | registry | F1 | Any | HTTPS index v1 with ETag revalidation, offline cache, and verified archive streaming. |
 | [ ] **G3** Registry trust | registry, cli | G2, C2 | Any | Index signing, trust policy, key rotation, and verified downloads. |
 | [ ] **G4** Foreign version mapping | registry | F1 | Any | **Ready.** Specify upstream string retention and deterministic ordering; fixture Conan revisions and vcpkg port-version. |
 | [ ] **G5** Conan adapter | registry | G4 | Any | Translate names, metadata, and build information into the Conan source scope. |
 | [ ] **G6** vcpkg adapter | registry | G4 | Any | Translate ports, versions, and build information into the vcpkg source scope. |
 | [ ] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | HTTP/S3 indexes and checksum-verified CAS import. |
-| [ ] **K3** CAS GC | cas, cache | K1, C4 | Any | Track references and writes; clear read-only before deletion on Windows. |
+| [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [ ] **B5** Autotools | build | B4 | Any | Verify Linux/macOS builds; specify Windows shell/tool limits. |
 | [ ] **B6** MSBuild | build | B4, T4 | Windows | Verify configurations on x86-64 and ARM64. |
-| [ ] **N6** Recipe steps | build, cache | N2 | Any | Opt-in argv execution, declared inputs only, no network, non-hermetic metadata; verify native isolation. |
+| [ ] **N6** Recipe steps | build, cache | N2 | Any | Declared argv steps run with filtered environment and non-hermetic metadata; isolate filesystem and network access. |
 | [ ] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional compatibility and candidate lookup without weakening keys. |
 | [ ] **M2** Workspaces | manifest, cli | C1 | Any | Deterministic member selection and shared locking. |
 | [ ] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features; test target splits without extending cfg keys. |

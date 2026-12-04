@@ -10,6 +10,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+boba-recipe.workspace = true
+glob.workspace = true
 boba-core.workspace = true
 boba-abi.workspace = true
 boba-toolchain.workspace = true

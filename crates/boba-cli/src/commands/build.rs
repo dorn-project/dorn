@@ -1,6 +1,8 @@
 use std::{num::NonZeroUsize, path::Path};
 
-use boba_build::{CMakeBackend, ExecutionContext, execute};
+use boba_build::{
+    BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend, execute,
+};
 use boba_cache::LocalBinaryCache;
 use boba_cas::LocalCas;
 use boba_core::Target;
@@ -18,11 +20,42 @@ pub(crate) fn run(
     target: Target,
     profile: &str,
     paths: &CachePaths,
+    offline: bool,
 ) -> Result<(), Error> {
-    let project = LockedProject::open(manifest_path)?;
+    let cas = LocalCas::open(&paths.cas)?;
+    let _lock = cas.lock(false)?;
+    let cache = LocalBinaryCache {
+        root: paths.binary_cache.clone(),
+        cas: &cas,
+    };
+    for unit in build(manifest_path, target, profile, paths, &cache, offline)? {
+        let action = match unit.action {
+            Action::FetchBinary { .. } => "cached",
+            Action::BuildFromSource { .. } => "built",
+        };
+        println!(
+            "{action} {} {} {}",
+            unit.package.name,
+            unit.package.version,
+            &unit.key.hex()[..12]
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn build(
+    manifest_path: &Path,
+    target: Target,
+    profile: &str,
+    paths: &CachePaths,
+    cache: &LocalBinaryCache<'_>,
+    offline: bool,
+) -> Result<Vec<PlannedUnit>, Error> {
+    let project = LockedProject::open(manifest_path, paths, offline)?;
     let sources = project.sources(&target)?;
+    super::cache::register(paths, manifest_path, &project.lock)?;
     if sources.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let env = ProbeEnv::from_process();
     let (candidates, errors) = boba_toolchain::detect(&env);
@@ -39,6 +72,7 @@ pub(crate) fn run(
         })?;
     let abi = toolchain.abi_profile(profile, None)?;
     let mut configs = std::collections::BTreeMap::new();
+    let mut backends = std::collections::BTreeMap::<_, &dyn BuildBackend>::new();
     for (package, checksum) in &sources {
         let summary = project.registry(package)?.package(package)?;
         if summary.checksum != *checksum {
@@ -48,25 +82,31 @@ pub(crate) fn run(
             }
             .into());
         }
-        if summary.build.backend != "cmake" {
-            return Err(Error::UnsupportedBackend {
-                package: Box::new(package.clone()),
-                backend: summary.build.backend,
-            });
+        let backend: &dyn BuildBackend = match summary.build.backend.as_str() {
+            "cmake" => &CMakeBackend,
+            "meson" => &MesonBackend,
+            "recipe" => &RecipeBackend,
+            _ => {
+                return Err(Error::UnsupportedBackend {
+                    package: Box::new(package.clone()),
+                    backend: summary.build.backend,
+                });
+            }
+        };
+        backends.insert(package.clone(), backend);
+        let mut options = summary.build.options;
+        options.insert("boba.backend".into(), summary.build.backend);
+        if matches!(backend.name(), "cmake" | "meson") && target.os == boba_core::Os::Linux {
+            options.insert("boba.elf-rpath".into(), "origin-v1".into());
         }
         configs.insert(
             package.key(),
             vec![BuildConfig {
                 profile: profile.into(),
-                options: summary.build.options,
+                options,
             }],
         );
     }
-    let cas = LocalCas::open(&paths.cas)?;
-    let cache = LocalBinaryCache {
-        root: paths.binary_cache.clone(),
-        cas: &cas,
-    };
     let plan = GreedyPlanner
         .plan(
             &PlanRequest {
@@ -75,23 +115,23 @@ pub(crate) fn run(
                 abi: abi.clone(),
                 configs,
             },
-            &cache,
+            cache,
             &NoCosts,
         )
         .map_err(Box::new)?;
     for unit in &plan.units {
         if matches!(unit.action, Action::BuildFromSource { .. }) {
-            project.fetch(&unit.package, &sources[&unit.package], &cas)?;
+            project.fetch(&unit.package, &sources[&unit.package], cache.cas)?;
         }
     }
     execute(
         &plan,
         &ExecutionContext {
-            cache: &cache,
+            cache,
             source_checksums: &sources,
             build_root: &paths.build,
             staging_root: &paths.staging,
-            backend: &CMakeBackend,
+            backends: &backends,
             toolchain: &toolchain,
             abi: &abi,
             env: &env,
@@ -99,19 +139,7 @@ pub(crate) fn run(
         },
     )
     .map_err(Box::new)?;
-    for unit in plan.units {
-        let action = match unit.action {
-            Action::FetchBinary { .. } => "cached",
-            Action::BuildFromSource { .. } => "built",
-        };
-        println!(
-            "{action} {} {} {}",
-            unit.package.name,
-            unit.package.version,
-            &unit.key.hex()[..12]
-        );
-    }
-    Ok(())
+    Ok(plan.units)
 }
 
 struct NoCosts;

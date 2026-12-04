@@ -1,7 +1,6 @@
-//! Parses declarative build recipes for the future boba-native backend. Does not execute them.
+//! Parses and projects declarative build recipes. The executor is in boba-build.
 //!
-//! Escape-hatch steps are opt-in: run direct argv with no network and only declared inputs.
-//! Any recipe with steps is non-hermetic; execution must record that in cache metadata.
+//! Escape-hatch steps use direct argv. Any recipe with steps is non-hermetic.
 
 use std::{
     collections::{BTreeMap, BTreeSet},

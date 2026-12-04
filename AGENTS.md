@@ -40,7 +40,7 @@ To run the networked zlib build/cache fixture, use
 | `boba-toolchain`, `boba-abi` | Toolchain discovery and ABI derivation; ABI encoding and compatibility, respectively |
 | `boba-build`, `boba-install` | Source staging and build execution; user-prefix materialization, respectively |
 | `boba-cache`, `boba-cas` | Build keys, artifact capture and indexes; immutable blob storage, respectively |
-| `boba-cli` | Dispatch, lock/fetch/build orchestration, and reporting |
+| `boba-cli` | Dispatch, lock/fetch/build/install orchestration, and reporting |
 
 ## Parallel ownership
 
@@ -53,7 +53,7 @@ To run the networked zlib build/cache fixture, use
 3. Update ARCHITECTURE.md for public `boba-core` type changes and encoding changes.
    Changing an encoding requires bumping its version and updating compatibility tests
    and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v2, recipe v1,
-   artifact manifest v1.
+   artifact manifest v3.
 4. Mark the ROADMAP checkbox only after the behavior and checks are complete; record
    unverified platforms explicitly. Split unrelated work rather than absorbing its scope.
 
@@ -73,6 +73,10 @@ To run the networked zlib build/cache fixture, use
 - The workspace is MIT OR Apache-2.0. Per-file license headers are not required.
 - Keep local-registry test fixtures offline and check both lock determinism and CAS
   digest failures when changing resolver or registry behavior.
+- Test sparse HTTP behavior with a loopback listener. Recipe steps are not sandboxed;
+  `--offline` disables registry requests, not build-time network access.
+- Keep CAS publication and removal in `boba-cas`. CLI operations that use or publish
+  cache references must hold the shared CAS GC lock; the collector holds it exclusively.
 - Use Conventional Commits (e.g. `feat: add local binary cache lookup`). Keep commits
   focused on the claimed roadmap item.
 

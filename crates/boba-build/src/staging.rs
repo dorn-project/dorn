@@ -134,6 +134,9 @@ impl Extraction {
         for entry in archive.entries()? {
             let mut entry = entry?;
             let kind = entry.header().entry_type();
+            if kind.is_pax_global_extensions() {
+                continue;
+            }
             let path = entry_path(&entry.path_bytes(), kind.is_dir())?;
             self.register(&path, kind.is_dir())?;
             if kind.is_dir() {

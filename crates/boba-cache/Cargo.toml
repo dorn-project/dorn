@@ -10,6 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+goblin.workspace = true
 boba-core.workspace = true
 boba-cas.workspace = true
 boba-abi.workspace = true

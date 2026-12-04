@@ -48,9 +48,14 @@ struct ManifestData {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegistryData {
+    #[serde(default = "boba_protocol")]
     protocol: String,
     url: String,
     index: Option<String>,
+}
+
+fn boba_protocol() -> String {
+    "boba".into()
 }
 
 #[derive(Debug, Deserialize)]
@@ -143,11 +148,25 @@ impl TryFrom<ManifestData> for Manifest {
                     registry.protocol
                 ));
             }
-            let source = format!("registry+{}+{}", registry.protocol, registry.url)
-                .parse::<SourceId>()
-                .map_err(|error| format!("registry '{alias}': {error}"))?;
+            let source = if registry.protocol == "boba"
+                && registry.index.is_none()
+                && !registry.url.contains("://")
+                && !registry.url.is_empty()
+            {
+                SourceId::Registry {
+                    protocol: boba_core::RegistryProtocol::Boba,
+                    url: registry.url,
+                }
+            } else {
+                format!("registry+{}+{}", registry.protocol, registry.url)
+                    .parse::<SourceId>()
+                    .map_err(|error| format!("registry '{alias}': {error}"))?
+            };
             if let Some(index) = registry.index {
-                if index.starts_with("http://") || index.starts_with("https://") {
+                if index.starts_with("http://")
+                    || index.starts_with("https://")
+                    || index.starts_with("file://")
+                {
                     format!("registry+boba+{index}")
                         .parse::<SourceId>()
                         .map_err(|error| format!("registry '{alias}' index: {error}"))?;

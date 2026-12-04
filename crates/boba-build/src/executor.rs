@@ -18,7 +18,7 @@ pub struct ExecutionContext<'a> {
     pub source_checksums: &'a BTreeMap<PackageId, Digest>,
     pub build_root: &'a Path,
     pub staging_root: &'a Path,
-    pub backend: &'a dyn BuildBackend,
+    pub backends: &'a BTreeMap<PackageId, &'a dyn BuildBackend>,
     pub toolchain: &'a Toolchain,
     pub abi: &'a AbiProfile,
     pub env: &'a ProbeEnv,
@@ -75,6 +75,7 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
         let source_dir = stage_source(ctx.cache.cas, archive, &source)?;
         fs::create_dir_all(&install_dir)?;
         let context = BuildContext {
+            package: unit.package.clone(),
             source_dir,
             build_dir,
             install_dir,
@@ -86,10 +87,16 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
             env: ctx.env.clone(),
             jobs: ctx.jobs,
         };
-        ctx.backend.configure(&context)?;
-        ctx.backend.build(&context)?;
-        ctx.backend.install(&context)?;
-        let manifest = ArtifactManifest::capture(ctx.cache.cas, &context.install_dir)?;
+        let backend = ctx
+            .backends
+            .get(&unit.package)
+            .ok_or_else(|| Error::Recipe(format!("missing backend for {:?}", unit.package)))?;
+        let non_hermetic = backend.non_hermetic(&context)?;
+        backend.configure(&context)?;
+        backend.build(&context)?;
+        backend.install(&context)?;
+        let mut manifest = ArtifactManifest::capture(ctx.cache.cas, &context.install_dir)?;
+        manifest.non_hermetic = non_hermetic;
         ctx.cache.store(&unit.key, &manifest)?;
     }
     Ok(())
@@ -177,6 +184,8 @@ mod tests {
             .store(
                 &key,
                 &ArtifactManifest {
+                    non_hermetic: false,
+                    relocation_prefixes: vec![],
                     files: vec![ArtifactFile {
                         path: "lib/test.a".into(),
                         digest,

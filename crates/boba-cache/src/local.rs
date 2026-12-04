@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs::{self, File, Metadata},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -10,12 +11,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ArtifactFile, ArtifactManifest, BinaryCache, BuildKey, Error};
 
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
     schema: u32,
+    non_hermetic: bool,
+    #[serde(default)]
+    relocation_prefixes: Vec<String>,
     files: Vec<ArtifactFile>,
 }
 
@@ -25,10 +29,63 @@ pub struct LocalBinaryCache<'a> {
 }
 
 impl LocalBinaryCache<'_> {
+    pub fn mark(&self, marked: &mut BTreeSet<Digest>) -> Result<(), Error> {
+        #[derive(Deserialize)]
+        struct References {
+            files: Vec<ArtifactFile>,
+        }
+        for index in ["index", "index-v2", "index-v3"] {
+            let shards = match fs::read_dir(self.root.join(index)) {
+                Ok(shards) => shards,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            for shard in shards {
+                let shard = shard?;
+                let name = shard.file_name();
+                let Some(prefix) = name.to_str().filter(|name| name.len() == 2) else {
+                    continue;
+                };
+                if !shard.file_type()?.is_dir() {
+                    continue;
+                }
+                for entry in fs::read_dir(shard.path())? {
+                    let entry = entry?;
+                    let name = entry.file_name();
+                    let Some(suffix) = name.to_str().filter(|name| name.len() == 62) else {
+                        continue;
+                    };
+                    if format!("blake3:{prefix}{suffix}")
+                        .parse::<Digest>()
+                        .is_err()
+                        || !entry.file_type()?.is_file()
+                    {
+                        continue;
+                    }
+                    let digest = fs::read_to_string(entry.path())?.trim().parse()?;
+                    marked.insert(digest);
+                    let bytes = match self.cas.read(&digest) {
+                        Ok(bytes) => bytes,
+                        Err(boba_cas::Error::Io(error))
+                            if error.kind() == io::ErrorKind::NotFound =>
+                        {
+                            continue;
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
+                    let references: References =
+                        toml::from_str(std::str::from_utf8(&bytes).map_err(io::Error::other)?)?;
+                    marked.extend(references.files.into_iter().map(|file| file.digest));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn index_path(&self, key: &BuildKey) -> PathBuf {
         let hex = key.0.hex();
         let (shard, name) = hex.split_at(2);
-        self.root.join("index").join(shard).join(name)
+        self.root.join("index-v3").join(shard).join(name)
     }
 }
 
@@ -47,7 +104,12 @@ impl BinaryCache for LocalBinaryCache<'_> {
             Err(error) => return Err(error.into()),
         };
         let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-        let Document { schema, mut files } = toml::from_str(text)?;
+        let Document {
+            schema,
+            non_hermetic,
+            relocation_prefixes,
+            mut files,
+        } = toml::from_str(text)?;
         if schema != SCHEMA {
             return Err(Error::Schema(schema));
         }
@@ -60,7 +122,11 @@ impl BinaryCache for LocalBinaryCache<'_> {
                 Err(error) => return Err(error.into()),
             }
         }
-        Ok(Some(ArtifactManifest { files }))
+        Ok(Some(ArtifactManifest {
+            non_hermetic,
+            relocation_prefixes,
+            files,
+        }))
     }
 
     fn store(&self, key: &BuildKey, manifest: &ArtifactManifest) -> Result<(), Error> {
@@ -68,6 +134,8 @@ impl BinaryCache for LocalBinaryCache<'_> {
         canonicalize(&mut files)?;
         let text = toml::to_string(&Document {
             schema: SCHEMA,
+            non_hermetic: manifest.non_hermetic,
+            relocation_prefixes: manifest.relocation_prefixes.clone(),
             files,
         })?;
         let digest = Digest::of(text.as_bytes());
@@ -101,7 +169,7 @@ impl BinaryCache for LocalBinaryCache<'_> {
 }
 
 impl ArtifactManifest {
-    /// Capture a staging tree. V1 accepts regular files and directories, not symlinks.
+    /// Capture regular files and their staging prefix, rejecting symlinks.
     pub fn capture(cas: &LocalCas, dir: &Path) -> Result<Self, Error> {
         if !fs::symlink_metadata(dir)?.is_dir() {
             return Err(Error::ArtifactPath(dir.into()));
@@ -125,6 +193,7 @@ impl ArtifactManifest {
             }
         }
         let mut files = Vec::new();
+        let mut includes_prefix = false;
         let mut dirs = vec![(root.clone(), String::new())];
         while let Some((dir, relative)) = dirs.pop() {
             let mut entries = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
@@ -151,20 +220,30 @@ impl ArtifactManifest {
                 }
                 let digest = cas.put_reader(File::open(&path)?)?;
                 cas.verify(&digest)?;
+                let extension = extension(&path);
+                let has_prefix = matches!(extension.as_deref(), Some("pc" | "cmake"))
+                    && contains_prefix(&cas.path(&digest), &prefixes)?;
+                includes_prefix |= has_prefix;
                 files.push(ArtifactFile {
                     path: relative,
                     digest,
                     executable: executable(&path, &metadata),
-                    needs_relocation: needs_relocation(
-                        &cas.path(&digest),
-                        extension(&path).as_deref(),
-                        &prefixes,
-                    )?,
+                    needs_relocation: has_prefix || binary(&cas.path(&digest))?,
                 });
             }
         }
         canonicalize(&mut files)?;
-        Ok(Self { files })
+        prefixes.sort_unstable_by_key(|prefix| (std::cmp::Reverse(prefix.len()), prefix.clone()));
+        prefixes.dedup();
+        Ok(Self {
+            non_hermetic: false,
+            relocation_prefixes: if includes_prefix {
+                prefixes
+            } else {
+                Vec::new()
+            },
+            files,
+        })
     }
 }
 
@@ -188,7 +267,7 @@ fn canonicalize(files: &mut [ArtifactFile]) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_path(path: &str) -> Result<(), Error> {
+pub fn validate_path(path: &str) -> Result<(), Error> {
     if path == "."
         || SourceId::path(path).is_err()
         || path.split('/').any(|part| {
@@ -234,24 +313,26 @@ fn executable(path: &Path, _: &Metadata) -> bool {
     )
 }
 
-fn needs_relocation(path: &Path, extension: Option<&str>, prefixes: &[String]) -> io::Result<bool> {
-    if matches!(extension, Some("pc" | "cmake")) {
-        let bytes = fs::read(path)?;
-        if prefixes.iter().any(|prefix| {
-            bytes
-                .windows(prefix.len())
-                .any(|window| window == prefix.as_bytes())
-        }) {
-            return Ok(true);
-        }
-    }
+fn contains_prefix(path: &Path, prefixes: &[String]) -> io::Result<bool> {
+    let bytes = fs::read(path)?;
+    Ok(prefixes.iter().any(|prefix| {
+        bytes
+            .windows(prefix.len())
+            .any(|window| window == prefix.as_bytes())
+    }))
+}
+
+fn binary(path: &Path) -> io::Result<bool> {
     let mut header = Vec::new();
     File::open(path)?.take(4).read_to_end(&mut header)?;
+    if header == b"\x7fELF" {
+        let bytes = fs::read(path)?;
+        return Ok(!origin_runpath(&bytes));
+    }
     Ok(header.starts_with(b"MZ")
         || matches!(
             header.as_slice(),
-            b"\x7fELF"
-                | b"\xfe\xed\xfa\xce"
+            b"\xfe\xed\xfa\xce"
                 | b"\xce\xfa\xed\xfe"
                 | b"\xfe\xed\xfa\xcf"
                 | b"\xcf\xfa\xed\xfe"
@@ -260,4 +341,38 @@ fn needs_relocation(path: &Path, extension: Option<&str>, prefixes: &[String]) -
                 | b"\xca\xfe\xba\xbf"
                 | b"\xbf\xba\xfe\xca"
         ))
+}
+
+fn origin_runpath(bytes: &[u8]) -> bool {
+    let Ok(elf) = goblin::elf::Elf::parse(bytes) else {
+        return false;
+    };
+    let Some(dynamic) = elf.dynamic else {
+        return false;
+    };
+    let runpaths = dynamic
+        .dyns
+        .iter()
+        .filter(|entry| entry.d_tag == goblin::elf::dynamic::DT_RUNPATH);
+    let mut count = 0;
+    for entry in runpaths {
+        let Some(path) = usize::try_from(entry.d_val)
+            .ok()
+            .and_then(|index| elf.dynstrtab.get_at(index))
+        else {
+            return false;
+        };
+        if !path.split(':').all(|part| {
+            part == "$ORIGIN"
+                || part == "${ORIGIN}"
+                || part
+                    .strip_prefix("$ORIGIN/")
+                    .or_else(|| part.strip_prefix("${ORIGIN}/"))
+                    .is_some_and(|relative| !relative.is_empty() && !relative.contains('$'))
+        }) {
+            return false;
+        }
+        count += 1;
+    }
+    count == 1 && elf.libraries.iter().all(|name| !name.contains('/'))
 }

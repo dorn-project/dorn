@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Write},
     path::Path,
@@ -10,9 +11,14 @@ use boba_manifest::Manifest;
 use boba_registry::{LocalRegistry, SparseHttpRegistry};
 use boba_resolver::{PubGrubSolver, Registries, ResolveRequest, Solver, VersionPolicy};
 
-use crate::Error;
+use crate::{Error, paths::CachePaths};
 
-pub(crate) fn run(manifest_path: &Path, locked: bool) -> Result<(), Error> {
+pub(crate) fn run(
+    manifest_path: &Path,
+    locked: bool,
+    paths: Option<&CachePaths>,
+    offline: bool,
+) -> Result<(), Error> {
     let manifest = Manifest::from_path(manifest_path)?;
     let dir = project_dir(manifest_path);
     let lock_path = dir.join("boba.lock");
@@ -27,14 +33,23 @@ pub(crate) fn run(manifest_path: &Path, locked: bool) -> Result<(), Error> {
         Err(error) => return Err(io_error("read", error)),
     };
     let old_lock = previous.as_deref().map(Lockfile::from_str).transpose()?;
-    let registries = registries(&manifest, dir)?;
+    let (registries, aliases) = registries(&manifest, dir, paths, offline)?;
     let policy = if old_lock.is_some() {
         VersionPolicy::PreferLocked
     } else {
         VersionPolicy::Newest
     };
     let request = ResolveRequest {
-        roots: manifest.dependencies(),
+        roots: manifest
+            .dependencies()
+            .into_iter()
+            .map(|mut dep| {
+                if let Some(source) = aliases.get(&dep.source) {
+                    dep.source = source.clone();
+                }
+                dep
+            })
+            .collect(),
         root: PackageId {
             name: manifest.package.name,
             version: manifest.package.version,
@@ -67,7 +82,12 @@ pub(super) fn project_dir(manifest_path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-pub(super) fn registries(manifest: &Manifest, dir: &Path) -> Result<Registries, Error> {
+pub(super) fn registries(
+    manifest: &Manifest,
+    dir: &Path,
+    paths: Option<&CachePaths>,
+    offline: bool,
+) -> Result<(Registries, BTreeMap<SourceId, SourceId>), Error> {
     let mut locations = std::collections::BTreeMap::new();
     for (alias, index) in &manifest.registry_indexes {
         let source = &manifest.registries[alias];
@@ -78,6 +98,7 @@ pub(super) fn registries(manifest: &Manifest, dir: &Path) -> Result<Registries, 
         }
     }
     let mut registries = Registries::new();
+    let mut aliases = BTreeMap::new();
     for source in manifest.registries.values() {
         let SourceId::Registry {
             protocol: RegistryProtocol::Boba,
@@ -86,29 +107,55 @@ pub(super) fn registries(manifest: &Manifest, dir: &Path) -> Result<Registries, 
         else {
             continue;
         };
-        if registries.contains_key(source) {
+        if registries.contains_key(source) || aliases.contains_key(source) {
             continue;
         }
         let index = locations
             .get(source)
             .map_or(url.as_str(), |index| index.as_str());
         if index.starts_with("http://") || index.starts_with("https://") {
+            let Some(paths) = paths else {
+                if source == &SourceId::default_registry() && !locations.contains_key(source) {
+                    continue;
+                }
+                return Err(Error::MissingCache);
+            };
             registries.insert(
                 source.clone(),
-                Box::new(SparseHttpRegistry {
-                    base_url: index.into(),
-                }),
+                Box::new(SparseHttpRegistry::open(
+                    index,
+                    source.clone(),
+                    &paths.root.join("registry"),
+                    offline,
+                )?),
             );
-        } else if locations.contains_key(source) {
-            let local = LocalRegistry::open(dir.join(index))?;
-            if local.source() != source {
+        } else {
+            let root = if index.starts_with("file://") {
+                url::Url::parse(index)
+                    .ok()
+                    .and_then(|url| url.to_file_path().ok())
+                    .ok_or_else(|| {
+                        Error::RegistryConfig(format!("invalid registry file URL: {index}"))
+                    })?
+            } else if index.contains("://") {
+                return Err(Error::RegistryConfig(format!(
+                    "unsupported registry location: {index}"
+                )));
+            } else {
+                dir.join(index)
+            };
+            let local = LocalRegistry::open(root)?;
+            if locations.contains_key(source) && local.source() != source {
                 return Err(Error::RegistryConfig(format!(
                     "index {index:?} identifies as {}, expected {source}",
                     local.source()
                 )));
             }
-            registries.insert(source.clone(), Box::new(local));
+            if local.source() != source {
+                aliases.insert(source.clone(), local.source().clone());
+            }
+            registries.insert(local.source().clone(), Box::new(local));
         }
     }
-    Ok(registries)
+    Ok((registries, aliases))
 }
