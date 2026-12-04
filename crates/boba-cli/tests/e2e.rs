@@ -485,15 +485,20 @@ fn meson_dylibs_load_from_the_installed_prefix() {
         (
             "probe/meson.build",
             concat!(
-                "project('probe', 'c')\n",
+                "project('probe', 'c', 'objc', 'objcpp')\n",
+                "message('Boba Meson host CPU: ' + host_machine.cpu_family())\n",
                 "base = library('base', 'base.c', install: true)\n",
-                "library('probe', 'probe.c', link_with: base, install: true)\n",
+                "library('probe', 'probe.m', 'helper.mm', link_with: base, install: true)\n",
             ),
         ),
         ("probe/base.c", "int base(void) { return 42; }\n"),
         (
-            "probe/probe.c",
-            "int base(void); int probe(void) { return base(); }\n",
+            "probe/probe.m",
+            "#include <TargetConditionals.h>\nint base(void); int probe(void) { return base(); }\n",
+        ),
+        (
+            "probe/helper.mm",
+            "#include <TargetConditionals.h>\nint helper() { return TARGET_CPU_X86_64; }\n",
         ),
     ] {
         let mut header = tar::Header::new_gnu();
@@ -571,6 +576,35 @@ fixture = { url = "registry" }
             .args(["-L", "consumer"]),
     );
     assert!(loads.contains("@rpath/libprobe.dylib"), "{loads}");
+    #[cfg(target_arch = "aarch64")]
+    {
+        let output = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env_remove("CC")
+                .env_remove("CXX")
+                .args(["--cache-dir", "cache", "--target", "x86_64-macos", "build"]),
+        );
+        let key = output
+            .strip_prefix("built local/probe 1.0.0 ")
+            .unwrap()
+            .trim();
+        let build = fs::read_dir(root.join("cache/build"))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(key))
+            .unwrap()
+            .path();
+        let log = fs::read_to_string(build.join("build/boba-configure.log")).unwrap();
+        assert!(log.contains("Boba Meson host CPU: x86_64"), "{log}");
+        let arch = command_output(
+            Command::new("lipo")
+                .arg("-archs")
+                .arg(build.join("install/lib/libprobe.dylib")),
+        );
+        assert_eq!(arch.trim(), "x86_64");
+        println!("Boba Meson host CPU: x86_64; lipo -archs = {}", arch.trim());
+    }
     fs::remove_dir_all(root.join("cache/build")).unwrap();
     let output = command_output(
         Command::new(root.join("consumer"))
