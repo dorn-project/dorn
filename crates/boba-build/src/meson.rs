@@ -1,6 +1,6 @@
 use std::{
     collections::BTreeSet,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -29,7 +29,7 @@ impl BuildBackend for MesonBackend {
                     .into_iter()
                     .flat_map(|path| std::env::split_paths(path).collect::<Vec<PathBuf>>()),
             );
-        let mut args = setup_args(ctx);
+        let mut args = setup_args(ctx)?;
         let darwin = ctx.darwin_target();
         if let Some((arch, min_os)) = darwin {
             let file = ctx.build_dir.with_extension("darwin.ini");
@@ -205,18 +205,21 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
 }
 
 fn native_file_path(path: &Path) -> io::Result<String> {
-    Ok(path
-        .to_str()
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "non-UTF-8 Meson native file path",
-            )
-        })?
+    let value = path.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "non-UTF-8 Meson native file path",
+        )
+    })?;
+    Ok(escape_string(value))
+}
+
+fn escape_string(value: &str) -> String {
+    value
         .replace('\\', "\\\\")
         .replace('\'', "\\'")
         .replace('\n', "\\n")
-        .replace('\r', "\\r"))
+        .replace('\r', "\\r")
 }
 
 fn darwin_compiler(
@@ -235,7 +238,67 @@ fn darwin_compiler(
     ))
 }
 
-fn setup_args(ctx: &BuildContext) -> Vec<OsString> {
+fn checked_darwin_flags(
+    option: &str,
+    value: &str,
+    arch: &str,
+    min_os: &str,
+    sdk: Option<&Path>,
+) -> Result<String, Error> {
+    let invalid = |reason| Error::ConfigureOption {
+        option: option.into(),
+        reason,
+    };
+    let flags = if value.starts_with('[') {
+        format!("args = {value}")
+            .parse::<toml::Table>()
+            .ok()
+            .and_then(|table| {
+                table
+                    .get("args")?
+                    .as_array()?
+                    .iter()
+                    .map(|flag| flag.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            })
+    } else {
+        shlex::split(value)
+    }
+    .ok_or_else(|| invalid("expected a list of compiler arguments".into()))?;
+    let mut remaining = flags.iter().map(String::as_str);
+    while let Some(flag) = remaining.next() {
+        let (name, joined) = flag
+            .split_once('=')
+            .map_or((flag, None), |(name, value)| (name, Some(value)));
+        let (actual, selected) = match name {
+            "-arch" => (joined.or_else(|| remaining.next()), Some(OsStr::new(arch))),
+            "-mmacosx-version-min" | "-mmacos-version-min" => (joined, Some(OsStr::new(min_os))),
+            "-isysroot" if flag == name => (remaining.next(), sdk.map(Path::as_os_str)),
+            "--sysroot" => (
+                joined.or_else(|| remaining.next()),
+                sdk.map(Path::as_os_str),
+            ),
+            _ if flag.starts_with("-isysroot") => {
+                (flag.strip_prefix("-isysroot"), sdk.map(Path::as_os_str))
+            }
+            _ => continue,
+        };
+        if let Some(selected) = selected {
+            if actual.map(OsStr::new) != Some(selected) {
+                return Err(invalid(format!(
+                    "package argument {name} has value {actual:?}, but the toolchain selected {selected:?}"
+                )));
+            }
+        }
+    }
+    let quoted = flags
+        .iter()
+        .map(|flag| format!("'{}'", escape_string(flag)))
+        .collect::<Vec<_>>();
+    Ok(format!("[{}]", quoted.join(", ")))
+}
+
+fn setup_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
     let library = if ctx.options.get("shared").is_some_and(|value| {
         matches!(
             value.to_ascii_lowercase().as_str(),
@@ -261,16 +324,83 @@ fn setup_args(ctx: &BuildContext) -> Vec<OsString> {
         "--libdir=lib".into(),
         format!("-Ddefault_library={library}").into(),
     ];
-    args.extend(ctx.options.iter().filter_map(|(key, value)| {
-        key.strip_prefix("meson.")
-            .map(|key| format!("-D{key}={value}").into())
-    }));
-    args
+    let darwin = ctx.darwin_target();
+    for (option, value) in &ctx.options {
+        let Some(key) = option.strip_prefix("meson.") else {
+            continue;
+        };
+        let name = key.rsplit(':').next().unwrap_or(key);
+        let name = name.strip_prefix("build.").unwrap_or(name);
+        if let Some((arch, min_os)) = darwin {
+            if matches!(
+                name,
+                "c_args"
+                    | "cpp_args"
+                    | "c_link_args"
+                    | "cpp_link_args"
+                    | "objc_args"
+                    | "objcpp_args"
+                    | "objc_link_args"
+                    | "objcpp_link_args"
+            ) {
+                let flags = checked_darwin_flags(
+                    option,
+                    value,
+                    arch,
+                    &min_os.to_string(),
+                    ctx.darwin_sdk_path(),
+                )?;
+                args.push(format!("-D{key}={flags}").into());
+                continue;
+            }
+        }
+        args.push(format!("-D{key}={value}").into());
+    }
+    Ok(args)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_conflicting_darwin_compile_and_link_flags() {
+        let sdk = Some(Path::new("/SDKs/macOS Test.sdk"));
+        for (option, flags, expected) in [
+            ("meson.c_args", "-arch x86_64", "arm64"),
+            (
+                "meson.cpp_args",
+                "['-mmacosx-version-min=11.0.0']",
+                "12.3.0",
+            ),
+            (
+                "meson.c_link_args",
+                "-isysroot '/SDKs/Other Test.sdk'",
+                "macOS Test.sdk",
+            ),
+            (
+                "meson.cpp_link_args",
+                "['-isysroot', '/SDKs/Other Test.sdk']",
+                "macOS Test.sdk",
+            ),
+            (
+                "meson.c_args",
+                "'-isysroot=/SDKs/macOS Test.sdk'",
+                "macOS Test.sdk",
+            ),
+        ] {
+            assert!(matches!(
+                checked_darwin_flags(option, flags, "arm64", "12.3.0", sdk),
+                Err(Error::ConfigureOption { option: key, reason })
+                    if key == option && reason.contains(expected)
+            ));
+        }
+        let same = "['-arch', 'arm64', '-mmacosx-version-min=12.3.0', '-isysroot', '/SDKs/macOS Test.sdk', '-g']";
+        assert_eq!(
+            checked_darwin_flags("meson.cpp_args", same, "arm64", "12.3.0", sdk).unwrap(),
+            same
+        );
+    }
 
     #[test]
     fn darwin_native_file_compiler_keeps_path_and_target_arguments_separate() {

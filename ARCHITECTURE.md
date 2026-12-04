@@ -327,6 +327,8 @@ The probe emits one candidate per supported SDK architecture in `Toolchain.targe
 (`aarch64-macos` for `arm64`, `x86_64-macos` for `x86_64`), with clang's default
 architecture first when supported. The target describes compilation, not the host.
 
+CMake and Meson reject package options that conflict with the selected Darwin architecture, deployment target, or SDK path.
+
 ## 7. Data flow: `boba install`
 
 1. Parse the manifest into a `ResolveRequest`. A `Solver` uses registry metadata and

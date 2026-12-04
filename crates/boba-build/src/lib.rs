@@ -30,6 +30,8 @@ pub enum Error {
     InvalidDependency { unit: usize, dependency: usize },
     #[error("build I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("configure option {option}: {reason}")]
+    ConfigureOption { option: String, reason: String },
     #[error("{0} was not found on PATH")]
     ProgramNotFound(&'static str),
     #[error("could not run {program} {phase}; log: {log:?}: {source}")]

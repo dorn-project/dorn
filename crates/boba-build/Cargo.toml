@@ -19,9 +19,11 @@ boba-cas.workspace = true
 boba-cache.workspace = true
 boba-planner.workspace = true
 flate2.workspace = true
+shlex.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 zip.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]

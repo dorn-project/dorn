@@ -172,9 +172,11 @@ dependencies = [
  "flate2",
  "glob",
  "rustix",
+ "shlex",
  "tar",
  "tempfile",
  "thiserror",
+ "toml",
  "zip",
 ]
 
