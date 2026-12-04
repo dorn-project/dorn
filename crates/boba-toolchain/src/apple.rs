@@ -181,8 +181,7 @@ fn apple_arch(arch: &str) -> Option<Arch> {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
-fn macos_version(value: &str) -> Option<Version> {
+pub fn macos_version(value: &str) -> Option<Version> {
     let mut parts = value.trim().split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next().unwrap_or("0").parse().ok()?;

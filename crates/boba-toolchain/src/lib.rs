@@ -13,7 +13,7 @@ use std::{
 use boba_abi::{CRuntime, CompilerId, CxxStdlib};
 use boba_core::Target;
 
-pub use apple::{AppleProbe, AppleSdk};
+pub use apple::{AppleProbe, AppleSdk, macos_version};
 pub use env::EnvProbe;
 pub use gnu::{ClangProbe, GccProbe};
 

@@ -8,6 +8,7 @@ use std::{
 };
 
 use boba_core::{Os, Target, Version};
+use boba_toolchain::macos_version;
 
 use crate::{BuildBackend, BuildContext, Error, cmake::run};
 
@@ -315,7 +316,7 @@ fn checked_darwin_flags(
     option: &str,
     value: &str,
     arch: &str,
-    min_os: &str,
+    min_os: &Version,
     sdk: Option<&Path>,
 ) -> Result<Vec<String>, Error> {
     let invalid = |reason| Error::ConfigureOption {
@@ -345,7 +346,14 @@ fn checked_darwin_flags(
             .map_or((flag, None), |(name, value)| (name, Some(value)));
         let (actual, selected) = match name {
             "-arch" => (joined.or_else(|| remaining.next()), Some(OsStr::new(arch))),
-            "-mmacosx-version-min" | "-mmacos-version-min" => (joined, Some(OsStr::new(min_os))),
+            "-mmacosx-version-min" | "-mmacos-version-min" => {
+                if joined.and_then(macos_version).as_ref() != Some(min_os) {
+                    return Err(invalid(format!(
+                        "package argument {name} has value {joined:?}, but the toolchain selected {min_os}"
+                    )));
+                }
+                continue;
+            }
             "-isysroot" if flag == name => (remaining.next(), sdk.map(Path::as_os_str)),
             "--sysroot" => (
                 joined.or_else(|| remaining.next()),
@@ -411,13 +419,8 @@ fn setup_args(ctx: &BuildContext, cross: bool) -> Result<Vec<OsString>, Error> {
                 .or_else(|| name.strip_suffix("_args").map(|lang| (lang, false)))
                 .unwrap_or(("", false));
             if DARWIN_LANGUAGES.iter().any(|&(lang, _)| lang == language) {
-                let mut flags = checked_darwin_flags(
-                    option,
-                    value,
-                    arch,
-                    &min_os.to_string(),
-                    ctx.darwin_sdk_path(),
-                )?;
+                let mut flags =
+                    checked_darwin_flags(option, value, arch, min_os, ctx.darwin_sdk_path())?;
                 if link {
                     flags.push(DARWIN_RPATH.into());
                 }
@@ -440,6 +443,7 @@ mod tests {
     #[test]
     fn refuses_conflicting_darwin_compile_and_link_flags() {
         let sdk = Some(Path::new("/SDKs/macOS Test.sdk"));
+        let min_os = Version::new(12, 3, 0);
         for (option, flags, expected) in [
             ("meson.c_args", "-arch x86_64", "arm64"),
             (
@@ -464,7 +468,7 @@ mod tests {
             ),
         ] {
             assert!(matches!(
-                checked_darwin_flags(option, flags, "arm64", "12.3.0", sdk),
+                checked_darwin_flags(option, flags, "arm64", &min_os, sdk),
                 Err(Error::ConfigureOption { option: key, reason })
                     if key == option && reason.contains(expected)
             ));
@@ -472,9 +476,19 @@ mod tests {
         let same = "['-arch', 'arm64', '-mmacosx-version-min=12.3.0', '-isysroot', '/SDKs/macOS Test.sdk', '-g']";
         assert_eq!(
             meson_array(
-                &checked_darwin_flags("meson.cpp_args", same, "arm64", "12.3.0", sdk).unwrap()
+                &checked_darwin_flags("meson.cpp_args", same, "arm64", &min_os, sdk).unwrap()
             ),
             same
+        );
+        assert!(
+            checked_darwin_flags(
+                "meson.c_args",
+                "-mmacosx-version-min=12.3",
+                "arm64",
+                &min_os,
+                sdk
+            )
+            .is_ok()
         );
     }
 

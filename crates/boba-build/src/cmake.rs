@@ -2,11 +2,12 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
 use boba_core::{Env, Os};
+use boba_toolchain::{ProbeEnv, macos_version};
 
 use crate::{BuildBackend, BuildContext, Error};
 
@@ -18,7 +19,8 @@ impl BuildBackend for CMakeBackend {
     }
 
     fn configure(&self, ctx: &BuildContext) -> Result<(), Error> {
-        run(ctx, "cmake", "configure", configure_args(ctx)?, |_| Ok(()))
+        let args = configure_args(ctx, |name| resolve_sdk(&ctx.env, name))?;
+        run(ctx, "cmake", "configure", args, |_| Ok(()))
     }
 
     fn build(&self, ctx: &BuildContext) -> Result<(), Error> {
@@ -68,7 +70,22 @@ fn define(key: &str, value: impl AsRef<OsStr>) -> OsString {
     arg
 }
 
-fn configure_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
+fn resolve_sdk(env: &ProbeEnv, name: &str) -> Option<PathBuf> {
+    let output = Command::new(env.find_program(Path::new("xcrun"))?)
+        .args(["--sdk", name, "--show-sdk-path"])
+        .env_clear()
+        .envs(&env.vars)
+        .env("PATH", std::env::join_paths(&env.path_dirs).ok()?)
+        .output()
+        .ok()?;
+    let path = String::from_utf8(output.stdout).ok()?;
+    (output.status.success() && !path.trim().is_empty()).then(|| PathBuf::from(path.trim()))
+}
+
+fn configure_args(
+    ctx: &BuildContext,
+    resolve_sdk: impl Fn(&str) -> Option<PathBuf>,
+) -> Result<Vec<OsString>, Error> {
     let prefixes = ctx
         .dependency_prefixes
         .iter()
@@ -130,7 +147,25 @@ fn configure_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
             _ => None,
         };
         if let Some(selected) = selected {
-            if OsStr::new(value) != selected {
+            let equivalent = OsStr::new(value) == selected
+                || match variable {
+                    "CMAKE_OSX_DEPLOYMENT_TARGET" => {
+                        let parsed = macos_version(value);
+                        parsed.as_ref() == darwin.map(|(_, min_os)| min_os)
+                    }
+                    "CMAKE_OSX_SYSROOT" => {
+                        value
+                            .as_bytes()
+                            .first()
+                            .is_some_and(u8::is_ascii_alphanumeric)
+                            && value
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                            && resolve_sdk(value).as_deref().map(Path::as_os_str) == Some(selected)
+                    }
+                    _ => false,
+                };
+            if !equivalent {
                 return Err(Error::ConfigureOption {
                     option: key.clone(),
                     reason: format!(
@@ -275,7 +310,7 @@ pub(crate) mod tests {
     fn builds_cmake_argv_without_shell_parsing() {
         let mut ctx = context(Path::new("somewhere"));
         ctx.options.insert("feature.fast-mode".into(), "ON".into());
-        let args = configure_args(&ctx).unwrap();
+        let args = configure_args(&ctx, |_| None).unwrap();
         for arg in [
             "-DCMAKE_BUILD_TYPE=Debug",
             "-DCMAKE_C_COMPILER=gcc",
@@ -303,7 +338,7 @@ pub(crate) mod tests {
         });
         for (target, arch) in [("aarch64-macos", "arm64"), ("x86_64-macos", "x86_64")] {
             ctx.toolchain.target = target.parse().unwrap();
-            let args = configure_args(&ctx).unwrap();
+            let args = configure_args(&ctx, |_| None).unwrap();
             assert_eq!(
                 args[args.len() - 2..],
                 [
@@ -319,7 +354,7 @@ pub(crate) mod tests {
             libtool: None,
         });
         assert_eq!(
-            configure_args(&ctx).unwrap().last().unwrap(),
+            configure_args(&ctx, |_| None).unwrap().last().unwrap(),
             "-DCMAKE_OSX_SYSROOT=/SDKs/macOS Test.sdk"
         );
         for (option, identical, conflict) in [
@@ -335,9 +370,9 @@ pub(crate) mod tests {
                 "other.sdk",
             ),
         ] {
-            let defaults = configure_args(&ctx).unwrap();
+            let defaults = configure_args(&ctx, |_| None).unwrap();
             ctx.options.insert(option.into(), identical.into());
-            assert_eq!(configure_args(&ctx).unwrap(), defaults);
+            assert_eq!(configure_args(&ctx, |_| None).unwrap(), defaults);
             ctx.options.insert(option.into(), conflict.into());
             assert!(matches!(
                 CMakeBackend.configure(&ctx),
@@ -346,6 +381,22 @@ pub(crate) mod tests {
             ));
             ctx.options.remove(option);
         }
+        let defaults = configure_args(&ctx, |_| None).unwrap();
+        ctx.options
+            .insert("cmake.CMAKE_OSX_DEPLOYMENT_TARGET".into(), "12.3".into());
+        assert_eq!(configure_args(&ctx, |_| None).unwrap(), defaults);
+        let key = "cmake.CMAKE_OSX_SYSROOT";
+        ctx.options.insert(key.into(), "macosx".into());
+        let sdk = |name: &str| match name {
+            "macosx" => Some("/SDKs/macOS Test.sdk".into()),
+            "iphoneos" => Some("/SDKs/iPhoneOS.sdk".into()),
+            _ => None,
+        };
+        assert_eq!(configure_args(&ctx, sdk).unwrap(), defaults);
+        ctx.options.insert(key.into(), "iphoneos".into());
+        assert!(
+            matches!(configure_args(&ctx, sdk), Err(Error::ConfigureOption { option, .. }) if option == key)
+        );
     }
 
     #[cfg(unix)]

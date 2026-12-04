@@ -328,6 +328,7 @@ The probe emits one candidate per supported SDK architecture in `Toolchain.targe
 architecture first when supported. The target describes compilation, not the host.
 
 CMake and Meson reject package options that conflict with the selected Darwin architecture, deployment target, or SDK path.
+Deployment versions are compared numerically; CMake also accepts SDK names that resolve to the selected SDK path.
 Meson uses a Darwin cross file for non-native architectures and keeps the selected target flags and loader-relative rpath alongside package linker options.
 
 ## 7. Data flow: `boba install`
