@@ -1,6 +1,8 @@
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -95,8 +97,109 @@ impl BuildBackend for MesonBackend {
                 command.env_remove("DESTDIR");
                 Ok(())
             },
-        )
+        )?;
+        if ctx.toolchain.target.os == Os::Macos {
+            let canonical = ctx.install_dir.canonicalize()?.join("lib");
+            repair_install_names(ctx, &ctx.install_dir, &canonical)?;
+        }
+        Ok(())
     }
+}
+
+fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Result<(), Error> {
+    let staged_lib = ctx.install_dir.join("lib");
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            repair_install_names(ctx, &path, canonical)?;
+        } else if kind.is_file() {
+            let mut magic = Vec::new();
+            fs::File::open(&path)?.take(4).read_to_end(&mut magic)?;
+            if !matches!(
+                magic.as_slice(),
+                b"\xfe\xed\xfa\xce"
+                    | b"\xce\xfa\xed\xfe"
+                    | b"\xfe\xed\xfa\xcf"
+                    | b"\xcf\xfa\xed\xfe"
+                    | b"\xca\xfe\xba\xbe"
+                    | b"\xbe\xba\xfe\xca"
+                    | b"\xca\xfe\xba\xbf"
+                    | b"\xbf\xba\xfe\xca"
+            ) {
+                continue;
+            }
+            run(
+                ctx,
+                "otool",
+                "meson-load-commands",
+                ["-l".into(), path.clone().into_os_string()],
+                |_| Ok(()),
+            )?;
+            let loads = fs::read_to_string(ctx.build_dir.join("boba-meson-load-commands.log"))?;
+            let mut args = Vec::<OsString>::new();
+            let mut changes = BTreeSet::new();
+            let mut command = "";
+            for line in loads.lines().map(str::trim_start) {
+                if let Some(value) = line.strip_prefix("cmd ") {
+                    command = value;
+                }
+                let Some((old, _)) = line
+                    .strip_prefix("name ")
+                    .and_then(|name| name.rsplit_once(" (offset "))
+                else {
+                    continue;
+                };
+                let old_path = Path::new(old);
+                let Ok(relative) = old_path
+                    .strip_prefix(canonical)
+                    .or_else(|_| old_path.strip_prefix(&staged_lib))
+                else {
+                    continue;
+                };
+                let new = format!("@rpath/{}", relative.display());
+                match command {
+                    "LC_ID_DYLIB" if !args.iter().any(|arg| arg == "-id") => {
+                        args.extend(["-id".into(), new.into()]);
+                    }
+                    "LC_LOAD_DYLIB"
+                    | "LC_LOAD_WEAK_DYLIB"
+                    | "LC_REEXPORT_DYLIB"
+                    | "LC_LOAD_UPWARD_DYLIB"
+                    | "LC_LAZY_LOAD_DYLIB"
+                        if changes.insert(old) =>
+                    {
+                        args.extend(["-change".into(), old.into(), new.into()]);
+                    }
+                    _ => {}
+                }
+            }
+            if !args.is_empty() {
+                args.push(path.clone().into_os_string());
+                run(
+                    ctx,
+                    "install_name_tool",
+                    "meson-install-names",
+                    args,
+                    |_| Ok(()),
+                )?;
+                run(
+                    ctx,
+                    "codesign",
+                    "meson-sign",
+                    [
+                        "--force".into(),
+                        "--sign".into(),
+                        "-".into(),
+                        path.into_os_string(),
+                    ],
+                    |_| Ok(()),
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn darwin_compiler(compiler: &Path, arch: &str, min_os: &boba_core::Version) -> io::Result<String> {

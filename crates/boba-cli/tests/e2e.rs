@@ -470,6 +470,118 @@ int main(void) {
     print!("{result}");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires Meson, Ninja, and the macOS SDK"]
+fn meson_dylibs_load_from_the_installed_prefix() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let registry = root.join("registry");
+    let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    for (name, contents) in [
+        (
+            "probe/meson.build",
+            concat!(
+                "project('probe', 'c')\n",
+                "base = library('base', 'base.c', install: true)\n",
+                "library('probe', 'probe.c', link_with: base, install: true)\n",
+            ),
+        ),
+        ("probe/base.c", "int base(void) { return 42; }\n"),
+        (
+            "probe/probe.c",
+            "int base(void); int probe(void) { return base(); }\n",
+        ),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(contents.len() as u64);
+        archive
+            .append_data(&mut header, name, contents.as_bytes())
+            .unwrap();
+    }
+    let archive = archive.into_inner().unwrap().finish().unwrap();
+    let digest = Digest::of(&archive);
+    fs::create_dir_all(registry.join("index/local")).unwrap();
+    fs::write(registry.join("probe.tar.gz"), archive).unwrap();
+    fs::write(
+        registry.join("config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://meson.fixture.invalid/'\n",
+    )
+    .unwrap();
+    fs::write(
+        registry.join("index/local/probe.toml"),
+        format!(
+            r#"
+[[version]]
+version = "1.0.0"
+checksum = "{digest}"
+archive = "probe.tar.gz"
+build = {{ backend = "meson", options = {{ shared = "ON" }} }}
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("boba.toml"),
+        r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+[registries]
+fixture = { url = "registry" }
+[dependencies]
+"local/probe" = { registry = "fixture", version = "1" }
+"#,
+    )
+    .unwrap();
+    let sdk = command_output(Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]));
+    for args in [["lock"].as_slice(), ["install"].as_slice()] {
+        print!(
+            "{}",
+            command_output(
+                Command::new(env!("CARGO_BIN_EXE_boba"))
+                    .current_dir(root)
+                    .env_remove("CC")
+                    .env_remove("CXX")
+                    .env("SDKROOT", sdk.trim())
+                    .args(["--cache-dir", "cache"])
+                    .args(args)
+            )
+        );
+    }
+    let prefix = root.join(".boba/prefix");
+    assert_dylib_paths(&prefix, "libprobe.dylib");
+    let probe = prefix.join("lib/libprobe.dylib");
+    let loads = command_output(Command::new("otool").arg("-L").arg(&probe));
+    assert!(loads.contains("@rpath/libbase.dylib"), "{loads}");
+    fs::write(root.join("consumer.c"), "#include <stdio.h>\nint probe(void); int main(void) { int value = probe(); printf(\"Meson shared consumer: %d\\n\", value); return value != 42; }").unwrap();
+    command_output(
+        Command::new("xcrun")
+            .current_dir(root)
+            .args(["--sdk", "macosx", "clang", "consumer.c"])
+            .arg(probe)
+            .args(["-Wl,-rpath,@loader_path/.boba/prefix/lib", "-o", "consumer"]),
+    );
+    let loads = command_output(
+        Command::new("otool")
+            .current_dir(root)
+            .args(["-L", "consumer"]),
+    );
+    assert!(loads.contains("@rpath/libprobe.dylib"), "{loads}");
+    fs::remove_dir_all(root.join("cache/build")).unwrap();
+    let output = command_output(
+        Command::new(root.join("consumer"))
+            .env_remove("DYLD_LIBRARY_PATH")
+            .env_remove("DYLD_FALLBACK_LIBRARY_PATH"),
+    );
+    assert_eq!(output.trim(), "Meson shared consumer: 42");
+    print!("{output}");
+}
+
 fn lz4_fixture(root: &Path) {
     let output = Command::new("curl")
         .args([
