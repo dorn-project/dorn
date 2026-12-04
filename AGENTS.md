@@ -84,6 +84,7 @@ To run the networked zlib build/cache fixture, use
   cache references must hold the shared CAS GC lock; the collector holds it exclusively.
 - Local publication must refuse duplicate versions and must re-sign a signed index.
   The SBOM reads provenance from the lock; it must not query mutable registry metadata.
+- Cross builds derive runtime from target headers and never invoke a target test or emulator.
 - Use Conventional Commits (e.g. `feat: add local binary cache lookup`). Keep commits
   focused on the claimed roadmap item.
 

@@ -15,7 +15,7 @@ use std::{
 
 use boba_abi::AbiProfile;
 use boba_cache::BuildKey;
-use boba_core::PackageId;
+use boba_core::{Arch, Os, PackageId, Target};
 use boba_toolchain::{ProbeEnv, Toolchain};
 
 pub use autotools::AutotoolsBackend;
@@ -36,6 +36,10 @@ pub enum Error {
     ProgramNotFound(&'static str),
     #[error("{0} is not supported on this platform")]
     UnsupportedPlatform(&'static str),
+    #[error("cross-compilation from {host} to {target} is not supported")]
+    UnsupportedCross { host: String, target: String },
+    #[error("cross-compilation cannot run recipe steps for {0:?}")]
+    CrossRecipeSteps(PackageId),
     #[error("could not run {program} {phase}; log: {log:?}: {source}")]
     CommandIo {
         program: &'static str,
@@ -124,12 +128,33 @@ pub struct BuildContext {
     pub build_dir: PathBuf,
     pub install_dir: PathBuf,
     pub toolchain: Toolchain,
+    pub host: Target,
     pub abi: AbiProfile,
     pub profile: String,
     pub options: BTreeMap<String, String>,
     pub dependency_prefixes: Vec<PathBuf>,
     pub env: ProbeEnv,
     pub jobs: usize,
+}
+
+impl BuildContext {
+    fn cross_arch(&self) -> Result<Option<&'static str>, Error> {
+        cross_arch(&self.host, &self.toolchain.target)
+    }
+}
+
+fn cross_arch(host: &Target, target: &Target) -> Result<Option<&'static str>, Error> {
+    if host == target {
+        return Ok(None);
+    }
+    match (&host.os, &target.os, &target.arch) {
+        (Os::Linux, Os::Linux, Arch::Aarch64) => Ok(Some("aarch64")),
+        (Os::Linux, Os::Linux, Arch::X86_64) => Ok(Some("x86_64")),
+        _ => Err(Error::UnsupportedCross {
+            host: host.to_string(),
+            target: target.to_string(),
+        }),
+    }
 }
 
 pub trait BuildBackend {

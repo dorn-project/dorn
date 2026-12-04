@@ -27,6 +27,9 @@ impl BuildBackend for RecipeBackend {
 
     fn build(&self, ctx: &BuildContext) -> Result<(), Error> {
         let recipe = load(ctx)?;
+        if ctx.cross_arch()?.is_some() && !recipe.steps.is_empty() {
+            return Err(Error::CrossRecipeSteps(ctx.package.clone()));
+        }
         for step in &recipe.steps {
             run_step(ctx, step)?;
         }

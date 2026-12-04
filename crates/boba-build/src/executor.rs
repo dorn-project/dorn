@@ -7,7 +7,7 @@ use std::{
 
 use boba_abi::AbiProfile;
 use boba_cache::{ArtifactManifest, BinaryCache, BuildKey, LocalBinaryCache};
-use boba_core::{Digest, PackageId};
+use boba_core::{Digest, PackageId, Target};
 use boba_planner::{Action, Plan};
 use boba_toolchain::{ProbeEnv, Toolchain};
 
@@ -26,6 +26,8 @@ pub struct ExecutionContext<'a> {
 }
 
 pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
+    let host = Target::host();
+    crate::cross_arch(&host, &ctx.toolchain.target)?;
     let build_root = std::path::absolute(ctx.build_root)?;
     let staging = std::path::absolute(ctx.staging_root)?;
     fs::create_dir_all(&staging)?;
@@ -80,6 +82,7 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
             build_dir,
             install_dir,
             toolchain: ctx.toolchain.clone(),
+            host: host.clone(),
             abi: ctx.abi.clone(),
             profile: unit.config.profile.clone(),
             options: unit.config.options.clone(),

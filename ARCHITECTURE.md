@@ -8,7 +8,7 @@ installation with a source-build fallback. The pipeline supports local and spars
 registries, local and signed remote binary caches, and staged installation.
 
 Boba orchestrates existing build systems; it is not a build system, IDE integration, or
-package hosting service. Cross-compilation is a later phase, not a requirement for native
+package hosting service. Cross-compilation is not a requirement for native
 end-to-end operation.
 
 License: MIT OR Apache-2.0.
@@ -328,7 +328,7 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Planner | `Planner::plan` takes the lock, target, ABI and allowed configs in `PlanRequest`, plus a `BinaryCache` and `CostModel`; returns a `Plan`. | `GreedyPlanner` projects the target, excludes declared consumer roots, and selects binary fetch on a cache hit or source build on a miss. Configs are keyed by `PackageKey`; use the first variant or `release` with no preset options. Packages without a locked checksum cannot be built. The greedy baseline does not score costs. |
 | Recipe | `Recipe::from_str` parses recipe v1 TOML; `for_target` yields a `ResolvedRecipe` for `RecipeBackend`. | Matching overrides apply before compilation. The backend expands sources in sorted order, compiles GNU- or MSVC-style, archives or links, and stages explicit install mappings. Any declared argv step marks the artifact non-hermetic. Native MSVC execution has not been verified. |
 | ABI | `Toolchain::abi_profile` derives an `AbiProfile` for a build profile and optional C++ standard; `fingerprint` hashes it and `check` reports the first mismatch. | Unknown C runtimes are errors. GCC/Linux Clang default to libstdc++, target and compiler family set other defaults, and Clang respects an explicit standard-library override. libstdc++ sets the C++11 ABI flag; an MSVCRT profile uses the selected debug mode and preserves static linkage. |
-| Toolchain | `ProbeEnv::from_process` snapshots PATH directories and Unicode environment pairs. `detect` returns toolchains in probe order, then path order, and collects probe errors. | CC/CXX accept executable paths or names, not shell snippets. GCC/Clang report version and target; getconf identifies host glibc, and Apple Clang reports the effective macOS deployment target. Cross glibc sysroots need separate metadata; the dedicated MSVC and Apple SDK probes are stubs. |
+| Toolchain | `ProbeEnv::from_process` snapshots PATH directories and Unicode environment pairs. `detect` returns toolchains in probe order, then path order, and collects probe errors. | CC/CXX accept executable paths or names, not shell snippets. GCC/Clang report version and target; getconf identifies host glibc, while a Linux GNU cross compiler preprocesses its target's `features.h` to identify glibc. Apple Clang reports the effective macOS deployment target. |
 | Build | `execute(&Plan, &ExecutionContext)` walks planned units in order, stages verified sources, and captures backend installs into CAS and the binary cache. | Cached units skip execution. Dependencies are copied into private verified prefixes. CMake, Meson and Autotools log to `boba-<phase>.log`. Parallelism is within each backend invocation. |
 | Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `ArtifactManifest::capture` ingests an install staging tree into CAS; `LocalBinaryCache` borrows CAS for `lookup` and `store`. | Artifact manifest v3 adds a non-hermetic marker to the prior sorted files and relocation prefixes. Its digest is published under `binary-cache/index-v3/<first 2 hex>/<remaining hex>`; older cache entries are misses. Lookup verifies the manifest; consumers verify file bytes. |
 | Staging | `boba_build::staging::stage_source` extracts a verified CAS archive into a new destination. | Detect tar.gz and ZIP by magic. Reject unsafe paths, collisions, special files, and links escaping the staged tree. Strip a single common enclosing directory. Extraction completes in a sibling temp directory before renaming to the destination. Creating source symlinks on Windows requires OS permission. |
@@ -531,6 +531,31 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   package index after publishing the archive. A signed index must be re-signed over
   its exact bytes; a reader racing the detached-signature replacement may reject
   the pair until both replacements finish. HTTP publication is deferred.
+
+### Linux cross-compilation
+
+`boba build --target aarch64-linux-gnu` and `boba install --target aarch64-linux-gnu`
+use the specified projection of a lock that already covers that target. On an x86-64
+Linux GNU host, install GCC and its target libc headers (e.g.
+`gcc-aarch64-linux-gnu`, and `g++-aarch64-linux-gnu` for C++). The GCC probe finds
+`<triple>-gcc[-N]` on PATH, checks `-dumpmachine`, and derives the target runtime
+from the compiler's headers, never from host `getconf`. The target is part of the
+ABI fingerprint; it cannot reuse host artifacts.
+
+The compiler supplies its own system headers and sysroot. CMake gets a generated
+Linux toolchain file with target compilers and dependency roots; programs are looked
+up on the host, packages/libraries/includes in target roots only. Meson gets a cross
+file with no executable wrapper and target pkg-config locations; Autotools receives
+both `--build` and `--host`. Recipes use the selected compilers directly, and cross
+builds reject arbitrary recipe steps. The executor never requests tests or configures
+an emulator. Upstream build scripts remain trusted code, not sandboxed; packages
+that require running their target binaries during configuration need a cross-build
+override or recipe. Use a separate install prefix when keeping multiple targets.
+
+X2 remote execution is deferred: matching target ABI alone does not describe a
+remote worker's host tools, SDK/sysroot, environment, or isolation. Define a
+hermetic worker input and trust model before sending builds to workers; signed
+remote cache reuse does not solve that problem.
 
 ## 9. Open questions
 

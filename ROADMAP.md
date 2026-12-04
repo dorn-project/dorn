@@ -84,8 +84,8 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [ ] **X1** Cross-compilation | toolchain, build | A1, B1, B2, C4 | Any | Host/target separation, sysroots, and tested x86-64/ARM64 pairs. |
-| [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Define hermetic worker inputs; prototype one worker platform. |
+| [x] **X1** Cross-compilation (Linux baseline) | toolchain, build | A1, B1, B2, C4 | Linux | Compiler-managed sysroots; x86-64 → AArch64 verified with zlib and LZ4. Other OSes deferred. |
+| [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Deferred until worker inputs (host tools and sysroots), isolation, and trust are specified. |
 | [x] **S1** SBOM | cli, lockfile | G3, C4 | Any | Deterministic target-specific CycloneDX 1.5 with locked provenance. |
 | [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, atomic index append, and optional signatures. HTTP publishing is deferred. |
 | [ ] **E1** IDE output | build, cli | C3, X1 | Any | Local CMake/recipe commands and consumer include flags exported; cross-target integration deferred. |

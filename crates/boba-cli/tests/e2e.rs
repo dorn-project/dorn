@@ -654,6 +654,86 @@ fixture = { url = "registry" }
     .unwrap();
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+#[ignore = "requires curl, CMake, and the native and aarch64-linux-gnu GNU toolchains"]
+fn cross_builds_and_installs_aarch64_zlib_and_lz4() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(&root.join("zlib"));
+    lz4_fixture(&root.join("lz4"));
+    fs::write(
+        root.join("boba.toml"),
+        r#"
+[package]
+name = "cross-consumer"
+version = "1.0.0"
+targets = ["x86_64-linux-gnu", "aarch64-linux-gnu"]
+[registries]
+zlib = { url = "zlib/registry" }
+lz4 = { url = "lz4/registry" }
+[dependencies]
+"madler/zlib" = { registry = "zlib", version = "1.3" }
+"lz4/lz4" = { registry = "lz4", version = "1.10" }
+"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env_remove("CC")
+                .env_remove("CXX")
+                .args(["--cache-dir", "cache"])
+                .args(args),
+        )
+    };
+    run(&["lock"]);
+    let host = run(&["build"]);
+    let target = "aarch64-linux-gnu";
+    let cross = run(&["build", "--target", target]);
+    print!("Host builds:\n{host}Cross builds:\n{cross}");
+    assert_eq!(cross.lines().count(), 2);
+    for package in ["madler/zlib", "lz4/lz4"] {
+        let key = |log: &str| {
+            let line = log
+                .lines()
+                .find(|line| line.split_whitespace().nth(1) == Some(package))
+                .unwrap();
+            assert!(line.starts_with("built "));
+            line.split_whitespace().last().unwrap().to_owned()
+        };
+        assert_ne!(
+            key(&host),
+            key(&cross),
+            "{package} reused the host build key"
+        );
+    }
+    let installed = run(&["install", "--target", target]);
+    print!("{installed}");
+    for name in ["libz.a", "liblz4.a"] {
+        let archive = root.join(".boba/prefix/lib").join(name);
+        let members = command_output(Command::new("aarch64-linux-gnu-ar").arg("t").arg(&archive));
+        assert!(!members.trim().is_empty());
+        for member in members.lines() {
+            let elf = Command::new("aarch64-linux-gnu-ar")
+                .arg("p")
+                .arg(&archive)
+                .arg(member)
+                .output()
+                .unwrap();
+            assert!(elf.status.success());
+            assert_eq!(&elf.stdout[..6], b"\x7fELF\x02\x01", "{name}:{member}");
+            assert_eq!(
+                u16::from_le_bytes([elf.stdout[18], elf.stdout[19]]),
+                183,
+                "{name}:{member}"
+            );
+        }
+        println!("{name}: all archive members have ELF e_machine AArch64");
+    }
+}
+
 #[test]
 #[ignore = "requires network access, curl, and a native C compiler"]
 fn lz4_recipe_builds_and_links_without_cmake() {
