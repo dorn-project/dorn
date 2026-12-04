@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use boba_abi::AbiProfile;
 use boba_cache::{BinaryCache, BuildKey, BuildKeyInput};
-use boba_core::{PackageId, PackageKey, SourceId, Target};
+use boba_core::{PackageId, PackageKey, Target};
 use boba_lockfile::Lockfile;
 
 #[derive(Debug, thiserror::Error)]
@@ -123,7 +123,12 @@ impl Planner for GreedyPlanner {
         let abi_fingerprint = req.abi.fingerprint();
         for index in order {
             let locked = graph.packages[index];
-            if matches!(&locked.source, SourceId::Path(path) if path == ".") {
+            if req
+                .lock
+                .roots
+                .iter()
+                .any(|root| root.source == locked.source)
+            {
                 continue;
             }
             let package = PackageId {
@@ -137,7 +142,7 @@ impl Planner for GreedyPlanner {
                     unit_index[dep].ok_or_else(|| Error::ConsumerDependency(package.clone()))
                 })
                 .collect::<Result<Vec<usize>, _>>()?;
-            let config = req
+            let mut config = req
                 .configs
                 .get(&package.key())
                 .and_then(|variants| variants.first())
@@ -146,10 +151,24 @@ impl Planner for GreedyPlanner {
                     profile: "release".into(),
                     options: BTreeMap::new(),
                 });
+            for (feature, targets) in &locked.features {
+                if targets.contains(&req.target) {
+                    config
+                        .options
+                        .insert(format!("feature.{feature}"), "ON".into());
+                }
+            }
             let mut options: BTreeMap<_, _> = config
                 .options
                 .iter()
-                .map(|(name, value)| (format!("option.{name}"), value.clone()))
+                .map(|(name, value)| {
+                    let key = if name.starts_with("feature.") {
+                        name.clone()
+                    } else {
+                        format!("option.{name}")
+                    };
+                    (key, value.clone())
+                })
                 .collect();
             options.insert("profile".into(), config.profile.clone());
             let key = BuildKey::compute(&BuildKeyInput {

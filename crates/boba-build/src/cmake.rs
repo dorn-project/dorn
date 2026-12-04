@@ -121,6 +121,13 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
             .iter()
             .filter_map(|(key, value)| key.strip_prefix("cmake.").map(|name| define(name, value))),
     );
+    args.extend(ctx.options.keys().filter_map(|key| {
+        let name = key
+            .strip_prefix("feature.")?
+            .to_ascii_uppercase()
+            .replace('-', "_");
+        Some(define(&format!("BOBA_FEATURE_{name}"), "ON"))
+    }));
     if let Some((arch, min_os)) = ctx.darwin_target() {
         args.extend([
             define("CMAKE_OSX_ARCHITECTURES", arch),
@@ -239,7 +246,8 @@ mod tests {
 
     #[test]
     fn builds_cmake_argv_without_shell_parsing() {
-        let ctx = context(Path::new("somewhere"));
+        let mut ctx = context(Path::new("somewhere"));
+        ctx.options.insert("feature.fast-mode".into(), "ON".into());
         let args = configure_args(&ctx);
         for arg in [
             "-DCMAKE_BUILD_TYPE=Debug",
@@ -248,6 +256,7 @@ mod tests {
             "-DBUILD_SHARED_LIBS=OFF",
             "-DCMAKE_PREFIX_PATH=prefix a;prefix b",
             "-DX=two words",
+            "-DBOBA_FEATURE_FAST_MODE=ON",
         ] {
             assert!(args.contains(&OsString::from(arg)), "{arg}");
         }

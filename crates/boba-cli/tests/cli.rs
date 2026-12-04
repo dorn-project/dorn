@@ -205,6 +205,169 @@ index = "registry"
     assert_ne!(fs::read_to_string(&lock_path).unwrap(), original);
 }
 
+#[test]
+fn manifest_pins_make_an_unsigned_local_index_an_error() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::create_dir_all(path.join("registry/index")).unwrap();
+    let key = "ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+    fs::write(
+        path.join("registry/config.toml"),
+        format!(
+            "index = 1\nprotocol = 'boba'\nurl = 'https://fixtures.example/'\nkeys = ['{key}']\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        path.join("registry/index/lib.toml"),
+        format!(
+            r#"
+[[version]]
+version = "1.0.0"
+checksum = "{}"
+archive = "source.tar.gz"
+"#,
+            boba_core::Digest::of(b"archive")
+        ),
+    )
+    .unwrap();
+    let unpinned = r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+[dependencies]
+lib = { version = "1", registry = "fixture" }
+[registries.fixture]
+url = "registry"
+"#;
+    let manifest = path.join("boba.toml");
+    fs::write(&manifest, unpinned).unwrap();
+    let run = || {
+        let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("boba"));
+        cmd.current_dir(path).args(["--cache-dir", "cache", "lock"]);
+        cmd
+    };
+    run().assert().success();
+    fs::write(manifest, format!("{unpinned}trusted-keys = ['{key}']\n")).unwrap();
+    run().assert().failure().stderr(predicate::str::contains(
+        "missing or invalid signature for index/lib.toml",
+    ));
+}
+
+#[test]
+fn workspace_members_share_one_lock_and_union_features() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    for name in ["a", "b", "registry/index"] {
+        fs::create_dir_all(path.join(name)).unwrap();
+    }
+    let registry = path.join("registry");
+    let digest = boba_core::Digest::of(b"archive bytes");
+    fs::write(registry.join("source.tar.gz"), b"archive bytes").unwrap();
+    fs::write(
+        registry.join("config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://fixtures.example/'",
+    )
+    .unwrap();
+    fs::write(
+        registry.join("index/lib.toml"),
+        format!(
+            r#"
+[[version]]
+version = "1.0.0"
+checksum = "{digest}"
+archive = "source.tar.gz"
+features = {{ alpha = [], beta = [] }}
+"#
+        ),
+    )
+    .unwrap();
+    let registry_url = url::Url::from_directory_path(&registry).unwrap();
+    for (name, feature, targets) in [
+        ("a", "alpha", r#"["x86_64-linux-gnu"]"#),
+        ("b", "beta", r#"["x86_64-linux-gnu", "aarch64-macos"]"#),
+    ] {
+        fs::write(
+            path.join(name).join("boba.toml"),
+            format!(
+                r#"
+[package]
+name = "{name}"
+version = "1.0.0"
+targets = {targets}
+[registries.fixture]
+url = "{registry_url}"
+[dependencies]
+lib = {{ version = "1", features = ["{feature}"], registry = "fixture" }}
+"#,
+            ),
+        )
+        .unwrap();
+    }
+    let manifest = path.join("boba.toml");
+    let write_members = |members: &str| {
+        fs::write(&manifest, format!("[workspace]\nmembers = {members}\n")).unwrap()
+    };
+    let run = |command: &str| {
+        let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("boba"));
+        cmd.current_dir(path)
+            .args(["--cache-dir", "cache", command]);
+        cmd
+    };
+    write_members(r#"["a", "b"]"#);
+    let lock_path = path.join("boba.lock");
+    fs::write(&lock_path, "version = 2\n").unwrap();
+    run("lock").arg("--locked").assert().failure();
+    assert_eq!(fs::read_to_string(&lock_path).unwrap(), "version = 2\n");
+    run("lock").assert().success();
+    let lock = boba_lockfile::Lockfile::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
+    assert_eq!(
+        lock.roots
+            .iter()
+            .map(|root| root.source.to_string())
+            .collect::<Vec<_>>(),
+        ["path+a", "path+b"]
+    );
+    let linux = "x86_64-linux-gnu".parse().unwrap();
+    let mac = "aarch64-macos".parse().unwrap();
+    assert_eq!(lock.graph_for(&linux).unwrap().packages.len(), 3);
+    assert_eq!(lock.graph_for(&mac).unwrap().packages.len(), 2);
+    let features = &lock
+        .packages
+        .iter()
+        .find(|package| package.name.leaf() == "lib")
+        .unwrap()
+        .features;
+    assert_eq!(features["alpha"], [linux]);
+    assert_eq!(features["beta"].len(), 2);
+    run("fetch")
+        .args(["--target", "x86_64-linux-gnu"])
+        .assert()
+        .success();
+    assert!(
+        boba_cas::LocalCas::open(path.join("cache/cas"))
+            .unwrap()
+            .contains(&digest)
+    );
+    assert!(!path.join("a/boba.lock").exists());
+    assert!(!path.join("b/boba.lock").exists());
+    write_members(r#"["b", "a"]"#);
+    run("lock").arg("--locked").assert().success();
+    run("lock")
+        .args(["--manifest-path", "a/boba.toml", "--locked"])
+        .assert()
+        .success();
+    assert!(!path.join("a/boba.lock").exists());
+    for invalid in [r#"[]"#, r#"["a", "a"]"#, r#"["../outside"]"#] {
+        write_members(invalid);
+        run("lock").assert().failure();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn cache_gc_keeps_roots_artifacts_and_fresh_objects() {

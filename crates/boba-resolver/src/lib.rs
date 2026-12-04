@@ -13,7 +13,7 @@ use std::{
 use boba_core::{
     DependencySpec, PackageId, PackageKey, PackageSummary, SourceId, Target, Version, cfg::CfgExpr,
 };
-use boba_lockfile::{FORMAT_VERSION, LockedDependency, LockedPackage, Lockfile};
+use boba_lockfile::{FORMAT_VERSION, LockedDependency, LockedPackage, LockedRoot, Lockfile};
 use boba_registry::Registry;
 use pubgrub::{
     DefaultStringReporter, Dependencies, DependencyConstraints, DependencyProvider,
@@ -45,11 +45,16 @@ pub enum Error {
 
 #[derive(Clone, Debug)]
 pub struct ResolveRequest {
-    pub root: PackageId,
-    pub roots: Vec<DependencySpec>,
-    pub targets: Vec<Target>,
+    pub roots: Vec<ResolveRoot>,
     pub locked: Option<Lockfile>,
     pub policy: VersionPolicy,
+}
+
+#[derive(Clone, Debug)]
+pub struct ResolveRoot {
+    pub package: PackageId,
+    pub dependencies: Vec<DependencySpec>,
+    pub targets: Vec<Target>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,13 +73,13 @@ pub trait Solver {
 }
 
 /// Solve targets in canonical order, preferring versions already selected on earlier targets.
-/// Optional dependencies and feature requests are not resolved yet.
 pub struct PubGrubSolver;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum Node {
     Root,
     Package(PackageKey),
+    Feature(PackageKey, String),
 }
 
 impl fmt::Display for Node {
@@ -82,6 +87,9 @@ impl fmt::Display for Node {
         match self {
             Self::Root => f.write_str("project root"),
             Self::Package(key) => write!(f, "{} ({})", key.name, key.source),
+            Self::Feature(key, feature) => {
+                write!(f, "{} feature {feature:?} ({})", key.name, key.source)
+            }
         }
     }
 }
@@ -136,6 +144,7 @@ struct Provider<'a> {
     target: &'a Target,
     reused: &'a BTreeMap<PackageKey, BTreeSet<Version>>,
     locked: Selection,
+    roots: Vec<&'a ResolveRoot>,
 }
 
 fn active<'a>(
@@ -143,7 +152,7 @@ fn active<'a>(
     target: &'a Target,
 ) -> impl Iterator<Item = &'a DependencySpec> {
     deps.iter()
-        .filter(|dep| !dep.optional && dep.cfg.as_ref().is_none_or(|cfg| cfg.eval(target)))
+        .filter(|dep| dep.cfg.as_ref().is_none_or(|cfg| cfg.eval(target)))
 }
 
 fn dep_key(dep: &DependencySpec) -> PackageKey {
@@ -169,7 +178,7 @@ impl DependencyProvider for Provider<'_> {
     ) -> Self::Priority {
         let count = match node {
             Node::Root => 1,
-            Node::Package(key) => self
+            Node::Package(key) | Node::Feature(key, _) => self
                 .catalog
                 .entries
                 .borrow()
@@ -185,10 +194,11 @@ impl DependencyProvider for Provider<'_> {
     }
 
     fn choose_version(&self, node: &Node, range: &Self::VS) -> Result<Option<Version>, Error> {
-        let Node::Package(key) = node else {
-            return Ok(
-                Some(self.req.root.version.clone()).filter(|version| range.contains(version))
-            );
+        let key = match node {
+            Node::Package(key) | Node::Feature(key, _) => key,
+            Node::Root => {
+                return Ok(Some(Version::new(0, 0, 0)).filter(|version| range.contains(version)));
+            }
         };
         self.catalog.with_versions(key, |versions| {
             let allowed =
@@ -228,37 +238,112 @@ impl DependencyProvider for Provider<'_> {
         node: &Node,
         version: &Version,
     ) -> Result<Dependencies<Node, Self::VS, String>, Error> {
-        let summary;
-        let deps = match node {
-            Node::Root => &self.req.roots,
-            Node::Package(key) => {
-                let Some(found) = self
-                    .catalog
-                    .with_versions(key, |versions| versions.get(version).cloned())?
-                else {
-                    return Ok(Dependencies::Unavailable("not indexed".into()));
-                };
-                summary = found;
-                &summary.dependencies
-            }
-        };
         let mut constraints = DependencyConstraints::<Node, Self::VS>::default();
-        for dep in active(deps, self.target) {
-            let key = dep_key(dep);
-            let range = self.catalog.with_versions(&key, |versions| {
-                versions
-                    .keys()
-                    .filter(|version| dep.req.matches(version))
-                    .fold(Ranges::empty(), |range, version| {
-                        range.union(&Ranges::singleton(version.clone()))
-                    })
-            })?;
-            constraints
-                .entry(Node::Package(key))
-                .and_modify(|old| *old = old.intersection(&range))
-                .or_insert(range);
+        let (key, feature) = match node {
+            Node::Root => {
+                for root in &self.roots {
+                    for dep in active(&root.dependencies, self.target).filter(|dep| !dep.optional) {
+                        self.add_dependency(&mut constraints, dep)?;
+                    }
+                }
+                return Ok(Dependencies::Available(constraints));
+            }
+            Node::Package(key) => (key, None),
+            Node::Feature(key, feature) => (key, Some(feature)),
+        };
+        let Some(summary) = self
+            .catalog
+            .with_versions(key, |versions| versions.get(version).cloned())?
+        else {
+            return Ok(Dependencies::Unavailable("not indexed".into()));
+        };
+        if let Some(feature) = feature {
+            let implications = match summary.features.get(feature) {
+                Some(implied) => implied.as_slice(),
+                None if feature == "default" => &[],
+                None => {
+                    return Ok(Dependencies::Unavailable(format!(
+                        "feature {feature:?} is not defined"
+                    )));
+                }
+            };
+            constraints.insert(
+                Node::Package(key.clone()),
+                Ranges::singleton(version.clone()),
+            );
+            for implied in implications {
+                if let Some(name) = implied.strip_prefix("dep:") {
+                    if !summary
+                        .dependencies
+                        .iter()
+                        .any(|dep| dep.optional && dep.name.to_string() == name)
+                    {
+                        return Ok(Dependencies::Unavailable(format!(
+                            "optional dependency {name:?} is not defined"
+                        )));
+                    }
+                    for dep in active(&summary.dependencies, self.target)
+                        .filter(|dep| dep.optional && dep.name.to_string() == name)
+                    {
+                        self.add_dependency(&mut constraints, dep)?;
+                    }
+                } else if implied != feature {
+                    constrain(
+                        &mut constraints,
+                        Node::Feature(key.clone(), implied.clone()),
+                        Ranges::singleton(version.clone()),
+                    );
+                }
+            }
+        } else {
+            for dep in active(&summary.dependencies, self.target).filter(|dep| !dep.optional) {
+                self.add_dependency(&mut constraints, dep)?;
+            }
         }
         Ok(Dependencies::Available(constraints))
+    }
+}
+
+fn constrain(
+    constraints: &mut DependencyConstraints<Node, Ranges<Version>>,
+    node: Node,
+    range: Ranges<Version>,
+) {
+    constraints
+        .entry(node)
+        .and_modify(|old| *old = old.intersection(&range))
+        .or_insert(range);
+}
+
+impl Provider<'_> {
+    fn add_dependency(
+        &self,
+        constraints: &mut DependencyConstraints<Node, Ranges<Version>>,
+        dep: &DependencySpec,
+    ) -> Result<(), Error> {
+        let key = dep_key(dep);
+        let range = self.catalog.with_versions(&key, |versions| {
+            versions
+                .keys()
+                .filter(|version| dep.req.matches(version))
+                .fold(Ranges::empty(), |range, version| {
+                    range.union(&Ranges::singleton(version.clone()))
+                })
+        })?;
+        constrain(constraints, Node::Package(key.clone()), range.clone());
+        for feature in dep
+            .features
+            .iter()
+            .map(String::as_str)
+            .chain(dep.default_features.then_some("default"))
+        {
+            constrain(
+                constraints,
+                Node::Feature(key.clone(), feature.into()),
+                range.clone(),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -270,13 +355,21 @@ impl Solver for PubGrubSolver {
     }
 
     fn solve(&self, req: &ResolveRequest, registries: &Registries) -> Result<Lockfile, Error> {
-        if !matches!(req.root.source, SourceId::Path(_)) {
-            return Err(Error::Request("the root must have a path source"));
+        if req.roots.iter().any(|root| {
+            !matches!(root.package.source, SourceId::Path(_)) || root.targets.is_empty()
+        }) {
+            return Err(Error::Request(
+                "roots must have a path source and at least one target",
+            ));
         }
-        if req.targets.is_empty() {
+        if req.roots.is_empty() {
             return Err(Error::Request("at least one target is required"));
         }
-        let mut targets = req.targets.clone();
+        let mut targets: Vec<_> = req
+            .roots
+            .iter()
+            .flat_map(|root| root.targets.iter().cloned())
+            .collect();
         targets.sort_by_cached_key(ToString::to_string);
         targets.dedup();
         let catalog = Catalog {
@@ -284,8 +377,13 @@ impl Solver for PubGrubSolver {
             entries: RefCell::default(),
         };
         let mut reused = BTreeMap::<_, BTreeSet<_>>::new();
-        let mut packages = BTreeMap::from([(req.root.clone(), None)]);
+        let mut packages: BTreeMap<_, _> = req
+            .roots
+            .iter()
+            .map(|root| (root.package.clone(), None))
+            .collect();
         let mut edges = Edges::new();
+        let mut feature_targets = BTreeMap::<PackageId, BTreeMap<String, Vec<Target>>>::new();
 
         for (index, target) in targets.iter().enumerate() {
             let mut locked = Selection::new();
@@ -312,9 +410,14 @@ impl Solver for PubGrubSolver {
                 target,
                 reused: &reused,
                 locked,
+                roots: req
+                    .roots
+                    .iter()
+                    .filter(|root| root.targets.contains(target))
+                    .collect(),
             };
-            let selected = pubgrub::resolve(&provider, Node::Root, req.root.version.clone())
-                .map_err(|error| match error {
+            let resolved = pubgrub::resolve(&provider, Node::Root, Version::new(0, 0, 0)).map_err(
+                |error| match error {
                     PubGrubError::NoSolution(tree) => Error::Conflict(format!(
                         "{target}: {}",
                         DefaultStringReporter::report(&tree)
@@ -322,15 +425,29 @@ impl Solver for PubGrubSolver {
                     PubGrubError::ErrorRetrievingDependencies { source, .. }
                     | PubGrubError::ErrorChoosingVersion { source, .. }
                     | PubGrubError::ErrorInShouldCancel(source) => source,
-                })?;
-            let selected: Selection = selected
+                },
+            )?;
+            let mut enabled = BTreeMap::<_, BTreeSet<_>>::new();
+            let selected: Selection = resolved
                 .into_iter()
                 .filter_map(|(node, version)| match node {
                     Node::Root => None,
                     Node::Package(key) => Some((key, version)),
+                    Node::Feature(key, name) => {
+                        enabled.entry(key).or_default().insert(name);
+                        None
+                    }
                 })
                 .collect();
-            record_edges(&mut edges, &req.root, &req.roots, &selected, index, target)?;
+            for root in &provider.roots {
+                record_edges(
+                    &mut edges,
+                    &root.package,
+                    active(&root.dependencies, target).filter(|dep| !dep.optional),
+                    &selected,
+                    index,
+                )?;
+            }
             for (key, version) in &selected {
                 reused
                     .entry(key.clone())
@@ -339,13 +456,27 @@ impl Solver for PubGrubSolver {
                 let summary = catalog
                     .with_versions(key, |versions| versions.get(version).cloned())?
                     .ok_or(Error::Request("solver selected an unindexed version"))?;
+                let mut optional = BTreeSet::new();
+                for feature in enabled.get(key).into_iter().flatten() {
+                    if let Some(implied) = summary.features.get(feature) {
+                        optional
+                            .extend(implied.iter().filter_map(|name| name.strip_prefix("dep:")));
+                        feature_targets
+                            .entry(summary.id.clone())
+                            .or_default()
+                            .entry(feature.clone())
+                            .or_default()
+                            .push(target.clone());
+                    }
+                }
                 record_edges(
                     &mut edges,
                     &summary.id,
-                    &summary.dependencies,
+                    active(&summary.dependencies, target).filter(|dep| {
+                        !dep.optional || optional.contains(dep.name.to_string().as_str())
+                    }),
                     &selected,
                     index,
-                    target,
                 )?;
                 packages.insert(summary.id, Some(summary.checksum));
             }
@@ -366,10 +497,19 @@ impl Solver for PubGrubSolver {
         Ok(Lockfile {
             version: FORMAT_VERSION,
             targets,
+            roots: req
+                .roots
+                .iter()
+                .map(|root| LockedRoot {
+                    source: root.package.source.clone(),
+                    targets: root.targets.clone(),
+                })
+                .collect(),
             packages: packages
                 .into_iter()
                 .map(|(id, checksum)| LockedPackage {
                     dependencies: dependencies.remove(&id).unwrap_or_default(),
+                    features: feature_targets.remove(&id).unwrap_or_default(),
                     name: id.name,
                     version: id.version,
                     source: id.source,
@@ -380,15 +520,14 @@ impl Solver for PubGrubSolver {
     }
 }
 
-fn record_edges(
+fn record_edges<'a>(
     edges: &mut Edges,
     from: &PackageId,
-    deps: &[DependencySpec],
+    deps: impl Iterator<Item = &'a DependencySpec>,
     selected: &Selection,
     index: usize,
-    target: &Target,
 ) -> Result<(), Error> {
-    for dep in active(deps, target) {
+    for dep in deps {
         let version = selected
             .get(&dep_key(dep))
             .ok_or(Error::Request("solver omitted an active dependency"))?;
