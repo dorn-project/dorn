@@ -550,7 +550,8 @@ fn meson_dylibs_load_from_the_installed_prefix() {
                 "assert(get_option('objc_link_args') == ['-Wl,-dead_strip'], 'project linker defaults lost')\n",
                 "subdir('lib')\n",
                 "library('probe', 'probe.m', 'helper.mm', link_with: base, install: true)\n",
-                "plugin = library('extra', 'extra.c', install: true, install_dir: 'plugins')\n",
+                "extra = library('extra', 'extra.c', link_with: base, install: true, install_dir: 'plugins')\n",
+                "nested = library('nested', 'extra.c', link_with: base, install: true, install_dir: 'lib/plugins')\n",
                 "subdir('bin')\n",
             ),
         ),
@@ -564,7 +565,7 @@ fn meson_dylibs_load_from_the_installed_prefix() {
         ),
         (
             "probe/bin/meson.build",
-            "executable('boba-probe', 'main.c', link_with: [base, plugin], install: true)\n",
+            "executable('boba-probe', 'main.c', link_with: [base, extra], install: true)\n",
         ),
         (
             "probe/probe.m",
@@ -574,7 +575,10 @@ fn meson_dylibs_load_from_the_installed_prefix() {
             "probe/helper.mm",
             "#include <TargetConditionals.h>\nint helper() { return TARGET_CPU_X86_64; }\n",
         ),
-        ("probe/extra.c", "int extra(void) { return 42; }\n"),
+        (
+            "probe/extra.c",
+            "int base(void); int extra(void) { return base(); }\n",
+        ),
         (
             "probe/bin/main.c",
             "int base(void); int extra(void); int main(void) { return base() != 42 || extra() != 42; }\n",
@@ -639,6 +643,17 @@ fixture = { url = "registry" }
     let prefix = root.join(".boba/prefix");
     assert_dylib_paths(&prefix, "libbase.dylib");
     assert_dylib_paths(&prefix, "libprobe.dylib");
+    let nested = prefix.join("lib/plugins/libnested.dylib");
+    let commands = command_output(Command::new("otool").arg("-l").arg(&nested));
+    assert!(
+        commands.contains("path @loader_path/.. (offset "),
+        "{commands}"
+    );
+    assert!(
+        !commands.contains("path @loader_path/../lib (offset "),
+        "{commands}"
+    );
+    assert_macho_paths(&nested);
     let plugin = prefix.join("plugins/libextra.dylib");
     assert_macho_paths(&plugin);
     let id = command_output(Command::new("otool").arg("-D").arg(&plugin));

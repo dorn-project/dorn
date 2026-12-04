@@ -165,6 +165,24 @@ fn pkg_config_libdir(ctx: &BuildContext) -> io::Result<String> {
 }
 
 fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Result<(), Error> {
+    let relative_dir = dir
+        .strip_prefix(&ctx.install_dir)
+        .map_err(io::Error::other)?;
+    let lib_rpath = if let Some(under_lib) = relative_dir
+        .strip_prefix("lib")
+        .ok()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        format!(
+            "@loader_path{}",
+            "/..".repeat(under_lib.components().count())
+        )
+    } else {
+        format!(
+            "@loader_path{}/lib",
+            "/..".repeat(relative_dir.components().count())
+        )
+    };
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
@@ -198,17 +216,20 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
             let mut args = Vec::<OsString>::new();
             let mut changes = BTreeSet::new();
             let mut command = "";
-            let mut has_rpath = false;
+            let mut has_default_rpath = false;
+            let mut has_lib_rpath = false;
             let mut needs_rpath = false;
             for line in loads.lines().map(str::trim_start) {
                 if let Some(value) = line.strip_prefix("cmd ") {
                     command = value;
                 }
-                if command == "LC_RPATH" {
-                    has_rpath |= line
-                        .strip_prefix("path ")
-                        .and_then(|path| path.rsplit_once(" (offset "))
-                        .is_some_and(|(path, _)| path == DARWIN_LIB_RPATH);
+                if let Some((rpath, _)) = line
+                    .strip_prefix("path ")
+                    .and_then(|path| path.rsplit_once(" (offset "))
+                    .filter(|_| command == "LC_RPATH")
+                {
+                    has_default_rpath |= rpath == DARWIN_LIB_RPATH;
+                    has_lib_rpath |= rpath == lib_rpath;
                 }
                 let Some((old, _)) = line
                     .strip_prefix("name ")
@@ -243,11 +264,7 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
                             needs_rpath = true;
                             format!("@rpath/{}", library.display())
                         } else {
-                            let depth = dir
-                                .strip_prefix(&ctx.install_dir)
-                                .map_err(io::Error::other)?
-                                .components()
-                                .count();
+                            let depth = relative_dir.components().count();
                             format!("@loader_path/{}{}", "../".repeat(depth), relative.display())
                         };
                         args.extend(["-change".into(), old.into(), new.into()]);
@@ -255,8 +272,18 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
                     _ => {}
                 }
             }
-            if needs_rpath && !has_rpath {
-                args.extend(["-add_rpath".into(), DARWIN_LIB_RPATH.into()]);
+            if has_default_rpath && lib_rpath != DARWIN_LIB_RPATH {
+                if has_lib_rpath {
+                    args.extend(["-delete_rpath".into(), DARWIN_LIB_RPATH.into()]);
+                } else {
+                    args.extend([
+                        "-rpath".into(),
+                        DARWIN_LIB_RPATH.into(),
+                        lib_rpath.clone().into(),
+                    ]);
+                }
+            } else if needs_rpath && !has_lib_rpath {
+                args.extend(["-add_rpath".into(), lib_rpath.clone().into()]);
             }
             if !args.is_empty() {
                 args.push(path.clone().into_os_string());
