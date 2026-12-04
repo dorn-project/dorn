@@ -233,7 +233,7 @@ fn record_backend_options(
             }
         }
         (Os::Macos, "cmake") => {
-            let revision = if host == target { "2" } else { "3-cross" };
+            let revision = if host == target { "2" } else { "4-cross" };
             options.insert("boba.darwin-backend-args".into(), revision.into());
         }
         (Os::Macos, "meson") => {

@@ -21,18 +21,10 @@ impl BuildBackend for CMakeBackend {
     fn configure(&self, ctx: &BuildContext) -> Result<(), Error> {
         let mut args = configure_args(ctx, |name| resolve_sdk(&ctx.env, name))?;
         if let Some(arch) = ctx.cross_arch()? {
-            if ctx.toolchain.target.os == Os::Linux {
-                fs::create_dir_all(&ctx.build_dir)?;
-                let file = ctx.build_dir.join("boba-toolchain.cmake");
-                fs::write(&file, toolchain_file(ctx, arch))?;
-                args.push(define("CMAKE_TOOLCHAIN_FILE", file));
-            } else {
-                args.extend([
-                    define("CMAKE_SYSTEM_NAME", "Darwin"),
-                    define("CMAKE_SYSTEM_PROCESSOR", arch),
-                    define("CMAKE_CROSSCOMPILING_EMULATOR", ""),
-                ]);
-            }
+            fs::create_dir_all(&ctx.build_dir)?;
+            let file = ctx.build_dir.join("boba-toolchain.cmake");
+            fs::write(&file, toolchain_file(ctx, arch))?;
+            args.push(define("CMAKE_TOOLCHAIN_FILE", file));
         }
         run(ctx, "cmake", "configure", args, |_| Ok(()))
     }
@@ -94,7 +86,9 @@ fn toolchain_file(ctx: &BuildContext, arch: &str) -> String {
         }
         format!("[{equals}[{value}]{equals}]")
     };
-    let mut text = format!("set(CMAKE_SYSTEM_NAME Linux)\nset(CMAKE_SYSTEM_PROCESSOR {arch})\n");
+    let darwin = ctx.toolchain.target.os == Os::Macos;
+    let system = if darwin { "Darwin" } else { "Linux" };
+    let mut text = format!("set(CMAKE_SYSTEM_NAME {system})\nset(CMAKE_SYSTEM_PROCESSOR {arch})\n");
     for (key, path) in [
         ("CMAKE_C_COMPILER", Some(&ctx.toolchain.cc)),
         (
@@ -107,12 +101,20 @@ fn toolchain_file(ctx: &BuildContext, arch: &str) -> String {
             writeln!(text, "set({key} {})", quote(&path.to_string_lossy())).unwrap();
         }
     }
-    let roots = ctx
+    let mut roots = ctx
         .dependency_prefixes
         .iter()
-        .map(|path| quote(&path.to_string_lossy().replace(';', "\\;")))
-        .collect::<Vec<_>>()
-        .join(" ");
+        .map(PathBuf::as_path)
+        .chain(ctx.darwin_sdk_path())
+        .peekable();
+    let roots = if darwin && roots.peek().is_none() {
+        quote(&ctx.install_dir.to_string_lossy().replace(';', "\\;"))
+    } else {
+        roots
+            .map(|path| quote(&path.to_string_lossy().replace(';', "\\;")))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     writeln!(text, "set(CMAKE_FIND_ROOT_PATH {roots})").unwrap();
     text.push_str(concat!(
         "set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\n",
@@ -508,6 +510,19 @@ pub(crate) mod tests {
             CMakeBackend.configure(&ctx),
             Err(Error::UnsupportedCross { .. })
         ));
+        ctx.host = "x86_64-macos".parse().unwrap();
+        assert!(matches!(
+            CMakeBackend.configure(&ctx),
+            Err(Error::ProgramNotFound("cmake"))
+        ));
+        let cmake = fs::read_to_string(ctx.build_dir.join("boba-toolchain.cmake")).unwrap();
+        assert!(cmake.contains("set(CMAKE_SYSTEM_NAME Darwin)"));
+        assert!(cmake.contains("set(CMAKE_SYSTEM_PROCESSOR arm64)"));
+        assert!(cmake.contains("set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)"));
+        assert!(cmake.contains(&format!(
+            "set(CMAKE_FIND_ROOT_PATH [[{}]])",
+            ctx.install_dir.display()
+        )));
     }
 
     #[cfg(unix)]
