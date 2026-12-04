@@ -11,7 +11,20 @@ fn help_lists_commands_and_global_flags() {
         .stdout(predicate::str::contains("Usage: boba"))
         .stdout(predicate::str::contains("toolchain"))
         .stdout(predicate::str::contains("--manifest-path"))
+        .stdout(predicate::str::contains("--cache-dir"))
         .stdout(predicate::str::contains("--target"));
+}
+
+#[test]
+fn toolchain_list_accepts_global_cache_dir_and_hides_unimplemented_probes() {
+    Command::new(assert_cmd::cargo::cargo_bin!("boba"))
+        .args(["toolchain", "list", "--cache-dir", "custom cache"])
+        .env("PATH", "")
+        .env_remove("CC")
+        .env_remove("CXX")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("unimplemented").not());
 }
 
 #[test]

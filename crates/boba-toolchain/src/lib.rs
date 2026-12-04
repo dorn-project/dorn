@@ -1,12 +1,29 @@
-//! Discovers toolchain candidates from an explicit probe environment. Does not choose an ABI or build packages.
+//! Discovers toolchains and derives ABI profiles. Does not select a toolchain or build packages.
 
-use std::{collections::BTreeMap, env, path::PathBuf};
+mod abi;
+mod env;
+mod gnu;
 
-use boba_abi::CompilerId;
+use std::{collections::BTreeMap, path::PathBuf};
+
+use boba_abi::{CRuntime, CompilerId, CxxStdlib};
 use boba_core::Target;
+
+pub use env::EnvProbe;
+pub use gnu::{ClangProbe, GccProbe};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("compiler {0:?} not found")]
+    CompilerNotFound(String),
+    #[error("probe failed: {program:?} {arg}: {source}")]
+    ProbeCommand {
+        program: PathBuf,
+        arg: String,
+        source: std::io::Error,
+    },
+    #[error("toolchain C runtime is unknown")]
+    UnknownRuntime,
     #[error("unimplemented: {0}")]
     Unimplemented(&'static str),
 }
@@ -19,6 +36,8 @@ pub struct Toolchain {
     pub linker: Option<PathBuf>,
     pub archiver: Option<PathBuf>,
     pub target: Target,
+    pub runtime: Option<CRuntime>,
+    pub cxx_stdlib: Option<CxxStdlib>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -29,13 +48,29 @@ pub struct ProbeEnv {
 
 impl ProbeEnv {
     pub fn from_process() -> Self {
-        let path_dirs = env::var_os("PATH")
-            .map(|path| env::split_paths(&path).collect())
+        let path_dirs = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect())
             .unwrap_or_default();
-        let vars = env::vars_os()
+        let vars = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
             .collect();
         Self { path_dirs, vars }
+    }
+
+    pub(crate) fn var(&self, key: &str) -> Option<&str> {
+        self.vars
+            .get(key)
+            .or_else(|| {
+                if cfg!(windows) {
+                    self.vars
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                        .map(|(_, value)| value)
+                } else {
+                    None
+                }
+            })
+            .map(String::as_str)
     }
 }
 
@@ -59,9 +94,6 @@ macro_rules! stub_probe {
     };
 }
 
-stub_probe!(EnvProbe, "env-vars (CC/CXX)");
-stub_probe!(GccProbe, "gcc");
-stub_probe!(ClangProbe, "clang");
 stub_probe!(MsvcProbe, "msvc (vswhere)");
 stub_probe!(AppleProbe, "apple (xcrun)");
 
@@ -84,7 +116,10 @@ fn detect_with(env: &ProbeEnv, probes: &[Box<dyn ToolchainProbe>]) -> (Vec<Toolc
     let mut errors = Vec::new();
     for probe in probes {
         match probe.probe(env) {
-            Ok(candidates) => found.extend(candidates),
+            Ok(mut candidates) => {
+                candidates.sort_by(|a, b| a.cc.cmp(&b.cc));
+                found.extend(candidates);
+            }
             Err(error) => errors.push(error),
         }
     }
@@ -126,16 +161,25 @@ mod tests {
             linker: None,
             archiver: None,
             target: Target::host(),
+            runtime: None,
+            cxx_stdlib: None,
         };
         let (found, errors) = detect_with(
             &env,
-            &[Box::new(GccProbe), Box::new(FakeProbe(candidate.clone()))],
+            &[Box::new(EnvProbe), Box::new(FakeProbe(candidate.clone()))],
         );
         assert_eq!(found, [candidate]);
-        assert!(matches!(errors.as_slice(), [Error::Unimplemented("gcc")]));
+        assert!(matches!(
+            errors.as_slice(),
+            [Error::CompilerNotFound(name)] if name == "cc"
+        ));
         let (found, errors) = detect(&env);
         assert!(found.is_empty());
-        assert_eq!(errors.len(), 5);
+        assert!(
+            errors
+                .iter()
+                .any(|error| matches!(error, Error::CompilerNotFound(_)))
+        );
         let (found, errors) = detect_with(&env, &[]);
         assert!(found.is_empty() && errors.is_empty());
     }

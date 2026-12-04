@@ -13,3 +13,6 @@ workspace = true
 boba-core.workspace = true
 boba-abi.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
