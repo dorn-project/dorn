@@ -196,6 +196,15 @@ fn configure_args(
             continue;
         };
         let (variable, _) = name.split_once(':').unwrap_or((name, ""));
+        if let Some((arch, _)) = darwin {
+            if variable.starts_with("CMAKE_")
+                && variable
+                    .split_once("_FLAGS")
+                    .is_some_and(|(_, suffix)| suffix.is_empty() || suffix.starts_with('_'))
+            {
+                check_darwin_arch_flags(key, value, arch)?;
+            }
+        }
         let selected = match variable {
             "CMAKE_OSX_ARCHITECTURES" => darwin.map(|(arch, _)| OsStr::new(arch)),
             "CMAKE_OSX_DEPLOYMENT_TARGET" => min_os.as_deref().map(OsStr::new),
@@ -251,6 +260,31 @@ fn configure_args(
         args.push(define("CMAKE_OSX_SYSROOT", sdk));
     }
     Ok(args)
+}
+
+fn check_darwin_arch_flags(option: &str, value: &str, arch: &str) -> Result<(), Error> {
+    let invalid = |reason| Error::ConfigureOption {
+        option: option.into(),
+        reason,
+    };
+    let flags = shlex::split(value)
+        .ok_or_else(|| invalid("expected a list of compiler arguments".into()))?;
+    let mut args = flags.iter().map(String::as_str);
+    while let Some(flag) = args.next() {
+        let requested = if flag == "-arch" {
+            args.next()
+        } else if let Some(requested) = flag.strip_prefix("-arch=") {
+            Some(requested)
+        } else {
+            continue;
+        };
+        if requested != Some(arch) {
+            return Err(invalid(format!(
+                "package -arch requests {requested:?}, but the toolchain selected {arch:?}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn run(
@@ -456,6 +490,35 @@ pub(crate) mod tests {
         assert!(
             matches!(configure_args(&ctx, sdk), Err(Error::ConfigureOption { option, .. }) if option == key)
         );
+    }
+
+    #[test]
+    fn cmake_rejects_a_conflicting_darwin_arch_inside_flags() {
+        let mut ctx = context(Path::new("somewhere"));
+        ctx.toolchain.target = "aarch64-macos".parse().unwrap();
+        ctx.toolchain.runtime = Some(CRuntime::Darwin {
+            min_os: Version::new(12, 3, 0),
+        });
+        for option in [
+            "CMAKE_C_FLAGS",
+            "CMAKE_C_FLAGS_RELEASE:STRING",
+            "CMAKE_CXX_FLAGS",
+        ] {
+            let key = format!("cmake.{option}");
+            ctx.options.insert(key.clone(), "-O2 -arch 'arm64'".into());
+            assert!(
+                configure_args(&ctx, |_| None)
+                    .unwrap()
+                    .contains(&define(option, "-O2 -arch 'arm64'"))
+            );
+            ctx.options
+                .insert(key.clone(), "-arch arm64 -arch x86_64".into());
+            assert!(
+                matches!(configure_args(&ctx, |_| None), Err(Error::ConfigureOption { option, reason })
+                if option == key && reason.contains("x86_64"))
+            );
+            ctx.options.remove(&key);
+        }
     }
 
     #[cfg(unix)]
