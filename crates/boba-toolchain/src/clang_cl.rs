@@ -96,7 +96,11 @@ mod discovery {
     fn supported_target(triple: &str) -> Option<Target> {
         let parts: Vec<_> = triple.split('-').collect();
         let arch = match parts.as_slice() {
-            [arch, "windows", "msvc"] | [arch, _, "windows", "msvc"] => *arch,
+            [arch, "windows", env] | [arch, _, "windows", env]
+                if env.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.') == "msvc" =>
+            {
+                *arch
+            }
             _ => return None,
         };
         Some(Target {
@@ -185,6 +189,24 @@ mod tests {
         .unwrap();
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].cc, env.path_dirs[2].join("clang-cl.exe"));
+        assert_eq!(candidates[0].target.to_string(), "x86_64-windows-msvc");
+    }
+
+    #[test]
+    fn normalizes_versioned_msvc_target_from_clang_cl_banner() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("clang-cl.exe");
+        fs::write(&exe, "").unwrap();
+        let env = ProbeEnv {
+            path_dirs: vec![dir.path().into()],
+            ..ProbeEnv::default()
+        };
+        let candidates = discovery::discover(&env, |_, _| {
+            Ok("clang version 19.1.0\nTarget: x86_64-pc-windows-msvc19.40.0\n".into())
+        })
+        .unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].cc, exe);
         assert_eq!(candidates[0].target.to_string(), "x86_64-windows-msvc");
     }
 
