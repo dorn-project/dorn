@@ -19,7 +19,16 @@ impl BuildBackend for CMakeBackend {
     }
 
     fn configure(&self, ctx: &BuildContext) -> Result<(), Error> {
-        let args = configure_args(ctx, |name| resolve_sdk(&ctx.env, name))?;
+        let mut args = configure_args(ctx, |name| resolve_sdk(&ctx.env, name))?;
+        if let Some(arch) = ctx
+            .cross_arch()?
+            .filter(|_| ctx.toolchain.target.os == Os::Linux)
+        {
+            fs::create_dir_all(&ctx.build_dir)?;
+            let file = ctx.build_dir.join("boba-toolchain.cmake");
+            fs::write(&file, toolchain_file(ctx, arch))?;
+            args.push(define("CMAKE_TOOLCHAIN_FILE", file));
+        }
         run(ctx, "cmake", "configure", args, |_| Ok(()))
     }
 
@@ -68,6 +77,46 @@ fn define(key: &str, value: impl AsRef<OsStr>) -> OsString {
     let mut arg = OsString::from(format!("-D{key}="));
     arg.push(value);
     arg
+}
+
+fn toolchain_file(ctx: &BuildContext, arch: &str) -> String {
+    use std::fmt::Write;
+
+    let quote = |value: &str| {
+        let mut equals = String::new();
+        while value.contains(&format!("]{equals}]")) {
+            equals.push('=');
+        }
+        format!("[{equals}[{value}]{equals}]")
+    };
+    let mut text = format!("set(CMAKE_SYSTEM_NAME Linux)\nset(CMAKE_SYSTEM_PROCESSOR {arch})\n");
+    for (key, path) in [
+        ("CMAKE_C_COMPILER", Some(&ctx.toolchain.cc)),
+        (
+            "CMAKE_CXX_COMPILER",
+            Some(ctx.toolchain.cxx.as_ref().unwrap_or(&ctx.toolchain.cc)),
+        ),
+        ("CMAKE_AR", ctx.toolchain.archiver.as_ref()),
+    ] {
+        if let Some(path) = path {
+            writeln!(text, "set({key} {})", quote(&path.to_string_lossy())).unwrap();
+        }
+    }
+    let roots = ctx
+        .dependency_prefixes
+        .iter()
+        .map(|path| quote(&path.to_string_lossy().replace(';', "\\;")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    writeln!(text, "set(CMAKE_FIND_ROOT_PATH {roots})").unwrap();
+    text.push_str(concat!(
+        "set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\n",
+        "set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)\n",
+        "set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)\n",
+        "set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)\n",
+        "set(CMAKE_CROSSCOMPILING_EMULATOR \"\")\n",
+    ));
+    text
 }
 
 fn resolve_sdk(env: &ProbeEnv, name: &str) -> Option<PathBuf> {
@@ -184,6 +233,7 @@ fn configure_args(
             .replace('-', "_");
         Some(define(&format!("BOBA_FEATURE_{name}"), "ON"))
     }));
+    args.push(define("CMAKE_EXPORT_COMPILE_COMMANDS", "ON"));
     if let (Some((arch, _)), Some(min_os)) = (darwin, min_os) {
         args.extend([
             define("CMAKE_OSX_ARCHITECTURES", arch),
@@ -278,6 +328,7 @@ pub(crate) mod tests {
             source_dir: dir.join("src with spaces"),
             build_dir: dir.join("build"),
             install_dir: dir.join("install"),
+            host: target.clone(),
             toolchain: Toolchain {
                 compiler: compiler.clone(),
                 cc: "gcc".into(),
@@ -302,6 +353,7 @@ pub(crate) mod tests {
             options: [("cmake.X".into(), "two words".into())].into(),
             dependency_prefixes: ["prefix a".into(), "prefix b".into()].into(),
             env: ProbeEnv::default(),
+            allow_unsandboxed: false,
             jobs: 3,
         }
     }
@@ -397,6 +449,60 @@ pub(crate) mod tests {
         assert!(
             matches!(configure_args(&ctx, sdk), Err(Error::ConfigureOption { option, .. }) if option == key)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn autotools_rejects_windows_targets_before_running_programs() {
+        let mut ctx = context(Path::new("somewhere"));
+        ctx.toolchain.target = "x86_64-windows-msvc".parse().unwrap();
+        let backend = crate::AutotoolsBackend;
+        for result in [
+            backend.configure(&ctx),
+            backend.build(&ctx),
+            backend.install(&ctx),
+        ] {
+            assert!(matches!(
+                result,
+                Err(Error::UnsupportedPlatform("autotools"))
+            ));
+        }
+    }
+
+    #[test]
+    fn cross_configuration_isolates_target_search_and_disables_execution() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut ctx = context(temp.path());
+        ctx.toolchain.target = "aarch64-linux-gnu".parse().unwrap();
+        assert!(matches!(
+            CMakeBackend.configure(&ctx),
+            Err(Error::ProgramNotFound("cmake"))
+        ));
+        let cmake = fs::read_to_string(ctx.build_dir.join("boba-toolchain.cmake")).unwrap();
+        for setting in [
+            "set(CMAKE_SYSTEM_NAME Linux)",
+            "set(CMAKE_SYSTEM_PROCESSOR aarch64)",
+            "set(CMAKE_FIND_ROOT_PATH [[prefix a]] [[prefix b]])",
+            "set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)",
+            "set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)",
+            "set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)",
+            "set(CMAKE_CROSSCOMPILING_EMULATOR \"\")",
+        ] {
+            assert!(cmake.contains(setting), "{cmake}");
+        }
+        ctx.dependency_prefixes.clear();
+        assert!(matches!(
+            crate::MesonBackend.configure(&ctx),
+            Err(Error::ProgramNotFound("meson"))
+        ));
+        let meson = fs::read_to_string(ctx.build_dir.join("boba-cross.ini")).unwrap();
+        assert!(meson.contains("cpu_family = 'aarch64'\n"));
+        assert!(meson.contains("needs_exe_wrapper = true\npkg_config_libdir = []"));
+        ctx.toolchain.target = "aarch64-macos".parse().unwrap();
+        assert!(matches!(
+            CMakeBackend.configure(&ctx),
+            Err(Error::UnsupportedCross { .. })
+        ));
     }
 
     #[cfg(unix)]

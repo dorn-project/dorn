@@ -57,6 +57,8 @@ pub enum Error {
     Build(#[from] Box<boba_build::Error>),
     #[error(transparent)]
     Install(#[from] Box<boba_install::Error>),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
 }
 
 #[derive(Parser)]
@@ -71,6 +73,9 @@ struct Cli {
     /// Use cached registry metadata and fetched sources; do not request HTTP resources.
     #[arg(long, global = true)]
     offline: bool,
+    /// Allow recipe steps without a sandbox when bubblewrap is unavailable.
+    #[arg(long, global = true)]
+    allow_unsandboxed: bool,
     /// Increase logging verbosity.
     #[arg(short, long, global = true, action = ArgAction::Count)]
     verbose: u8,
@@ -93,13 +98,33 @@ enum Command {
         /// Fail if the lockfile is missing or would need to change.
         #[arg(long)]
         locked: bool,
+        /// Compare newest and cache-preferred resolutions for the selected target.
+        #[arg(long)]
+        prefer_cached: bool,
     },
     /// Fetch locked package sources.
     Fetch,
+    /// Export the selected locked dependency graph.
+    Sbom {
+        #[arg(long, value_enum, default_value_t = SbomFormat::CyclonedxJson)]
+        format: SbomFormat,
+        #[arg(long)]
+        timestamp: bool,
+    },
+    /// Pack and publish the project to a local registry.
+    Publish {
+        #[arg(long)]
+        registry: PathBuf,
+        #[arg(long)]
+        signing_key: Option<PathBuf>,
+    },
     /// Build the project's locked dependencies.
     Build {
         #[arg(long, value_enum, default_value_t = Profile::Release)]
         profile: Profile,
+        /// Export local compiler commands and the consumer include flag under .boba.
+        #[arg(long)]
+        compile_commands: bool,
     },
     /// Materialize package artifacts.
     Install {
@@ -137,6 +162,11 @@ enum Command {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum SbomFormat {
+    CyclonedxJson,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum Profile {
     Release,
     Debug,
@@ -170,13 +200,33 @@ pub fn run() -> ExitCode {
         })
     };
     let manifest_path = || commands::lock::workspace_manifest(&cli.manifest_path);
+    let build_policy = commands::build::BuildPolicy {
+        offline: cli.offline,
+        allow_unsandboxed: cli.allow_unsandboxed,
+    };
     let result = match cli.command {
         Command::Init { path } => commands::init::run(&path),
-        Command::Lock { locked } => commands::lock::run(
+        Command::Publish {
+            registry,
+            signing_key,
+        } => commands::publish::run(&cli.manifest_path, &registry, signing_key.as_deref()),
+        Command::Sbom {
+            format: SbomFormat::CyclonedxJson,
+            timestamp,
+        } => commands::sbom::run(
+            &manifest_path(),
+            cli.target.as_ref().unwrap_or(&host),
+            timestamp,
+        ),
+        Command::Lock {
+            locked,
+            prefer_cached,
+        } => commands::lock::run(
             &manifest_path(),
             locked,
             cache_paths().as_ref(),
             cli.offline,
+            prefer_cached.then(|| cli.target.as_ref().unwrap_or(&host)),
         ),
         Command::Fetch => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::fetch::run(
@@ -186,13 +236,17 @@ pub fn run() -> ExitCode {
                 cli.offline,
             )
         }),
-        Command::Build { profile } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
+        Command::Build {
+            profile,
+            compile_commands,
+        } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::build::run(
                 &manifest_path(),
                 cli.target.clone().unwrap_or_else(|| host.clone()),
                 profile.as_str(),
                 &paths,
-                cli.offline,
+                build_policy,
+                compile_commands,
             )
         }),
         Command::Install {
@@ -207,7 +261,7 @@ pub fn run() -> ExitCode {
                 cli.target.unwrap_or(host),
                 profile.as_str(),
                 verify,
-                cli.offline,
+                build_policy,
             )
         }),
         Command::Uninstall { package, prefix } => {
@@ -216,7 +270,9 @@ pub fn run() -> ExitCode {
             })
         }
         Command::Toolchain { action } => commands::toolchain::run(action, cli.verbose),
-        Command::Cache { action } => commands::cache::run(action, cache_paths()),
+        Command::Cache { action } => {
+            commands::cache::run(action, cache_paths(), manifest_path, cli.offline)
+        }
         Command::Abi { action } => commands::abi::run(action),
     };
     match result {

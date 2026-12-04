@@ -30,6 +30,15 @@ pub struct Manifest {
     pub target: BTreeMap<CfgExpr, TargetDependencies>,
     pub build: Option<Build>,
     pub workspace: Option<Workspace>,
+    pub cache: Option<Cache>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Cache {
+    pub remote: String,
+    #[serde(default)]
+    pub trusted_keys: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,6 +61,7 @@ struct ManifestData {
     target: BTreeMap<String, TargetData>,
     build: Option<Build>,
     workspace: Option<Workspace>,
+    cache: Option<Cache>,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +90,10 @@ pub struct Package {
     pub cxx_standard: Option<String>,
     #[serde(default = "tier1_targets")]
     pub targets: Vec<Target>,
+    #[serde(default)]
+    pub include: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 fn tier1_targets() -> Vec<Target> {
@@ -216,6 +230,7 @@ impl TryFrom<ManifestData> for Manifest {
             registry_indexes,
             registry_keys,
             workspace: data.workspace,
+            cache: data.cache,
             dependencies,
             features: data.features,
             target,
@@ -294,6 +309,7 @@ pub enum BuildBackend {
     Cmake,
     Meson,
     Autotools,
+    Recipe,
     Msbuild,
     /// Uses a declarative boba-recipe when the backend is implemented.
     BobaNative,

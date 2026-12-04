@@ -42,6 +42,7 @@ fn fixture(root: &Path) -> Digest {
 [[version]]
 version = "1.3.1"
 checksum = "{digest}"
+sha256 = "{SHA256}"
 archive = "zlib-1.3.1.tar.gz"
 build = {{ backend = "cmake", options = {{ "cmake.ZLIB_BUILD_EXAMPLES" = "OFF", "cmake.CMAKE_POLICY_VERSION_MINIMUM" = "3.5", "cmake.CMAKE_PLATFORM_NO_VERSIONED_SONAME" = "ON" }} }}
 "#)).unwrap();
@@ -616,6 +617,164 @@ fixture = { url = "registry" }
     print!("{output}");
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "requires network access, curl, make, and a native C compiler"]
+fn libogg_autotools_installs_and_links_from_a_signed_remote_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let archive = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--max-time",
+            "120",
+            "https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        archive.status.success(),
+        "{}",
+        String::from_utf8_lossy(&archive.stderr)
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&archive.stdout)),
+        "0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664"
+    );
+    let digest = Digest::of(&archive.stdout);
+    fs::create_dir_all(root.join("registry/index/xiph")).unwrap();
+    fs::write(root.join("registry/libogg.tar.gz"), archive.stdout).unwrap();
+    fs::write(
+        root.join("registry/config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://ogg.fixture.invalid/'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("registry/index/xiph/ogg.toml"),
+        format!(
+            r#"
+[[version]]
+version = "1.3.5"
+checksum = "{digest}"
+archive = "libogg.tar.gz"
+language = "c"
+build = {{ backend = "autotools" }}
+"#
+        ),
+    )
+    .unwrap();
+    let url = url::Url::from_directory_path(root.join("remote")).unwrap();
+    fs::write(
+        root.join("boba.toml"),
+        format!(
+            r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+[registries]
+fixture = {{ url = "registry" }}
+[dependencies]
+"xiph/ogg" = {{ registry = "fixture", version = "1.3" }}
+[cache]
+remote = "{url}"
+trusted-keys = ["ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="]
+"#
+        ),
+    )
+    .unwrap();
+    let seed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    let seed: Vec<_> = seed
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|hex| u8::from_str_radix(std::str::from_utf8(hex).unwrap(), 16).unwrap())
+        .collect();
+    fs::write(root.join("test-seed"), seed).unwrap();
+    let mut env = boba_toolchain::ProbeEnv::from_process();
+    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
+        env.vars.insert("CC".into(), "/usr/bin/clang".into());
+    }
+    let toolchain = boba_toolchain::detect(&env)
+        .0
+        .into_iter()
+        .find(|tc| tc.target == boba_core::Target::host())
+        .expect("native compiler");
+    let command = |cache: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_boba"));
+        cmd.current_dir(root)
+            .env("CC", &toolchain.cc)
+            .args(["--cache-dir", cache]);
+        cmd
+    };
+    command_output(command("cache").arg("lock"));
+    let built = command_output(command("cache").arg("build"));
+    assert!(built.starts_with("built xiph/ogg 1.3.5 "));
+    print!("{built}");
+    let shard = fs::read_dir(root.join("cache/binary-cache/index-v3"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let entry = fs::read_dir(shard.path()).unwrap().next().unwrap().unwrap();
+    let key = format!(
+        "{}{}",
+        shard.file_name().to_str().unwrap(),
+        entry.file_name().to_str().unwrap()
+    );
+    let denied = command("cache")
+        .args(["cache", "push", &key, "--signing-key", "test-seed"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(!root.join("remote").exists());
+    let pushed = command_output(command("cache").args([
+        "cache",
+        "push",
+        &key,
+        "--allow-write",
+        "--signing-key",
+        "test-seed",
+    ]));
+    assert!(pushed.starts_with("pushed "));
+    println!("pushed signed libogg artifact to file cache");
+    fs::remove_file(root.join("registry/libogg.tar.gz")).unwrap();
+    let cached = command_output(command("fresh-cache").arg("build"));
+    assert!(cached.starts_with("cached xiph/ogg 1.3.5 "));
+    print!("{cached}");
+    let installed = command_output(command("fresh-cache").args(["--offline", "install"]));
+    assert!(installed.starts_with("installed xiph/ogg 1.3.5 -> "));
+    print!("{installed}");
+    fs::write(
+        root.join("consumer.c"),
+        r#"
+#include <ogg/ogg.h>
+#include <stdio.h>
+int main(void) {
+    ogg_stream_state state;
+    if (ogg_stream_init(&state, 42) || state.serialno != 42) return 1;
+    if (ogg_stream_clear(&state)) return 2;
+    puts("libogg stream initialized and cleared");
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let prefix = root.join(".boba/prefix");
+    let consumer = root.join("consumer");
+    command_output(
+        Command::new(toolchain.cc)
+            .current_dir(root)
+            .arg("-I")
+            .arg(prefix.join("include"))
+            .arg("consumer.c")
+            .arg(prefix.join("lib/libogg.a"))
+            .arg("-o")
+            .arg(&consumer),
+    );
+    let output = command_output(&mut Command::new(consumer));
+    assert_eq!(output.trim(), "libogg stream initialized and cleared");
+    print!("{output}");
+}
+
 fn lz4_fixture(root: &Path) {
     let output = Command::new("curl")
         .args([
@@ -724,6 +883,86 @@ fixture = { url = "registry" }
     .unwrap();
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+#[ignore = "requires curl, CMake, and the native and aarch64-linux-gnu GNU toolchains"]
+fn cross_builds_and_installs_aarch64_zlib_and_lz4() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(&root.join("zlib"));
+    lz4_fixture(&root.join("lz4"));
+    fs::write(
+        root.join("boba.toml"),
+        r#"
+[package]
+name = "cross-consumer"
+version = "1.0.0"
+targets = ["x86_64-linux-gnu", "aarch64-linux-gnu"]
+[registries]
+zlib = { url = "zlib/registry" }
+lz4 = { url = "lz4/registry" }
+[dependencies]
+"madler/zlib" = { registry = "zlib", version = "1.3" }
+"lz4/lz4" = { registry = "lz4", version = "1.10" }
+"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env_remove("CC")
+                .env_remove("CXX")
+                .args(["--cache-dir", "cache"])
+                .args(args),
+        )
+    };
+    run(&["lock"]);
+    let host = run(&["build"]);
+    let target = "aarch64-linux-gnu";
+    let cross = run(&["build", "--target", target]);
+    print!("Host builds:\n{host}Cross builds:\n{cross}");
+    assert_eq!(cross.lines().count(), 2);
+    for package in ["madler/zlib", "lz4/lz4"] {
+        let key = |log: &str| {
+            let line = log
+                .lines()
+                .find(|line| line.split_whitespace().nth(1) == Some(package))
+                .unwrap();
+            assert!(line.starts_with("built "));
+            line.split_whitespace().last().unwrap().to_owned()
+        };
+        assert_ne!(
+            key(&host),
+            key(&cross),
+            "{package} reused the host build key"
+        );
+    }
+    let installed = run(&["install", "--target", target]);
+    print!("{installed}");
+    for name in ["libz.a", "liblz4.a"] {
+        let archive = root.join(".boba/prefix/lib").join(name);
+        let members = command_output(Command::new("aarch64-linux-gnu-ar").arg("t").arg(&archive));
+        assert!(!members.trim().is_empty());
+        for member in members.lines() {
+            let elf = Command::new("aarch64-linux-gnu-ar")
+                .arg("p")
+                .arg(&archive)
+                .arg(member)
+                .output()
+                .unwrap();
+            assert!(elf.status.success());
+            assert_eq!(&elf.stdout[..6], b"\x7fELF\x02\x01", "{name}:{member}");
+            assert_eq!(
+                u16::from_le_bytes([elf.stdout[18], elf.stdout[19]]),
+                183,
+                "{name}:{member}"
+            );
+        }
+        println!("{name}: all archive members have ELF e_machine AArch64");
+    }
+}
+
 #[test]
 #[ignore = "requires network access, curl, and a native C compiler"]
 fn lz4_recipe_builds_and_links_without_cmake() {
@@ -751,8 +990,16 @@ fn lz4_recipe_builds_and_links_without_cmake() {
         output
     };
     run(&["lock"]);
-    assert!(run(&["build"]).starts_with("built lz4/lz4 1.10.0 "));
-    assert!(run(&["build"]).starts_with("cached lz4/lz4 1.10.0 "));
+    assert!(run(&["build", "--compile-commands"]).starts_with("built lz4/lz4 1.10.0 "));
+    assert!(run(&["build", "--compile-commands"]).starts_with("cached lz4/lz4 1.10.0 "));
+    let db: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(root.join(".boba/compile_commands.json")).unwrap())
+            .unwrap();
+    assert_eq!(db.len(), 4);
+    for pair in db.windows(2) {
+        assert!(pair[0]["file"].as_str().unwrap() < pair[1]["file"].as_str().unwrap());
+    }
+    assert_eq!(db[0]["arguments"][0].as_str(), toolchain.cc.to_str());
     assert!(run(&["install"]).starts_with("installed lz4/lz4 1.10.0 -> "));
     fs::write(root.join("consumer.c"), r#"
 #include <lz4.h>

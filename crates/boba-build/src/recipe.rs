@@ -1,8 +1,9 @@
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
-    io::Write,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -11,6 +12,9 @@ use boba_core::{Env, Os};
 use boba_recipe::{Library, LibraryKind, Recipe, ResolvedRecipe, Step};
 
 use crate::{BuildBackend, BuildContext, Error};
+
+#[cfg(target_os = "linux")]
+mod sandbox;
 
 pub struct RecipeBackend;
 
@@ -26,12 +30,16 @@ impl BuildBackend for RecipeBackend {
 
     fn build(&self, ctx: &BuildContext) -> Result<(), Error> {
         let recipe = load(ctx)?;
+        if ctx.cross_arch()?.is_some() && !recipe.steps.is_empty() {
+            return Err(Error::CrossRecipeSteps(ctx.package.clone()));
+        }
         for step in &recipe.steps {
             run_step(ctx, step)?;
         }
         let driver = Driver {
             ctx,
             msvc: ctx.toolchain.target.env == Env::Msvc,
+            commands: RefCell::new(Vec::new()),
         };
         let mut libs = BTreeMap::new();
         let mut visiting = BTreeSet::new();
@@ -62,6 +70,8 @@ impl BuildBackend for RecipeBackend {
                 false,
             )?;
         }
+        let file = fs::File::create(ctx.build_dir.join("compile_commands.json"))?;
+        serde_json::to_writer(file, &driver.commands.into_inner()).map_err(io::Error::other)?;
         Ok(())
     }
 
@@ -218,17 +228,7 @@ fn process(
     args: &[OsString],
     step: Option<&Step>,
 ) -> Result<(), Error> {
-    let path = ctx.build_dir.join("boba-recipe.log");
-    let mut log = OpenOptions::new().create(true).append(true).open(&path)?;
-    writeln!(log, "{program:?} {args:?}")?;
-    let mut command = Command::new(program);
-    command
-        .current_dir(&ctx.source_dir)
-        .args(args)
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log.try_clone()?))
-        .stderr(Stdio::from(log));
+    let mut vars = BTreeMap::new();
     for (key, value) in &ctx.env.vars {
         if step.is_none()
             || [
@@ -255,23 +255,94 @@ fn process(
             .iter()
             .any(|name| name.eq_ignore_ascii_case(key))
         {
-            command.env(key, value);
+            vars.insert(OsString::from(key), OsString::from(value));
         }
     }
-    command.env(
-        "PATH",
+    vars.insert(
+        "PATH".into(),
         std::env::join_paths(&ctx.env.path_dirs).map_err(|e| invalid(e.to_string()))?,
     );
     if let Some(step) = step {
-        command.envs(&step.env);
+        vars.extend(
+            step.env
+                .iter()
+                .map(|(key, value)| (key.into(), value.into())),
+        );
+        vars.insert("BOBA_BUILD_DIR".into(), ctx.build_dir.as_os_str().into());
+        vars.insert(
+            "BOBA_INSTALL_DIR".into(),
+            ctx.install_dir.as_os_str().into(),
+        );
     }
+    let mut command = if step.is_some() {
+        step_command(ctx, program, vars)?
+    } else {
+        direct_command(ctx, program, vars)
+    };
+    let path = ctx.build_dir.join("boba-recipe.log");
+    let mut log = OpenOptions::new().create(true).append(true).open(&path)?;
+    writeln!(log, "{program:?} {args:?}")?;
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log));
     match command.status() {
-        Ok(status) if status.success() => Ok(()),
+        Ok(status) if status.success() => {
+            if step.is_some() {
+                for dir in [&ctx.build_dir, &ctx.install_dir] {
+                    check_step_outputs(dir)?;
+                }
+            }
+            Ok(())
+        }
         result => Err(invalid(format!(
             "{program:?} failed ({result:?}); log: {}",
             path.display()
         ))),
     }
+}
+
+fn check_step_outputs(dir: &Path) -> Result<(), Error> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            check_step_outputs(&entry.path())?;
+        } else if !kind.is_file() {
+            return Err(invalid(format!(
+                "recipe step produced a non-regular output: {:?}",
+                entry.path()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn direct_command(
+    ctx: &BuildContext,
+    program: &Path,
+    vars: BTreeMap<OsString, OsString>,
+) -> Command {
+    let mut command = Command::new(program);
+    command.current_dir(&ctx.source_dir).env_clear().envs(vars);
+    command
+}
+
+fn step_command(
+    ctx: &BuildContext,
+    program: &Path,
+    vars: BTreeMap<OsString, OsString>,
+) -> Result<Command, Error> {
+    #[cfg(target_os = "linux")]
+    if let Some(bwrap) = ctx.env.find_program(Path::new("bwrap")) {
+        return sandbox::command(ctx, &bwrap, program, vars);
+    }
+    if !ctx.allow_unsandboxed {
+        return Err(Error::SandboxUnavailable);
+    }
+    eprintln!("warning: running unsandboxed recipe step {program:?}");
+    Ok(direct_command(ctx, program, vars))
 }
 
 fn run_step(ctx: &BuildContext, step: &Step) -> Result<(), Error> {
@@ -300,6 +371,7 @@ fn run_step(ctx: &BuildContext, step: &Step) -> Result<(), Error> {
 }
 
 struct Driver<'a> {
+    commands: RefCell<Vec<serde_json::Value>>,
     ctx: &'a BuildContext,
     msvc: bool,
 }
@@ -406,8 +478,22 @@ impl Driver<'_> {
                     .iter()
                     .map(|(name, value)| prefixed(define, format!("{name}={value}"))),
             );
-            args.push(source.into_os_string());
-            process(self.ctx, self.compiler(cxx)?, &args, None)?;
+            args.push(source.as_os_str().into());
+            let compiler = self.compiler(cxx)?;
+            process(self.ctx, compiler, &args, None)?;
+            let arguments = std::iter::once(compiler.as_os_str())
+                .chain(args.iter().map(OsString::as_os_str))
+                .map(|arg| {
+                    arg.to_str()
+                        .ok_or_else(|| invalid("compiler command contains a non-UTF-8 argument"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            self.commands.borrow_mut().push(serde_json::json!({
+                "directory": self.ctx.source_dir.to_str().ok_or_else(|| invalid("source directory is not UTF-8"))?,
+                "file": source.to_str().ok_or_else(|| invalid("source file is not UTF-8"))?,
+                "output": object.to_str().ok_or_else(|| invalid("object path is not UTF-8"))?,
+                "arguments": arguments,
+            }));
             objects.push(object);
         }
         Ok((objects, any_cxx))
@@ -634,6 +720,101 @@ mod tests {
             ]
         );
         assert_eq!(darwin_args(None, None).count(), 0);
+    }
+
+    #[test]
+    fn step_without_sandbox_requires_opt_in() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut ctx = crate::cmake::tests::context(temp.path());
+        let program = Path::new("tool");
+        assert!(matches!(
+            step_command(&ctx, program, BTreeMap::new()),
+            Err(Error::SandboxUnavailable)
+        ));
+        ctx.allow_unsandboxed = true;
+        assert_eq!(
+            step_command(&ctx, program, BTreeMap::new())
+                .unwrap()
+                .get_program(),
+            program.as_os_str()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bubblewrap_step_blocks_host_tcp_and_protects_source() {
+        use std::net::{TcpListener, TcpStream};
+
+        let temp = tempfile::tempdir().unwrap();
+        let mut ctx = crate::cmake::tests::context(temp.path());
+        ctx.env = boba_toolchain::ProbeEnv::from_process();
+        ctx.env
+            .vars
+            .insert("BOBA_TEST_AMBIENT".into(), "not-declared".into());
+        ctx.dependency_prefixes.clear();
+        ctx.toolchain.cc = "/usr/bin/cc".into();
+        ctx.toolchain.cxx = None;
+        for dir in [&ctx.source_dir, &ctx.build_dir, &ctx.install_dir] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let step = |program: &str, args: &[&str]| Step {
+            program: program.into(),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
+            env: [("DECLARED".into(), "allowed".into())].into(),
+            cfg: None,
+        };
+        if ctx.env.find_program(Path::new("bwrap")).is_none() {
+            eprintln!("skipping bubblewrap test: bwrap missing");
+            return;
+        }
+        run_step(
+            &ctx,
+            &step(
+                "/bin/sh",
+                &[
+                    "-ec",
+                    r#"
+            test "$DECLARED" = allowed
+            test -z "${BOBA_TEST_AMBIENT+x}"
+            if touch readonly; then exit 1; fi
+            touch "$BOBA_BUILD_DIR/build-output" "$BOBA_INSTALL_DIR/install-output"
+        "#,
+                ],
+            ),
+        )
+        .unwrap();
+        assert!(!ctx.source_dir.join("readonly").exists());
+        assert!(ctx.build_dir.join("build-output").is_file());
+        assert!(ctx.install_dir.join("install-output").is_file());
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let _client = TcpStream::connect(address).unwrap();
+        assert!(
+            run_step(
+                &ctx,
+                &step(
+                    "curl",
+                    &[
+                        "--noproxy",
+                        "*",
+                        "--connect-timeout",
+                        "1",
+                        "--max-time",
+                        "2",
+                        &format!("http://{address}"),
+                    ]
+                )
+            )
+            .is_err()
+        );
+        let log = fs::read_to_string(ctx.build_dir.join("boba-recipe.log")).unwrap();
+        assert!(log.contains("Failed to connect"), "{log}");
+        assert!(matches!(
+            run_step(&ctx, &step("/bin/sh", &["-ec", "ln -s /usr/bin/true \"$BOBA_BUILD_DIR/unsafe\""])),
+            Err(Error::Recipe(message)) if message.contains("non-regular output")
+        ));
+        eprintln!("bubblewrap denied host TCP and source writes; writable outputs worked");
     }
 
     #[test]

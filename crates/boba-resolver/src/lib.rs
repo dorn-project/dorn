@@ -57,11 +57,12 @@ pub struct ResolveRoot {
     pub targets: Vec<Target>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VersionPolicy {
     Newest,
     PreferLocked,
     Minimal,
+    PreferVersions(BTreeMap<PackageKey, BTreeSet<Version>>),
 }
 
 pub type Registries = BTreeMap<SourceId, Box<dyn Registry>>;
@@ -203,6 +204,14 @@ impl DependencyProvider for Provider<'_> {
         self.catalog.with_versions(key, |versions| {
             let allowed =
                 |version: &Version| range.contains(version) && versions.contains_key(version);
+            if let VersionPolicy::PreferVersions(preferred) = &self.req.policy {
+                if let Some(version) = preferred
+                    .get(key)
+                    .and_then(|versions| versions.iter().rev().find(|version| allowed(version)))
+                {
+                    return Some(version.clone());
+                }
+            }
             let locked = self.locked.get(key).filter(|version| allowed(version));
             if let Some(reused) = self.reused.get(key) {
                 if let Some(locked) = locked.filter(|version| reused.contains(*version)) {
@@ -380,7 +389,7 @@ impl Solver for PubGrubSolver {
         let mut packages: BTreeMap<_, _> = req
             .roots
             .iter()
-            .map(|root| (root.package.clone(), None))
+            .map(|root| (root.package.clone(), (None, None, None)))
             .collect();
         let mut edges = Edges::new();
         let mut feature_targets = BTreeMap::<PackageId, BTreeMap<String, Vec<Target>>>::new();
@@ -478,7 +487,10 @@ impl Solver for PubGrubSolver {
                     &selected,
                     index,
                 )?;
-                packages.insert(summary.id, Some(summary.checksum));
+                packages.insert(
+                    summary.id,
+                    (Some(summary.checksum), summary.sha256, summary.download_url),
+                );
             }
         }
 
@@ -507,13 +519,15 @@ impl Solver for PubGrubSolver {
                 .collect(),
             packages: packages
                 .into_iter()
-                .map(|(id, checksum)| LockedPackage {
+                .map(|(id, (checksum, sha256, download_url))| LockedPackage {
                     dependencies: dependencies.remove(&id).unwrap_or_default(),
                     features: feature_targets.remove(&id).unwrap_or_default(),
                     name: id.name,
                     version: id.version,
                     source: id.source,
                     checksum,
+                    sha256,
+                    download_url,
                 })
                 .collect(),
         })

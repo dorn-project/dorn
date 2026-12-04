@@ -529,9 +529,12 @@ pub struct DependencySpec {
 pub struct PackageSummary {
     pub id: PackageId,
     pub checksum: Digest,
+    pub sha256: Option<String>,
+    pub download_url: Option<String>,
     pub dependencies: Vec<DependencySpec>,
     pub features: BTreeMap<String, Vec<String>>,
     pub build: PackageBuild,
+    pub language: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]

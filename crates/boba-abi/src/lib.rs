@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use boba_core::{Arch, Digest, Env, Os, Target, Version};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -10,7 +11,7 @@ pub enum Error {
     Unimplemented(&'static str),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AbiProfile {
     pub target: Target,
     pub compiler: CompilerId,
@@ -21,13 +22,13 @@ pub struct AbiProfile {
     pub flags: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompilerId {
     pub family: CompilerFamily,
     pub version: Version,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum CompilerFamily {
     Gcc,
     Clang,
@@ -36,7 +37,7 @@ pub enum CompilerFamily {
     ClangCl,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum CxxStdlib {
     Libstdcxx,
     Libcxx,
@@ -44,7 +45,7 @@ pub enum CxxStdlib {
     None,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum CRuntime {
     Glibc { min: Version },
     Musl,
@@ -150,7 +151,36 @@ impl AbiProfile {
         Digest::of(text.as_bytes())
     }
 
-    /// Version 1 requires exact equality; directional checks (e.g. minimum glibc) are deferred.
+    /// Check whether this consumer can use the provided artifact ABI.
+    pub fn compatible_with(&self, provided: &Self) -> bool {
+        self.compatible_for_language(provided, false)
+    }
+
+    pub fn compatible_for_language(&self, provided: &Self, c_only: bool) -> bool {
+        let runtime = match (&self.c_runtime, &provided.c_runtime) {
+            (CRuntime::Darwin { min_os: consumer }, CRuntime::Darwin { min_os: artifact }) => {
+                artifact <= consumer
+            }
+            (consumer, artifact) => consumer == artifact,
+        };
+        self.target == provided.target
+            && self.compiler == provided.compiler
+            && self.build_profile == provided.build_profile
+            && runtime
+            && (c_only
+                || (self.cxx_stdlib == provided.cxx_stdlib
+                    && self.cxx_standard == provided.cxx_standard))
+            && self
+                .flags
+                .iter()
+                .filter(|(key, _)| !c_only || key.as_str() != "_GLIBCXX_USE_CXX11_ABI")
+                .eq(provided
+                    .flags
+                    .iter()
+                    .filter(|(key, _)| !c_only || key.as_str() != "_GLIBCXX_USE_CXX11_ABI"))
+    }
+
+    /// Exact compatibility for callers comparing full ABI identities.
     pub fn check(&self, provided: &Self) -> Compatibility {
         let mismatches = [
             ("target", self.target != provided.target),
@@ -177,6 +207,24 @@ impl AbiProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn c_only_ignores_cxx_abi_but_not_c_runtime_or_other_flags() {
+        let consumer = profile();
+        let mut artifact = consumer.clone();
+        artifact.cxx_stdlib = CxxStdlib::Libcxx;
+        artifact.cxx_standard = Some("c++23".into());
+        artifact
+            .flags
+            .insert("_GLIBCXX_USE_CXX11_ABI".into(), "0".into());
+        assert!(!consumer.compatible_with(&artifact));
+        assert!(consumer.compatible_for_language(&artifact, true));
+        artifact.flags.insert("other".into(), "1".into());
+        assert!(!consumer.compatible_for_language(&artifact, true));
+        artifact = consumer.clone();
+        artifact.c_runtime = CRuntime::Musl;
+        assert!(!consumer.compatible_for_language(&artifact, true));
+    }
 
     fn profile() -> AbiProfile {
         AbiProfile {

@@ -34,9 +34,12 @@ fn add(
                     version: version(v),
                 },
                 checksum: Digest::of(b""),
+                sha256: None,
+                download_url: None,
                 dependencies,
                 features: BTreeMap::new(),
                 build: Default::default(),
+                language: None,
             },
             Vec::new(),
         )
@@ -87,6 +90,8 @@ fn unifies_features_by_target_and_backtracks_when_a_version_lacks_one() {
                     source: source.clone(),
                 },
                 checksum: Digest::of(b""),
+                sha256: None,
+                download_url: None,
                 dependencies: vec![optional],
                 features: BTreeMap::from([
                     ("default".into(), vec!["plain".into()]),
@@ -94,6 +99,7 @@ fn unifies_features_by_target_and_backtracks_when_a_version_lacks_one() {
                     ("extra".into(), vec!["plain".into(), "dep:leaf".into()]),
                 ]),
                 build: Default::default(),
+                language: None,
             },
             Vec::new(),
         )
@@ -174,7 +180,7 @@ fn solves_cross_registry_diamond_and_respects_version_policies() {
     }
     let mut registries = Registries::new();
     registries.insert(base, Box::new(main));
-    registries.insert(leaf.source, Box::new(foreign));
+    registries.insert(leaf.source.clone(), Box::new(foreign));
     let mut req = request(vec![dep("top", "*")]);
     let solver: &dyn Solver = &PubGrubSolver;
     let lock = solver.solve(&req, &registries).unwrap();
@@ -204,6 +210,18 @@ fn solves_cross_registry_diamond_and_respects_version_policies() {
             .to_string()
             .unwrap(),
         lock.to_string().unwrap()
+    );
+    req.policy = VersionPolicy::PreferVersions(
+        [(
+            dep_key(&leaf),
+            [version("1.0.0"), version("1.1.0"), version("9.0.0")].into(),
+        )]
+        .into(),
+    );
+    let lock = solver.solve(&req, &registries).unwrap();
+    assert_eq!(
+        graph_version(&lock, &req.roots[0].targets[0], "leaf"),
+        Some(version("1.1.0"))
     );
 }
 

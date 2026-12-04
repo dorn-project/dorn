@@ -7,7 +7,7 @@ use std::{
 
 use boba_abi::AbiProfile;
 use boba_cache::{ArtifactManifest, BinaryCache, BuildKey, LocalBinaryCache};
-use boba_core::{Digest, PackageId};
+use boba_core::{Digest, PackageId, Target};
 use boba_planner::{Action, Plan};
 use boba_toolchain::{ProbeEnv, Toolchain};
 
@@ -23,9 +23,12 @@ pub struct ExecutionContext<'a> {
     pub abi: &'a AbiProfile,
     pub env: &'a ProbeEnv,
     pub jobs: usize,
+    pub allow_unsandboxed: bool,
 }
 
 pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
+    let host = Target::host();
+    crate::cross_arch(&host, &ctx.toolchain.target)?;
     let build_root = std::path::absolute(ctx.build_root)?;
     let staging = std::path::absolute(ctx.staging_root)?;
     fs::create_dir_all(&staging)?;
@@ -80,12 +83,14 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
             build_dir,
             install_dir,
             toolchain: ctx.toolchain.clone(),
+            host: host.clone(),
             abi: ctx.abi.clone(),
             profile: unit.config.profile.clone(),
             options: unit.config.options.clone(),
             dependency_prefixes: prefixes,
             env: ctx.env.clone(),
             jobs: ctx.jobs,
+            allow_unsandboxed: ctx.allow_unsandboxed,
         };
         let backend = ctx
             .backends
@@ -98,6 +103,7 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
         let mut manifest = ArtifactManifest::capture(ctx.cache.cas, &context.install_dir)?;
         manifest.non_hermetic = non_hermetic;
         ctx.cache.store(&unit.key, &manifest)?;
+        ctx.cache.record_abi(&unit.key_input, ctx.abi)?;
     }
     Ok(())
 }

@@ -1,8 +1,4 @@
 //! Plans build and fetch actions for a locked target. Does not resolve versions or execute actions.
-//!
-//! Future joint optimization of versions, ABI, configurations, compile cost, and cache reuse can
-//! implement a resolver Solver here, using Planner and CostModel to score candidate locks.
-//! The resolver must not depend on this crate; this crate may depend on the resolver later.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,6 +50,7 @@ pub struct PlannedUnit {
     pub key: BuildKey,
     pub action: Action,
     pub deps: Vec<usize>,
+    pub key_input: BuildKeyInput,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -62,15 +59,17 @@ pub struct Plan {
     pub units: Vec<PlannedUnit>,
 }
 
-/// Cost has no intrinsic order; an optimizer must document its lexicographic or weighted rule.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Lower is better; fields are compared in declaration order.
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Cost {
-    pub build_seconds: f64,
-    pub download_bytes: u64,
+    pub cache_misses: usize,
+    pub compile_cost: u64,
+    pub abi_relaxations: usize,
+    pub keys: Vec<BuildKey>,
 }
 
 pub trait CostModel {
-    fn estimate(&self, unit: &PlannedUnit, cache_hit: bool) -> Cost;
+    fn compile_cost(&self, unit: &PlannedUnit) -> u64;
 }
 
 pub trait Planner {
@@ -83,6 +82,43 @@ pub trait Planner {
 }
 
 pub struct GreedyPlanner;
+
+pub struct JointPlanner;
+
+impl JointPlanner {
+    pub fn choose<'a>(
+        &self,
+        candidates: impl IntoIterator<Item = PlanRequest<'a>>,
+        cache: &dyn BinaryCache,
+        model: &dyn CostModel,
+    ) -> Result<Option<&'a Lockfile>, Error> {
+        let mut best = None;
+        for request in candidates {
+            let plan = GreedyPlanner.plan(&request, cache, model)?;
+            let mut cost = Cost::default();
+            for unit in &plan.units {
+                match unit.action {
+                    Action::BuildFromSource { .. } => {
+                        cost.cache_misses += 1;
+                        cost.compile_cost =
+                            cost.compile_cost.saturating_add(model.compile_cost(unit));
+                    }
+                    Action::FetchBinary { key } if key != BuildKey::compute(&unit.key_input) => {
+                        cost.abi_relaxations += 1;
+                    }
+                    Action::FetchBinary { .. } => {}
+                }
+                cost.keys.push(unit.key);
+            }
+            cost.keys.sort_unstable();
+            let rank = (cost, request.lock.to_string()?);
+            if best.as_ref().is_none_or(|(current, _)| rank < *current) {
+                best = Some((rank, request.lock));
+            }
+        }
+        Ok(best.map(|(_, lock)| lock))
+    }
+}
 
 impl Planner for GreedyPlanner {
     fn plan(
@@ -171,7 +207,7 @@ impl Planner for GreedyPlanner {
                 })
                 .collect();
             options.insert("profile".into(), config.profile.clone());
-            let key = BuildKey::compute(&BuildKeyInput {
+            let key_input = BuildKeyInput {
                 package: package.clone(),
                 source_checksum: locked
                     .checksum
@@ -179,12 +215,24 @@ impl Planner for GreedyPlanner {
                 abi_fingerprint,
                 options,
                 dependency_keys: deps.iter().map(|&dep| units[dep].key).collect(),
-            });
-            let action = if cache.lookup(&key)?.is_some() {
-                Action::FetchBinary { key }
-            } else {
-                Action::BuildFromSource { key }
             };
+            let exact = BuildKey::compute(&key_input);
+            let hit = if cache.lookup(&exact)?.is_some() {
+                Some(exact)
+            } else {
+                cache.compatible_key(
+                    &key_input,
+                    &req.abi,
+                    config
+                        .options
+                        .get("boba.language")
+                        .is_some_and(|value| value == "c"),
+                )?
+            };
+            let key = hit.unwrap_or(exact);
+            let action = hit.map_or(Action::BuildFromSource { key }, |key| Action::FetchBinary {
+                key,
+            });
             unit_index[index] = Some(units.len());
             units.push(PlannedUnit {
                 package,
@@ -192,6 +240,7 @@ impl Planner for GreedyPlanner {
                 key,
                 action,
                 deps,
+                key_input,
             });
         }
         Ok(Plan {

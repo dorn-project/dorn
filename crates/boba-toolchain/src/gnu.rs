@@ -86,7 +86,7 @@ pub(crate) fn identify_with(
             .ok()
             .and_then(|macros| darwin_runtime(&macros))
     } else {
-        runtime(&target, host, env, runner)
+        runtime(compiler, &target, host, env, runner)
     };
     let cxx_stdlib = if compiler_id.family == CompilerFamily::Clang {
         env.var("CXXFLAGS")
@@ -128,7 +128,13 @@ fn darwin_runtime(macros: &str) -> Option<CRuntime> {
     })
 }
 
-fn runtime(target: &Target, host: &Target, env: &ProbeEnv, runner: &Runner) -> Option<CRuntime> {
+fn runtime(
+    compiler: &Path,
+    target: &Target,
+    host: &Target,
+    env: &ProbeEnv,
+    runner: &Runner,
+) -> Option<CRuntime> {
     match (&target.os, &target.env) {
         (Os::Linux, Env::Musl) => Some(CRuntime::Musl),
         (Os::Linux, Env::Gnu) if target == host => {
@@ -137,6 +143,25 @@ fn runtime(target: &Target, host: &Target, env: &ProbeEnv, runner: &Runner) -> O
             let version = info.trim().strip_prefix("glibc ")?;
             Some(CRuntime::Glibc {
                 min: numeric_version(version)?,
+            })
+        }
+        (Os::Linux, Env::Gnu) => {
+            let macros = runner(
+                compiler,
+                &["-dM", "-E", "-include", "features.h", "-x", "c", "-"],
+                env,
+            )
+            .ok()?;
+            let number = |name| {
+                macros
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("#define ")?.split_once(' '))
+                    .find_map(|(key, value)| {
+                        (key == name).then(|| value.trim().parse().ok()).flatten()
+                    })
+            };
+            Some(CRuntime::Glibc {
+                min: Version::new(number("__GLIBC__")?, number("__GLIBC_MINOR__")?, 0),
             })
         }
         _ => None,
@@ -314,13 +339,16 @@ fn discover(
                     } else {
                         name
                     };
-                    let versioned = name
-                        .strip_prefix(driver)
-                        .and_then(|tail| tail.strip_prefix('-'))
-                        .is_some_and(|tail| {
+                    let stem = name
+                        .rsplit_once('-')
+                        .filter(|(_, tail)| {
                             !tail.is_empty() && tail.bytes().all(|ch| ch.is_ascii_digit())
-                        });
-                    (name == driver || versioned)
+                        })
+                        .map_or(name, |(stem, _)| stem);
+                    let matched = stem == driver
+                        || (family == CompilerFamily::Gcc
+                            && stem.strip_suffix("-gcc").and_then(target).is_some());
+                    matched
                         .then(|| absolute(entry.path()))
                         .flatten()
                         .filter(|path| executable(path))
@@ -397,6 +425,10 @@ pub(crate) mod tests {
                 );
                 Ok("glibc 2.35\n".into())
             }
+            ["-dM", "-E", "-include", "features.h", "-x", "c", "-"] => {
+                assert_eq!(program.file_stem().unwrap(), "x86_64-linux-gnu-gcc-13");
+                Ok("#define __GLIBC__ 2\n#define __GLIBC_MINOR__ 31\n".into())
+            }
             _ => panic!("unexpected probe {args:?}"),
         };
         let native = "x86_64-linux-gnu".parse().unwrap();
@@ -422,7 +454,9 @@ pub(crate) mod tests {
                 .unwrap()
                 .unwrap()
                 .runtime,
-            None
+            Some(CRuntime::Glibc {
+                min: Version::new(2, 31, 0)
+            })
         );
     }
 
@@ -498,6 +532,9 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let gcc = executable_fixture(dir.path(), "gcc");
         let versioned = executable_fixture(dir.path(), "gcc-13");
+        let cross = executable_fixture(dir.path(), "aarch64-linux-gnu-gcc");
+        let cross_versioned = executable_fixture(dir.path(), "aarch64-linux-gnu-gcc-13");
+        executable_fixture(dir.path(), "unrelated-gcc");
         executable_fixture(dir.path(), "gcc-ar");
         executable_fixture(dir.path(), "clang-19");
         #[cfg(unix)]
@@ -513,14 +550,18 @@ pub(crate) mod tests {
                 &|_, args, _| match args {
                     ["--version"] => Ok("gcc 13.1.0".into()),
                     ["-dumpmachine"] => Ok("aarch64-linux-gnu".into()),
+                    ["-dM", "-E", "-include", "features.h", "-x", "c", "-"] => {
+                        Err(io::Error::other("sysroot has no features.h"))
+                    }
                     _ => panic!("unexpected probe {args:?}"),
                 },
-                &Target::host(),
+                &"x86_64-linux-gnu".parse().unwrap(),
             )
         };
         let found = discover(&env, "gcc", CompilerFamily::Gcc, identify).unwrap();
-        let mut expected = [gcc, versioned];
+        let mut expected = [gcc, versioned, cross, cross_versioned];
         expected.sort();
+        assert!(found.iter().all(|tc| tc.runtime.is_none()));
         assert_eq!(
             found.into_iter().map(|tc| tc.cc).collect::<Vec<_>>(),
             expected

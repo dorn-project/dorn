@@ -25,9 +25,12 @@ fn memory_registry_fetch_uses_full_identity_and_stores_verified_bytes() {
             PackageSummary {
                 id: id.clone(),
                 checksum,
+                sha256: None,
+                download_url: None,
                 dependencies: Vec::new(),
                 features: BTreeMap::new(),
                 build: Default::default(),
+                language: None,
             },
             bytes.to_vec(),
         )

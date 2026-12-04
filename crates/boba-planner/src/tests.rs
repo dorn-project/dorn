@@ -28,8 +28,8 @@ impl BinaryCache for Cache {
 }
 
 impl CostModel for Cache {
-    fn estimate(&self, _: &PlannedUnit, _: bool) -> Cost {
-        unreachable!()
+    fn compile_cost(&self, _: &PlannedUnit) -> u64 {
+        1
     }
 }
 
@@ -48,12 +48,16 @@ fn fixture() -> (Lockfile, AbiProfile) {
         version: version.clone(),
         source: registry.clone(),
         checksum: Some(Digest::of(name.as_bytes())),
+        sha256: None,
+        download_url: None,
         features: BTreeMap::new(),
         dependencies,
     };
     let root = LockedPackage {
         source: SourceId::path(".").unwrap(),
         checksum: None,
+        sha256: None,
+        download_url: None,
         ..package("consumer", vec![dependency("alpha")])
     };
     let lock = Lockfile {
@@ -93,6 +97,39 @@ fn request<'a>(lock: &'a Lockfile, abi: &AbiProfile) -> PlanRequest<'a> {
         target: abi.target.clone(),
         configs: BTreeMap::new(),
     }
+}
+
+#[test]
+fn joint_planner_prefers_hits_and_breaks_ties_independently_of_input_order() {
+    let (lock, abi) = fixture();
+    let mut alternative = lock.clone();
+    alternative.packages[2].checksum = Some(Digest::of(b"new archive"));
+    let (first, second) = (request(&lock, &abi), request(&alternative, &abi));
+    let mut cache = Cache::default();
+    let plan = GreedyPlanner.plan(&second, &cache, &cache).unwrap();
+    cache.entries.insert(plan.units[0].key);
+    assert_eq!(
+        JointPlanner
+            .choose([first, second], &cache, &cache)
+            .unwrap(),
+        Some(&alternative)
+    );
+    cache.entries.clear();
+    let choose = |a, b| {
+        JointPlanner
+            .choose([request(a, &abi), request(b, &abi)], &cache, &cache)
+            .unwrap()
+    };
+    assert_eq!(choose(&lock, &alternative), choose(&alternative, &lock));
+    assert_eq!(JointPlanner.choose([], &cache, &cache).unwrap(), None);
+    let broken = Cache {
+        fail: true,
+        ..Cache::default()
+    };
+    assert!(matches!(
+        JointPlanner.choose([request(&lock, &abi)], &broken, &cache),
+        Err(Error::Cache(boba_cache::Error::Schema(0)))
+    ));
 }
 
 #[test]
@@ -208,4 +245,67 @@ fn resolved_features_change_build_keys_and_backend_config() {
     assert_eq!(after.units[0].config.options["feature.fast-mode"], "ON");
     assert_ne!(before.units[0].key, after.units[0].key);
     assert_ne!(before.units[1].key, after.units[1].key);
+}
+
+#[test]
+fn planner_uses_highest_compatible_darwin_minimum_but_prefers_exact() {
+    use boba_cache::LocalBinaryCache;
+    let (mut lock, mut abi) = fixture();
+    let target = "aarch64-macos".parse::<Target>().unwrap();
+    lock.targets = vec![target.clone()];
+    lock.roots[0].targets = vec![target.clone()];
+    abi.target = target;
+    abi.compiler.family = CompilerFamily::AppleClang;
+    abi.cxx_stdlib = CxxStdlib::Libcxx;
+    abi.c_runtime = CRuntime::Darwin {
+        min_os: Version::new(14, 0, 0),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let cas = boba_cas::LocalCas::open(dir.path().join("cas")).unwrap();
+    let cache = LocalBinaryCache {
+        root: dir.path().join("cache"),
+        cas: &cas,
+    };
+    let req = request(&lock, &abi);
+    let costs = Cache::default();
+    assert!(cache.cached_versions().unwrap().is_empty());
+    let plan = GreedyPlanner.plan(&req, &cache, &costs).unwrap();
+    let original = &plan.units[0];
+    let mut keys = Vec::new();
+    for min in [12, 15, 13] {
+        let mut provided = abi.clone();
+        provided.c_runtime = CRuntime::Darwin {
+            min_os: Version::new(min, 0, 0),
+        };
+        let input = BuildKeyInput {
+            abi_fingerprint: provided.fingerprint(),
+            ..original.key_input.clone()
+        };
+        let key = BuildKey::compute(&input);
+        cache.store(&key, &ArtifactManifest::default()).unwrap();
+        cache.record_abi(&input, &provided).unwrap();
+        keys.push(key);
+    }
+    let relaxed = GreedyPlanner.plan(&req, &cache, &costs).unwrap();
+    assert_eq!(
+        cache.cached_versions().unwrap(),
+        [(
+            original.package.key(),
+            [original.package.version.clone()].into()
+        )]
+        .into()
+    );
+    assert_eq!(
+        relaxed.units[0].action,
+        Action::FetchBinary { key: keys[2] }
+    );
+    assert_eq!(relaxed.units[1].key_input.dependency_keys, [keys[2]]);
+    cache
+        .store(&original.key, &ArtifactManifest::default())
+        .unwrap();
+    let exact = GreedyPlanner.plan(&req, &cache, &costs).unwrap();
+    assert_eq!(
+        exact.units[0].action,
+        Action::FetchBinary { key: original.key }
+    );
 }

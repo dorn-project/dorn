@@ -11,4 +11,5 @@ workspace = true
 
 [dependencies]
 boba-core.workspace = true
+serde.workspace = true
 thiserror.workspace = true

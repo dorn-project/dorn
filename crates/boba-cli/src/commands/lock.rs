@@ -6,9 +6,12 @@ use std::{
     path::Path,
 };
 
-use boba_core::{PackageId, RegistryProtocol, SourceId};
+use boba_cache::LocalBinaryCache;
+use boba_cas::LocalCas;
+use boba_core::{PackageId, RegistryProtocol, SourceId, Target};
 use boba_lockfile::Lockfile;
 use boba_manifest::{Manifest, Workspace};
+use boba_planner::{JointPlanner, PlanRequest};
 use boba_registry::{LocalRegistry, SparseHttpRegistry};
 use boba_resolver::{
     PubGrubSolver, Registries, ResolveRequest, ResolveRoot, Solver, VersionPolicy,
@@ -16,11 +19,14 @@ use boba_resolver::{
 
 use crate::{Error, paths::CachePaths};
 
+use super::build::{UnitCompileCost, build_config, toolchain};
+
 pub(crate) fn run(
     manifest_path: &Path,
     locked: bool,
     paths: Option<&CachePaths>,
     offline: bool,
+    prefer_cached: Option<&Target>,
 ) -> Result<(), Error> {
     let dir = project_dir(manifest_path);
     let lock_path = dir.join("boba.lock");
@@ -38,18 +44,31 @@ pub(crate) fn run(
         Err(boba_lockfile::Error::UnsupportedVersion(2)) => None,
         result => result?,
     };
-    let Project { registries, roots } = load_project(manifest_path, paths, offline)?;
+    let Project {
+        registries, roots, ..
+    } = load_project(manifest_path, paths, offline)?;
     let policy = if old_lock.is_some() {
         VersionPolicy::PreferLocked
     } else {
         VersionPolicy::Newest
     };
-    let request = ResolveRequest {
+    let mut request = ResolveRequest {
         roots,
         locked: old_lock,
         policy,
     };
-    let updated = PubGrubSolver.solve(&request, &registries)?.to_string()?;
+    let updated = if let Some(target) = prefer_cached {
+        request.policy = VersionPolicy::Newest;
+        prefer_cached_lock(
+            request,
+            &registries,
+            paths.ok_or(Error::MissingCache)?,
+            target,
+        )?
+    } else {
+        PubGrubSolver.solve(&request, &registries)?
+    }
+    .to_string()?;
     if previous.as_deref() == Some(&updated) {
         return Ok(());
     }
@@ -63,6 +82,79 @@ pub(crate) fn run(
     temp.persist(&lock_path)
         .map_err(|error| io_error("replace", error.error))?;
     Ok(())
+}
+
+fn prefer_cached_lock(
+    mut request: ResolveRequest,
+    registries: &Registries,
+    paths: &CachePaths,
+    target: &Target,
+) -> Result<Lockfile, Error> {
+    let newest = PubGrubSolver.solve(&request, registries)?;
+    newest.graph_for(target)?;
+    let cas = LocalCas::open(&paths.cas)?;
+    let _lock = cas.lock(false)?;
+    let cache = LocalBinaryCache {
+        root: paths.binary_cache.clone(),
+        cas: &cas,
+    };
+    let versions = cache
+        .cached_versions()
+        .map_err(boba_planner::Error::from)
+        .map_err(Box::new)?;
+    if versions.is_empty() {
+        return Ok(newest);
+    }
+    request.policy = VersionPolicy::PreferVersions(versions);
+    let cached = PubGrubSolver.solve(&request, registries)?;
+    if cached == newest {
+        return Ok(newest);
+    }
+    let toolchain = toolchain(&boba_toolchain::ProbeEnv::from_process(), target)?;
+    let abi = toolchain.abi_profile("release", None)?;
+    let candidates = [&newest, &cached]
+        .into_iter()
+        .map(|lock| {
+            let mut configs = BTreeMap::new();
+            for locked in lock.graph_for(target)?.packages {
+                if lock.roots.iter().any(|root| root.source == locked.source) {
+                    continue;
+                }
+                let package = PackageId {
+                    source: locked.source.clone(),
+                    name: locked.name.clone(),
+                    version: locked.version.clone(),
+                };
+                let registry = registries
+                    .get(&package.source)
+                    .ok_or_else(|| boba_resolver::Error::MissingRegistry(package.source.clone()))?;
+                let summary = registry.package(&package)?;
+                if Some(summary.checksum) != locked.checksum {
+                    return Err(boba_registry::Error::Checksum {
+                        expected: locked
+                            .checksum
+                            .ok_or_else(|| Error::MissingSourceChecksum(package.clone()))?,
+                        actual: summary.checksum,
+                    }
+                    .into());
+                }
+                configs.insert(
+                    package.key(),
+                    vec![build_config(summary, &toolchain, "release")],
+                );
+            }
+            Ok(PlanRequest {
+                lock,
+                target: target.clone(),
+                abi: abi.clone(),
+                configs,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let best = JointPlanner
+        .choose(candidates, &cache, &UnitCompileCost)
+        .map_err(Box::new)?;
+    Ok(best.cloned().unwrap_or(newest))
 }
 
 pub(super) fn project_dir(manifest_path: &Path) -> &Path {
@@ -109,6 +201,7 @@ pub(crate) fn workspace_manifest(manifest: &Path) -> std::path::PathBuf {
 
 pub(super) struct Project {
     pub registries: Registries,
+    pub cache: Option<boba_manifest::Cache>,
     roots: Vec<ResolveRoot>,
 }
 
@@ -138,9 +231,9 @@ pub(super) fn load_project(
                 SourceId::path(".")?,
                 (dir.to_path_buf(), Manifest::from_str(&input)?),
             );
-        } else if doc.len() != 1 {
+        } else if doc.keys().any(|key| key != "workspace" && key != "cache") {
             return Err(Error::RegistryConfig(
-                "virtual workspace manifests may only declare [workspace]".into(),
+                "virtual workspace manifests may only declare [workspace] and [cache]".into(),
             ));
         }
         let boundary = dir.canonicalize().map_err(|source| Error::Io {
@@ -229,7 +322,16 @@ pub(super) fn load_project(
     Ok(Project {
         registries: adapters,
         roots,
+        cache: cache_config(&doc)?,
     })
+}
+
+pub(super) fn cache_config(doc: &toml::Table) -> Result<Option<boba_manifest::Cache>, Error> {
+    doc.get("cache")
+        .cloned()
+        .map(toml::Value::try_into)
+        .transpose()
+        .map_err(|err| boba_manifest::Error::from(err).into())
 }
 
 fn registries(
