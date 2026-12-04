@@ -543,6 +543,9 @@ fn meson_dylibs_load_from_the_installed_prefix() {
             concat!(
                 "project('probe', 'c', 'objc', 'objcpp', default_options: ['c_args=-DBOBA_PROJECT_DEFAULT=42', 'objc_link_args=-Wl,-dead_strip'])\n",
                 "message('Boba Meson host CPU: ' + host_machine.cpu_family())\n",
+                "if meson.is_cross_build()\n",
+                "  assert(not dependency('boba-host-only', method: 'pkg-config', required: false).found(), 'host pkg-config paths leaked')\n",
+                "endif\n",
                 "assert(get_option('objc_link_args') == ['-Wl,-dead_strip'], 'project linker defaults lost')\n",
                 "base = library('base', 'base.c', install: true)\n",
                 "library('probe', 'probe.m', 'helper.mm', link_with: base, install: true)\n",
@@ -665,11 +668,25 @@ fixture = { url = "registry" }
     );
     #[cfg(target_arch = "aarch64")]
     {
+        use std::os::unix::fs::PermissionsExt;
+        let pkg_config = root.join("pkg-config");
+        fs::write(
+            &pkg_config,
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 1.0;;\n*) test -n \"${PKG_CONFIG_PATH-}${PKG_CONFIG_LIBDIR-default-search-path}\" && echo 1.0;;\nesac\n",
+        ).unwrap();
+        fs::set_permissions(pkg_config, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(root.to_path_buf())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
         let output = command_output(
             Command::new(env!("CARGO_BIN_EXE_boba"))
                 .current_dir(root)
                 .env_remove("CC")
                 .env_remove("CXX")
+                .env("PATH", path)
+                .env("PKG_CONFIG_PATH", "/opt/homebrew/share/pkgconfig")
                 .args(["--cache-dir", "cache", "--target", "x86_64-macos", "build"]),
         );
         let key = output
@@ -684,6 +701,10 @@ fixture = { url = "registry" }
             .path();
         let log = fs::read_to_string(build.join("build/boba-configure.log")).unwrap();
         assert!(log.contains("Boba Meson host CPU: x86_64"), "{log}");
+        assert!(
+            log.contains("Run-time dependency boba-host-only found: NO"),
+            "{log}"
+        );
         let arch = command_output(
             Command::new("lipo")
                 .arg("-archs")

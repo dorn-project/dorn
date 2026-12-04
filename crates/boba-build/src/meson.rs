@@ -63,8 +63,10 @@ impl BuildBackend for MesonBackend {
             if let Some(cxx) = &ctx.toolchain.cxx {
                 command.env("CXX", cxx);
             }
-            if linux_cross {
-                command.env_remove("PKG_CONFIG_PATH");
+            if cross.is_some() {
+                command
+                    .env_remove("PKG_CONFIG_PATH")
+                    .env("PKG_CONFIG_LIBDIR", "");
             }
             if let Some((_, min_os)) = darwin {
                 command.env("MACOSX_DEPLOYMENT_TARGET", min_os.to_string());
@@ -136,17 +138,21 @@ fn linux_cross_file(ctx: &BuildContext, arch: &str) -> io::Result<String> {
             writeln!(file, "{key} = {}", native_file_path(path)?).unwrap();
         }
     }
-    let pkg_dirs = ctx
+    let pkg_dirs = pkg_config_libdir(ctx)?;
+    write!(file,
+        "\n[properties]\nneeds_exe_wrapper = true\npkg_config_libdir = [{pkg_dirs}]\n\n[host_machine]\nsystem = 'linux'\ncpu_family = '{arch}'\ncpu = '{arch}'\nendian = 'little'\n"
+    ).unwrap();
+    Ok(file)
+}
+
+fn pkg_config_libdir(ctx: &BuildContext) -> io::Result<String> {
+    Ok(ctx
         .dependency_prefixes
         .iter()
         .flat_map(|p| [p.join("lib/pkgconfig"), p.join("share/pkgconfig")])
         .map(|path| native_file_path(&path))
         .collect::<io::Result<Vec<_>>>()?
-        .join(", ");
-    write!(file,
-        "\n[properties]\nneeds_exe_wrapper = true\npkg_config_libdir = [{pkg_dirs}]\n\n[host_machine]\nsystem = 'linux'\ncpu_family = '{arch}'\ncpu = '{arch}'\nendian = 'little'\n"
-    ).unwrap();
-    Ok(file)
+        .join(", "))
 }
 
 fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Result<(), Error> {
@@ -361,6 +367,7 @@ fn darwin_machine_file(
     }
     if cross {
         let cpu = if arch == "arm64" { "aarch64" } else { arch };
+        let pkg_dirs = pkg_config_libdir(ctx)?;
         if let Some(pkg_config) = ctx.env.find_program(Path::new("pkg-config")) {
             file.push_str(&format!(
                 "pkg-config = {}\n",
@@ -368,7 +375,7 @@ fn darwin_machine_file(
             ));
         }
         file.push_str(&format!(
-            "\n[host_machine]\nsystem = 'darwin'\ncpu_family = '{cpu}'\ncpu = '{cpu}'\nendian = 'little'\n\n[properties]\nneeds_exe_wrapper = true\n"
+            "\n[host_machine]\nsystem = 'darwin'\ncpu_family = '{cpu}'\ncpu = '{cpu}'\nendian = 'little'\n\n[properties]\nneeds_exe_wrapper = true\npkg_config_libdir = [{pkg_dirs}]\n"
         ));
     }
     Ok(file)
@@ -683,6 +690,7 @@ mod tests {
         let cross = darwin_machine_file(&ctx, "x86_64", &min_os, true).unwrap();
         assert!(cross.contains("[host_machine]\nsystem = 'darwin'\ncpu_family = 'x86_64'\ncpu = 'x86_64'\nendian = 'little'"));
         assert!(cross.contains("needs_exe_wrapper = true"));
+        assert!(cross.contains("pkg_config_libdir = ['prefix a/lib/pkgconfig', 'prefix a/share/pkgconfig', 'prefix b/lib/pkgconfig', 'prefix b/share/pkgconfig']"));
         let flags = "'-arch', 'x86_64', '-mmacosx-version-min=13.2.0', '-isysroot', '''/SDKs/It's''' + ' macOS.sdk'";
         for (language, compiler) in DARWIN_LANGUAGES.into_iter().zip([
             "'''/sdk path/it's''' + ' clang'",
@@ -695,6 +703,7 @@ mod tests {
         assert!(!cross.contains("[built-in options]"));
         let native = darwin_machine_file(&ctx, "x86_64", &min_os, false).unwrap();
         assert!(!native.contains("[host_machine]"));
+        assert!(!native.contains("pkg_config_libdir"));
         assert!(native.contains(&format!(
             "objc = ['''/sdk path/it's''' + ' clang', {flags},"
         )));
