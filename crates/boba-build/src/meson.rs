@@ -380,10 +380,38 @@ fn checked_darwin_flags(
     }
     .ok_or_else(|| invalid("expected a list of compiler arguments".into()))?;
     let mut remaining = flags.iter().map(String::as_str);
+    let mut validated = Vec::new();
     while let Some(flag) = remaining.next() {
         let (name, joined) = flag
             .split_once('=')
             .map_or((flag, None), |(name, value)| (name, Some(value)));
+        if matches!(name, "--target" | "-target") {
+            let triple = joined.or_else(|| remaining.next());
+            if !triple.is_some_and(|triple| matches_darwin_triple(triple, arch, min_os)) {
+                return Err(invalid(format!(
+                    "package argument {name} has value {triple:?}, but the toolchain selected {arch} macOS {min_os}"
+                )));
+            }
+            validated.push(flag.to_owned());
+            if let (None, Some(triple)) = (joined, triple) {
+                validated.push(triple.to_owned());
+            }
+            continue;
+        }
+        if name == "-mtargetos" {
+            if joined
+                .and_then(|os| os.strip_prefix("macos"))
+                .and_then(macos_version)
+                .as_ref()
+                != Some(min_os)
+            {
+                return Err(invalid(format!(
+                    "package argument {name} has value {joined:?}, but the toolchain selected macOS {min_os}"
+                )));
+            }
+            continue;
+        }
+        validated.push(flag.to_owned());
         let (actual, selected) = match name {
             "-arch" => (joined.or_else(|| remaining.next()), Some(OsStr::new(arch))),
             "-mmacosx-version-min" | "-mmacos-version-min" => {
@@ -404,6 +432,11 @@ fn checked_darwin_flags(
             }
             _ => continue,
         };
+        if joined.is_none() && matches!(name, "-arch" | "-isysroot" | "--sysroot") {
+            if let Some(value) = actual {
+                validated.push(value.to_owned());
+            }
+        }
         if let Some(selected) = selected {
             if actual.map(OsStr::new) != Some(selected) {
                 return Err(invalid(format!(
@@ -412,7 +445,24 @@ fn checked_darwin_flags(
             }
         }
     }
-    Ok(flags)
+    Ok(validated)
+}
+
+fn matches_darwin_triple(triple: &str, arch: &str, min_os: &Version) -> bool {
+    let Some((cpu, os)) = triple.split_once("-apple-") else {
+        return false;
+    };
+    if cpu != arch && !(cpu == "aarch64" && arch == "arm64") {
+        return false;
+    }
+    if os == "darwin" {
+        return true;
+    }
+    os.strip_prefix("macosx")
+        .or_else(|| os.strip_prefix("macos"))
+        .is_some_and(|version| {
+            version.is_empty() || macos_version(version).as_ref() == Some(min_os)
+        })
 }
 
 fn setup_args(ctx: &BuildContext, cross: bool) -> Result<Vec<OsString>, Error> {
@@ -523,6 +573,49 @@ mod tests {
                 sdk
             )
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn checks_explicit_darwin_targets_and_deployment_aliases() {
+        let min_os = Version::new(12, 3, 0);
+        for flag in [
+            "--target=x86_64-apple-macos12.3",
+            "-target arm64-apple-macos11.0",
+            "--target arm64-apple-ios12.3",
+            "-target=arm64-apple-macos12.3-simulator",
+            "-mtargetos=macos11.0",
+            "-mmacos-version-min=11.0",
+            "--target",
+        ] {
+            assert!(
+                matches!(
+                    checked_darwin_flags("meson.objc_link_args", flag, "arm64", &min_os, None),
+                    Err(Error::ConfigureOption { .. })
+                ),
+                "{flag}"
+            );
+        }
+        for flags in [
+            "--target=aarch64-apple-macos12.3",
+            "-target arm64-apple-macosx12.3.0",
+            "-mmacos-version-min=12.3",
+        ] {
+            assert_eq!(
+                checked_darwin_flags("meson.c_args", flags, "arm64", &min_os, None).unwrap(),
+                flags.split_whitespace().collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(
+            checked_darwin_flags(
+                "meson.c_args",
+                "-g -mtargetos=macos12.3",
+                "arm64",
+                &min_os,
+                None
+            )
+            .unwrap(),
+            ["-g"]
         );
     }
 
