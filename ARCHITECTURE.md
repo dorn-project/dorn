@@ -242,6 +242,9 @@ Only `boba-cas` writes under the CAS root; new objects are read-only and
 **Consequences:** `choose_strategy` defaults to Reflink or Copy and never selects Hardlink
 for `needs_relocation`. Hardlinks are opt-in and must remain read-only; users who can change
 permissions can still modify the shared inode. Relocation only patches reflinks or copies.
+On Windows, materialization attempts ReFS/Dev Drive block cloning via the safe
+`reflink-copy` API. A failed clone is discarded and retried as a private copy.
+The installer hashes the staged file before relocation or publication in either case.
 Receipts record installed digests for future verification and to limit uninstall to files
 that still match.
 Windows shared builds stage DLLs in `bin/` and import libraries in `lib/`.
@@ -293,7 +296,7 @@ flowchart TD
 | `boba-recipe` | Parse declarative build recipes and project target overrides | Run builds or steps | Recipe v1 parser and target projection |
 | `boba-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys, artifact capture, and local CAS-backed index |
 | `boba-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering, source staging, sequential executor, CMake, Meson, and recipe backends |
-| `boba-install` | Materialize artifacts into a prefix | Build or select versions | Verified copies and Linux reflinks, opt-in hardlinks, text relocation, receipts, verify, and uninstall |
+| `boba-install` | Materialize artifacts into a prefix | Build or select versions | Verified copies and Linux/ReFS reflinks, opt-in hardlinks, text relocation, receipts, verify, and uninstall |
 | `boba-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, fetch, build, install, uninstall, toolchain listing, host ABI display, and cache-path configuration |
 
 ## 5. Core data models

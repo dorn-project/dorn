@@ -51,7 +51,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only. Windows falls back to safe copies. |
 | [x] **I4** Reflink | install | I2 | Ubuntu | Verified Linux FICLONE via rustix with fallback to Copy. |
 | [ ] **I5** Reflink | install | I2 | macOS | Use clonefile; fall back to Copy by default. |
-| [ ] **I6** Reflink | install | I2 | Windows | ReFS block clone; fall back to Copy on unsupported volumes. |
+| [x] **I6** Reflink | install | I2 | Windows | ReFS/Dev Drive block clone via `reflink-copy`, with verified Copy fallback. NTFS fallback verified; ReFS execution unverified. |
 | [x] **I7** ELF relocation | install | I2 | Ubuntu | Set origin-relative RUNPATH at build time; verify shared zlib consumer. |
 | [ ] **I8** Mach-O relocation | install | I2 | macOS | Rewrite install names/rpaths on private files; account for signing. |
 | [x] **I9** DLL placement | install, cli | I2 | Windows | Install DLLs in prefix `bin/` with a PATH hint; shared zlib consumer verified on x64. |
