@@ -7,7 +7,7 @@ use std::{
 };
 
 use boba_abi::CRuntime;
-use boba_core::Os;
+use boba_core::{Arch, Env, Os};
 
 use crate::{BuildBackend, BuildContext, Error};
 
@@ -111,6 +111,20 @@ fn configure_args(ctx: &BuildContext) -> Vec<OsString> {
             "Ninja".into(),
             define("CMAKE_MAKE_PROGRAM", ninja),
         ]);
+    } else if ctx.toolchain.target.os == Os::Windows
+        && ctx.toolchain.target.env == Env::Msvc
+        && ctx.env.vars.iter().all(|(name, value)| {
+            !name.eq_ignore_ascii_case("CMAKE_GENERATOR") || value.starts_with("Visual Studio ")
+        })
+    {
+        let platform = match ctx.toolchain.target.arch {
+            Arch::Aarch64 => Some("ARM64"),
+            Arch::X86_64 => Some("x64"),
+            Arch::Other(_) => None,
+        };
+        if let Some(platform) = platform {
+            args.extend(["-A".into(), platform.into()]);
+        }
     }
     args.extend(
         ctx.options
@@ -254,6 +268,27 @@ mod tests {
             CMakeBackend.configure(&ctx),
             Err(Error::ProgramNotFound("cmake"))
         ));
+    }
+
+    #[test]
+    fn uses_target_platform_for_the_visual_studio_generator() {
+        let mut ctx = context(Path::new("somewhere"));
+        for (target, platform) in [
+            ("aarch64-windows-msvc", "ARM64"),
+            ("x86_64-windows-msvc", "x64"),
+        ] {
+            ctx.toolchain.target = target.parse().unwrap();
+            assert!(
+                configure_args(&ctx)
+                    .windows(2)
+                    .any(|args| args == ["-A", platform]),
+                "{target} must configure for {platform}"
+            );
+        }
+        ctx.env
+            .vars
+            .insert("CMAKE_GENERATOR".into(), "NMake Makefiles".into());
+        assert!(!configure_args(&ctx).iter().any(|arg| arg == "-A"));
     }
 
     #[cfg(unix)]
