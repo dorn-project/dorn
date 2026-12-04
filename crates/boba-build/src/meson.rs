@@ -116,7 +116,7 @@ impl BuildBackend for MesonBackend {
             },
         )?;
         if ctx.toolchain.target.os == Os::Macos {
-            let canonical = ctx.install_dir.canonicalize()?.join("lib");
+            let canonical = ctx.install_dir.canonicalize()?;
             repair_install_names(ctx, &ctx.install_dir, &canonical)?;
         }
         Ok(())
@@ -156,7 +156,6 @@ fn pkg_config_libdir(ctx: &BuildContext) -> io::Result<String> {
 }
 
 fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Result<(), Error> {
-    let staged_lib = ctx.install_dir.join("lib");
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
@@ -203,13 +202,14 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
                 let old_path = Path::new(old);
                 let Ok(relative) = old_path
                     .strip_prefix(canonical)
-                    .or_else(|_| old_path.strip_prefix(&staged_lib))
+                    .or_else(|_| old_path.strip_prefix(&ctx.install_dir))
                 else {
                     continue;
                 };
-                let new = format!("@rpath/{}", relative.display());
+                let library = relative.strip_prefix("lib").ok();
                 match command {
                     "LC_ID_DYLIB" if !args.iter().any(|arg| arg == "-id") => {
+                        let new = format!("@rpath/{}", library.unwrap_or(relative).display());
                         args.extend(["-id".into(), new.into()]);
                     }
                     "LC_LOAD_DYLIB"
@@ -219,6 +219,16 @@ fn repair_install_names(ctx: &BuildContext, dir: &Path, canonical: &Path) -> Res
                     | "LC_LAZY_LOAD_DYLIB"
                         if changes.insert(old) =>
                     {
+                        let new = if let Some(library) = library {
+                            format!("@rpath/{}", library.display())
+                        } else {
+                            let depth = dir
+                                .strip_prefix(&ctx.install_dir)
+                                .map_err(io::Error::other)?
+                                .components()
+                                .count();
+                            format!("@loader_path/{}{}", "../".repeat(depth), relative.display())
+                        };
                         args.extend(["-change".into(), old.into(), new.into()]);
                     }
                     _ => {}

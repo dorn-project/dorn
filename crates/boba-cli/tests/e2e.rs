@@ -549,6 +549,8 @@ fn meson_dylibs_load_from_the_installed_prefix() {
                 "assert(get_option('objc_link_args') == ['-Wl,-dead_strip'], 'project linker defaults lost')\n",
                 "base = library('base', 'base.c', install: true)\n",
                 "library('probe', 'probe.m', 'helper.mm', link_with: base, install: true)\n",
+                "plugin = library('extra', 'extra.c', install: true, install_dir: 'plugins')\n",
+                "executable('boba-probe', 'main.c', link_with: [base, plugin], install: true)\n",
             ),
         ),
         (
@@ -562,6 +564,11 @@ fn meson_dylibs_load_from_the_installed_prefix() {
         (
             "probe/helper.mm",
             "#include <TargetConditionals.h>\nint helper() { return TARGET_CPU_X86_64; }\n",
+        ),
+        ("probe/extra.c", "int extra(void) { return 42; }\n"),
+        (
+            "probe/main.c",
+            "int base(void); int extra(void); int main(void) { return base() != 42 || extra() != 42; }\n",
         ),
     ] {
         let mut header = tar::Header::new_gnu();
@@ -623,6 +630,14 @@ fixture = { url = "registry" }
     let prefix = root.join(".boba/prefix");
     assert_dylib_paths(&prefix, "libbase.dylib");
     assert_dylib_paths(&prefix, "libprobe.dylib");
+    let plugin = prefix.join("plugins/libextra.dylib");
+    assert_macho_paths(&plugin);
+    let id = command_output(Command::new("otool").arg("-D").arg(&plugin));
+    assert_eq!(
+        id.lines().nth(1),
+        Some("@rpath/plugins/libextra.dylib"),
+        "{id}"
+    );
     let probe = prefix.join("lib/libprobe.dylib");
     let loads = command_output(Command::new("otool").arg("-L").arg(&probe));
     assert!(loads.contains("@rpath/libbase.dylib"), "{loads}");
@@ -714,6 +729,13 @@ fixture = { url = "registry" }
         println!("Boba Meson host CPU: x86_64; lipo -archs = {}", arch.trim());
     }
     fs::remove_dir_all(root.join("cache/build")).unwrap();
+    let executable = prefix.join("bin/boba-probe");
+    assert_macho_paths(&executable);
+    command_output(
+        Command::new(&executable)
+            .env_remove("DYLD_LIBRARY_PATH")
+            .env_remove("DYLD_FALLBACK_LIBRARY_PATH"),
+    );
     let output = command_output(
         Command::new(root.join("consumer"))
             .env_remove("DYLD_LIBRARY_PATH")

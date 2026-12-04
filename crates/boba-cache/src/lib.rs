@@ -168,6 +168,11 @@ mod tests {
         for (name, image, needs_relocation) in [
             ("clean", clean.clone(), false),
             ("id", mach(&[(LC_ID_DYLIB, "/stage/libx.dylib")]), true),
+            (
+                "plugin-id",
+                mach(&[(LC_ID_DYLIB, "/stage/plugins/libx.dylib")]),
+                true,
+            ),
             ("load", dirty.clone(), true),
             ("rpath", mach(&[(LC_RPATH, "/build/lib")]), true),
             (
