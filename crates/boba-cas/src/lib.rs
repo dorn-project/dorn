@@ -69,6 +69,10 @@ impl LocalCas {
             if !dry_run {
                 let path = self.path(&digest);
                 #[cfg(windows)]
+                #[allow(
+                    clippy::permissions_set_readonly_false,
+                    reason = "Windows requires clearing the read-only attribute before deleting"
+                )]
                 {
                     let original = metadata.permissions();
                     if original.readonly() {
