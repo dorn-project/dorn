@@ -182,6 +182,11 @@ fn target_overrides<'de, D: serde::Deserializer<'de>>(
 
 fn validate_paths<'a>(paths: impl IntoIterator<Item = &'a String>) -> Result<(), Error> {
     for path in paths {
+        if path == "." {
+            return Err(Error::Invalid(
+                "recipe paths must name a file or directory below the root".into(),
+            ));
+        }
         SourceId::path(path).map_err(|error| Error::Invalid(error.to_string()))?;
     }
     Ok(())

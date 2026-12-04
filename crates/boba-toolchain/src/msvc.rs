@@ -77,10 +77,14 @@ pub(super) fn run(
     if probe == NAME && exe.file_name().is_some_and(|name| name == "cl.exe") {
         command.env_remove("CL").env_remove("_CL_");
     }
-    let output = command.args(args).output().map_err(|err| Error::Probe {
-        probe,
-        message: format!("{}: {err}", exe.display()),
-    })?;
+    let output = command
+        .args(args)
+        .output()
+        .map_err(|source| Error::ProbeCommand {
+            program: exe.to_path_buf(),
+            arg: args.join(" "),
+            source,
+        })?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
         return Err(Error::Probe {
@@ -167,6 +171,8 @@ mod discovery {
                         os: Os::Windows,
                         env: Env::Msvc,
                     },
+                    runtime: None,
+                    cxx_stdlib: None,
                 },
                 vc_tools_version: vc_tools_version.clone(),
                 environment: environment(

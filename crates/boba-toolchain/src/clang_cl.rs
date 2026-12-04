@@ -72,6 +72,8 @@ mod discovery {
                 linker: sibling("lld-link.exe"),
                 archiver: sibling("llvm-lib.exe"),
                 target,
+                runtime: None,
+                cxx_stdlib: None,
             });
         }
         Ok(candidates)

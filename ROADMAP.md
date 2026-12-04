@@ -26,15 +26,15 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
 | [ ] **M1** Lock inputs | manifest, lockfile | F1 | Any | **Ready.** Integration fixtures for manifest targets, cfg forks, and deterministic v2 projection. |
-| [ ] **R1** PubGrub baseline | resolver | F1 | Any | **Ready.** Implement `Solver` with `MemoryRegistry` tests for all targets, lock preferences, minimal forks, and conflicts. |
-| [ ] **G1** Local registry | registry | F1 | Any | **Ready.** Fixture-backed adapter using expected CAS digests. |
-| [ ] **T1** Environment probe | toolchain | F1 | Any | **Ready.** Resolve CC/CXX; test native executable lookup. |
-| [ ] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | **Ready.** Implement `GccProbe` and `ClangProbe`; discover version and target. |
+| [x] **R1** PubGrub baseline | resolver | F1 | Any | Resolve all requested targets with version reuse, lock preferences, and conflict reports. |
+| [x] **G1** Local registry | registry | F1 | Any | Read the v1 local index and import archives using expected CAS digests. |
+| [x] **T1** Environment probe | toolchain | F1 | Any | Resolve CC/CXX names and paths using the probe environment. |
+| [x] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | Discover versioned drivers and compiler targets; CLI lists candidates. |
 | [ ] **T3** Apple clang | toolchain | F1 | macOS | **Ready.** Implement `AppleProbe` with xcrun and SDK discovery. |
 | [x] **T4** MSVC | toolchain | F1 | Windows | Discover VC tools via vswhere and derive a build environment. Native x64 host tested locally; ARM64 host covered by the `windows-11-arm` CI runner. |
 | [x] **T5** clang-cl | toolchain | F1 | Windows | Discover MSVC-compatible clang-cl and pair it with the matching MSVC environment. Native x64 host tested locally; ARM64 host covered by the `windows-11-arm` CI runner. |
-| [ ] **A1** ABI derivation | abi, toolchain | F1 | Any | **Ready.** Derive `AbiProfile`; cover glibc, CRT, and Darwin deployment targets. |
-| [ ] **P1** Cache root | cli | F1 | Any | **Ready.** Resolve XDG, Library/Caches, and Local AppData from injectable inputs. |
+| [x] **A1** ABI derivation | abi, toolchain | F1 | Any | Derive `AbiProfile` for known runtimes; test glibc, musl, CRT, and Darwin inputs. |
+| [x] **P1** Cache root | cli | F1 | Any | Compute platform roots and subpaths with CLI and environment overrides. |
 | [ ] **K1** Local cache | cache | F1 | Any | **Ready.** Implement `BinaryCache` index; test dependency-sensitive keys and atomic publication. |
 | [ ] **P2** Greedy planner | planner | F1 | Any | **Ready.** Project the graph, select default configs, compute dependency-ordered keys, and plan with a fake cache. |
 | [ ] **B1** CMake | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
@@ -56,7 +56,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **I8** Mach-O relocation | install | I2 | macOS | Rewrite install names/rpaths on private files; account for signing. |
 | [ ] **I9** DLL placement | install | I2 | Windows | Stage DLLs beside executables and detect conflicts without symlinks. |
 | [ ] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
-| [ ] **C1** Lock command | cli | G1, R1 | Any | Wire manifest and solver to safe lock replacement. |
+| [x] **C1** Lock command | cli | G1, R1 | Any | Resolve local registries; safely replace the universal lock or check it with `--locked`. |
 | [ ] **C2** Fetch command | cli | C1, P1 | Any | Project the selected target and fetch against locked digests. |
 | [ ] **C3** Build command | cli | A1, B4, C2, T1 | Any | Wire toolchain selection, planning, and execution; prove a native build and repeat cache hit. |
 | [ ] **C4** Install command | cli | C3, I2 | Any | Emit package-owned receipts; verify each OS as relocation tasks land. |

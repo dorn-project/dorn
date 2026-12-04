@@ -1,12 +1,22 @@
 //! Provides package metadata and imports source blobs into CAS. Does not resolve versions or unpack sources.
 
+mod local;
+
 use std::collections::BTreeMap;
 
 use boba_cas::LocalCas;
 use boba_core::{Digest, PackageId, PackageName, PackageSummary};
 
+pub use local::LocalRegistry;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("registry I/O: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid registry index: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("invalid registry index: {0}")]
+    Index(String),
     #[error("registry source for {0:?} was not found")]
     MissingSource(PackageId),
     #[error("source checksum mismatch: expected {expected}, got {actual}")]

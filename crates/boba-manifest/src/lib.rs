@@ -23,6 +23,7 @@ pub enum Error {
 pub struct Manifest {
     pub package: Package,
     pub registries: BTreeMap<String, SourceId>,
+    pub registry_indexes: BTreeMap<String, String>,
     pub dependencies: BTreeMap<PackageName, Dependency>,
     pub features: BTreeMap<String, Vec<String>>,
     pub target: BTreeMap<CfgExpr, TargetDependencies>,
@@ -49,6 +50,7 @@ struct ManifestData {
 struct RegistryData {
     protocol: String,
     url: String,
+    index: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,6 +132,7 @@ impl TryFrom<ManifestData> for Manifest {
             return Err("package.targets must cover at least one target".into());
         }
         let mut registries = BTreeMap::from([("default".into(), SourceId::default_registry())]);
+        let mut registry_indexes = BTreeMap::new();
         for (alias, registry) in data.registries {
             if alias == "default" {
                 return Err("registry alias 'default' is reserved".into());
@@ -143,6 +146,17 @@ impl TryFrom<ManifestData> for Manifest {
             let source = format!("registry+{}+{}", registry.protocol, registry.url)
                 .parse::<SourceId>()
                 .map_err(|error| format!("registry '{alias}': {error}"))?;
+            if let Some(index) = registry.index {
+                if index.starts_with("http://") || index.starts_with("https://") {
+                    format!("registry+boba+{index}")
+                        .parse::<SourceId>()
+                        .map_err(|error| format!("registry '{alias}' index: {error}"))?;
+                } else {
+                    SourceId::path(&index)
+                        .map_err(|error| format!("registry '{alias}' index: {error}"))?;
+                }
+                registry_indexes.insert(alias.clone(), index);
+            }
             registries.insert(alias, source);
         }
         let dependencies = resolve_dependencies(data.dependencies, &registries)?;
@@ -162,6 +176,7 @@ impl TryFrom<ManifestData> for Manifest {
         Ok(Self {
             package: data.package,
             registries,
+            registry_indexes,
             dependencies,
             features: data.features,
             target,
@@ -464,6 +479,7 @@ extra = { version = "2", registry = "ports" }
             "[registries]\ndefault = {protocol = 'boba', url = 'https://index.example/'}",
             "[registries]\nother = {protocol = 'custom', url = 'https://index.example/'}",
             "[registries]\nother = {protocol = 'boba', url = ''}",
+            "[registries]\nother = {protocol = 'boba', url = 'https://fixture.example/', index = '../outside'}",
             "[dependencies]\na = {registry = 'default'}",
             "[dependencies]\na = {version = '1', registry = 'unknown'}",
             "[dependencies]\na = {version = '1', registry = 'default', path = 'vendor/a'}",

@@ -59,9 +59,15 @@ impl TryFrom<String> for PackageName {
 
     fn try_from(name: String) -> Result<Self, Error> {
         if name.split('/').count() <= 4
-            && name
-                .split('/')
-                .all(|segment| segment.len() <= 64 && lower_ident(segment))
+            && name.split('/').all(|segment| {
+                segment.len() <= 64
+                    && lower_ident(segment)
+                    && !matches!(segment, "con" | "prn" | "aux" | "nul")
+                    && !matches!(
+                        segment.as_bytes(),
+                        [b'c', b'o', b'm', b'1'..=b'9'] | [b'l', b'p', b't', b'1'..=b'9']
+                    )
+            })
         {
             Ok(Self(name))
         } else {
@@ -150,6 +156,9 @@ impl SourceId {
 
     /// A host-independent, slash-separated path relative to the project.
     pub fn path(path: &str) -> Result<Self, Error> {
+        if path == "." {
+            return Ok(Self::Path(path.into()));
+        }
         if path.contains(['\\', ':'])
             || path.chars().any(char::is_control)
             || path
@@ -555,6 +564,12 @@ mod tests {
             "a//b",
             "a/0b",
             "a/b/c/d/e",
+            "con",
+            "a/prn",
+            "aux/a",
+            "a/nul/b",
+            "com1/a",
+            "a/lpt9",
         ] {
             assert!(invalid.parse::<PackageName>().is_err(), "{invalid:?}");
         }
@@ -569,6 +584,7 @@ mod tests {
             "registry+custom_v2+https://registry.example.org/+index",
             "git+https://example.org/repo#fragment#revision",
             "path+vendor/package with spaces",
+            "path+.",
         ] {
             assert_eq!(source.parse::<SourceId>().unwrap().to_string(), source);
         }

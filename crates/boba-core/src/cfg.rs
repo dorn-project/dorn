@@ -63,6 +63,37 @@ impl CfgExpr {
     pub fn eval(&self, target: &Target) -> bool {
         self.0.eval(target)
     }
+
+    /// Match any supplied target to the precision of the condition language.
+    pub fn for_targets(targets: &[Target]) -> Self {
+        Self(Expr::Any(
+            targets
+                .iter()
+                .map(|target| {
+                    Expr::All(
+                        TARGET_KEYS
+                            .iter()
+                            .filter(|(key, _)| *key != "target_family")
+                            .map(|(key, values)| {
+                                if let Some((value, _)) =
+                                    values.iter().find(|(_, matches)| matches(target))
+                                {
+                                    Expr::Predicate { key, value }
+                                } else {
+                                    Expr::Not(Box::new(Expr::Any(
+                                        values
+                                            .iter()
+                                            .map(|(value, _)| Expr::Predicate { key, value })
+                                            .collect(),
+                                    )))
+                                }
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+        ))
+    }
 }
 
 impl Expr {
