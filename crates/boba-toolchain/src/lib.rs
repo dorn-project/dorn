@@ -5,10 +5,15 @@ use std::{collections::BTreeMap, env, path::PathBuf};
 use boba_abi::CompilerId;
 use boba_core::Target;
 
+mod apple;
+pub use apple::{AppleProbe, AppleSdk};
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("unimplemented: {0}")]
     Unimplemented(&'static str),
+    #[error("Apple clang probe: {0}")]
+    Apple(&'static str),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -19,6 +24,7 @@ pub struct Toolchain {
     pub linker: Option<PathBuf>,
     pub archiver: Option<PathBuf>,
     pub target: Target,
+    pub apple_sdk: Option<AppleSdk>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -63,7 +69,6 @@ stub_probe!(EnvProbe, "env-vars (CC/CXX)");
 stub_probe!(GccProbe, "gcc");
 stub_probe!(ClangProbe, "clang");
 stub_probe!(MsvcProbe, "msvc (vswhere)");
-stub_probe!(AppleProbe, "apple (xcrun)");
 
 pub fn default_probes() -> Vec<Box<dyn ToolchainProbe>> {
     vec![
@@ -126,6 +131,7 @@ mod tests {
             linker: None,
             archiver: None,
             target: Target::host(),
+            apple_sdk: None,
         };
         let (found, errors) = detect_with(
             &env,
@@ -135,7 +141,7 @@ mod tests {
         assert!(matches!(errors.as_slice(), [Error::Unimplemented("gcc")]));
         let (found, errors) = detect(&env);
         assert!(found.is_empty());
-        assert_eq!(errors.len(), 5);
+        assert_eq!(errors.len(), 4);
         let (found, errors) = detect_with(&env, &[]);
         assert!(found.is_empty() && errors.is_empty());
     }

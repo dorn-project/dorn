@@ -30,7 +30,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **G1** Local registry | registry | F1 | Any | Read the v1 local index and import archives using expected CAS digests. |
 | [ ] **T1** Environment probe | toolchain | F1 | Any | **Ready.** Resolve CC/CXX; test native executable lookup. |
 | [ ] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | **Ready.** Implement `GccProbe` and `ClangProbe`; discover version and target. |
-| [ ] **T3** Apple clang | toolchain | F1 | macOS | **Ready.** Implement `AppleProbe` with xcrun and SDK discovery. |
+| [x] **T3** Apple clang | toolchain | F1 | macOS | `AppleProbe` discovers the macOS SDK and tools via xcrun. Native verification: macOS arm64. |
 | [ ] **T4** MSVC | toolchain | F1 | Windows | **Ready.** Implement `MsvcProbe` with vswhere and Visual Studio tool selection. |
 | [ ] **T5** clang-cl | toolchain | F1 | Windows | **Ready.** Add a dedicated probe for MSVC-compatible targets. |
 | [ ] **A1** ABI derivation | abi, toolchain | F1 | Any | **Ready.** Derive `AbiProfile`; cover glibc, CRT, and Darwin deployment targets. |
