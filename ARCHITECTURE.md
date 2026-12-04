@@ -224,7 +224,7 @@ flowchart TD
 | `boba-manifest` | Read project configuration | Select a target or resolve | Strict TOML parsing and dependency conversion with validated conditions |
 | `boba-lockfile` | Read/write resolution snapshots and project target graphs | Choose or fetch versions | Validated, deterministic v2 serialization and target projection |
 | `boba-abi` | Describe and compare binary ABI | Probe or build | Fingerprint and exact comparison |
-| `boba-toolchain` | Discover compiler candidates | Choose ABI or build | Environment snapshot, aggregation, and Apple clang discovery |
+| `boba-toolchain` | Discover compiler candidates and derive ABI profiles | Select toolchains or build | CC/CXX, GCC, upstream Clang, and Apple clang probes; MSVC stubbed |
 | `boba-cas` | Store and verify byte objects | Interpret sources or maintain indexes | Disk CAS and benchmarks |
 | `boba-registry` | Enumerate package versions and import source | Resolve or unpack sources | Memory and local v1 adapters; sparse HTTP stubbed |
 | `boba-resolver` | Turn dependency requirements into a lock | Plan ABI/build actions or install | Solver contract and universal PubGrub baseline |
@@ -233,7 +233,7 @@ flowchart TD
 | `boba-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys and artifact model; local index stubbed |
 | `boba-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering and benchmark; backends and executor not implemented |
 | `boba-install` | Materialize artifacts into a prefix | Build or select versions | Types and entry point; materialization stubbed |
-| `boba-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, and host ABI display work; other commands stubbed |
+| `boba-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, toolchain listing, host ABI display, and cache-path configuration |
 
 ## 5. Core data models
 
@@ -270,21 +270,22 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Resolver | `Solver::solve` takes a `ResolveRequest` (root ID, root dependencies, targets, prior lock, version policy) and a source-keyed `Registries` map; returns `Result<Lockfile, Error>`. | Per target, PubGrub constrains indexed versions with semver matching; conflicts include a target and derivation. Reuse earlier choices when possible, then apply version policy. Merged edges preserve matching declared cfgs or synthesize predicates for target subsets. Path and Git dependency adapters are not wired. |
 | Planner | `Planner::plan` takes the lock, target, ABI and allowed configs in `PlanRequest`, plus a `BinaryCache` and `CostModel`; returns a `Plan`. | `GreedyPlanner` is `Unimplemented`. Configs are keyed by `PackageKey`, first variant is default. `Cost` has no intrinsic ordering; future optimizers must document their scoring rule. |
 | Recipe | `Recipe::from_str` parses recipe v1 TOML; `for_target` yields a `ResolvedRecipe` for `boba-native`. | Reject unknown fields, unsafe relative paths, duplicate target names, and overrides to nonexistent targets. Matching overrides append lists; later macro definitions win in normalized condition order. Links may be external. Optional direct-argv steps require opt-in, declared inputs only, and no network; recipes declaring any step are non-hermetic in future cache metadata. No execution exists. |
-| ABI | `AbiProfile::fingerprint` returns a digest; `check` compares the required profile to a provided one and reports the first mismatched field. | Target, compiler family/version, C++ standard library, C runtime, C++ standard, build profile, and flags must match. Runtime variants represent glibc minimum, musl, MSVCRT static/debug, Darwin minimum OS, or other. Minimum versions are compared exactly today; Linux symbol floors, MSVC runtime choices, and macOS deployment targets must not be inferred from OS alone. |
-| Toolchain | `ProbeEnv::from_process` snapshots PATH directories and Unicode environment pairs. `detect` returns candidates and errors from `default_probes` in probe order. | Errors do not stop subsequent probes. The env, GCC, Clang, and MSVC probes still return `Unimplemented`. `AppleProbe` uses `xcrun --sdk macosx` on macOS and returns no candidates elsewhere or when xcrun or Apple clang is unavailable. |
+| ABI | `Toolchain::abi_profile` derives an `AbiProfile` for a build profile and optional C++ standard; `fingerprint` hashes it and `check` reports the first mismatch. | Unknown C runtimes are errors. GCC/Linux Clang default to libstdc++, target and compiler family set other defaults, and Clang respects an explicit standard-library override. libstdc++ sets the C++11 ABI flag; an MSVCRT profile uses the selected debug mode and preserves static linkage. |
+| Toolchain | `ProbeEnv::from_process` snapshots PATH directories and Unicode environment pairs. `detect` returns toolchains in probe order, then path order, and collects probe errors. | CC/CXX accept executable paths or names, not shell snippets. GCC/Clang drivers report their version and target, with sibling C++ and archive tools when present. Musl is identified from the triple; for host-matching Linux GNU targets, glibc version comes from getconf. Cross glibc sysroots need separate metadata. On macOS, `AppleProbe` uses `xcrun --sdk macosx` and returns no candidates if xcrun or Apple clang is unavailable. On other platforms it returns no candidates. MSVC remains a stub. |
 | Build | `BuildGraph::topological_order` yields dependency-first unit indexes. `BuildBackend` phases take `BuildContext` with source/build/stage paths, toolchain, ABI, options, and jobs. | Lowest ready index wins; invalid edges and cycles are distinct errors. `CMakeBackend`, `MesonBackend`, `AutotoolsBackend`, and `MsBuildBackend` return `Unimplemented` for all phases; no process scheduler exists. Backends will use target-appropriate generators and arguments without assuming POSIX shell or executable names. |
 | Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `BinaryCache::lookup` yields `Result<Option<ArtifactManifest>, Error>`; `store` maps the key to that manifest. | Miss is distinct from failure. An `ArtifactFile` describes a relative path, digest, executable flag and `needs_relocation`; bytes live in CAS. `LocalBinaryCache` returns `Unimplemented` for both operations. |
 | CAS | `LocalCas::open` takes an explicit root. `put_bytes`/`put_reader` return a digest; `put_reader_expect` requires a matching digest. `read` returns verified bytes; `verify` checks without buffering the object. | A mismatch rejects the input without publication. Existing objects are not overwritten; read or verify reports `Error::Corrupt` for stored bytes that do not match. Only CAS may write object paths. |
 | Lockfile | `Lockfile::from_str` parses v2 TOML; `to_string` validates and sorts target triples, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Every path-source entry is a root and omits its checksum; other sources require a checksum. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
 | Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; the `boba-native` enum value has no adapter. |
 | Install | `boba_install::install` takes a `LocalCas` and `InstallRequest` with prefix, package-owned artifacts, and preferred strategies; returns `Result<Vec<InstallReceipt>, Error>`. | I/O is `Unimplemented`; `choose_strategy` defaults to Reflink and rejects hardlinks for relocation. Each `InstalledFile` records path, digest, and strategy. Validate paths and collisions before materialization. Plan Windows DLL placement, Mach-O install names/rpaths, and ELF RUNPATH. |
-| CLI | `boba_cli::run` parses global manifest path, verbosity, and target flags and dispatches subcommands. | Lock resolves all manifest targets, prefers prior versions, and atomically replaces the sibling `boba.lock`. Its `--locked` flag rejects missing or changed output. Init never overwrites; ABI show displays the host. Fetch, build, install, toolchain list, and cache stats remain stubs. |
+| CLI | `boba_cli::run` parses global manifest path, cache directory, verbosity, and target flags and dispatches subcommands. | Lock resolves all manifest targets and atomically replaces the sibling `boba.lock`; `--locked` rejects missing or changed output. Init never overwrites; ABI show displays the host. Toolchain list shows detected candidates and suppresses unimplemented-probe warnings unless verbose. Fetch, build, install, and cache stats remain stubs. |
 
 Apple clang candidates store the compiler family and banner version in `Toolchain.compiler`
 and tool paths in `cc` (clang), `cxx` (clang++), `linker` (ld), and `archiver` (ar).
 `Toolchain.apple_sdk` stores the SDK path and version, the libtool path (if found), and the
 deployment target from `ProbeEnv.vars["MACOSX_DEPLOYMENT_TARGET"]` or the SDK's
 `DefaultDeploymentTarget`. SDK and deployment versions are normalized to three components.
+The deployment target also supplies `CRuntime::Darwin::min_os` for ABI derivation.
 The probe emits one candidate per supported SDK architecture in `Toolchain.target`
 (`aarch64-macos` for `arm64`, `x86_64-macos` for `x86_64`), with clang's default
 architecture first when supported. The target describes compilation, not the host.
@@ -312,8 +313,8 @@ steps are not wired yet.
 
 At the project root: handwritten `boba.toml` and generated `boba.lock`. Today, CAS takes a
 caller-supplied root and creates `tmp/` and `objects/`; a blob lives at
-`objects/<first two hex digits>/<remaining 62>`. No cache index, install receipt file, or
-global cache root is implemented.
+`objects/<first two hex digits>/<remaining 62>`. No cache index or install receipt file
+is implemented.
 
 **Local Boba registry index v1:** `config.toml` declares `index = 1`, `protocol = "boba"`,
 and the identity `url`. A manifest registry alias may set `index` to a project-relative
@@ -329,9 +330,11 @@ and semver `req` with optional `source` (same registry if absent), `cfg`, `featu
 The local adapter checks archive paths and streams bytes into CAS on fetch. Sparse HTTP
 will reuse this layout.
 
-**Planned per-user cache root:** Linux `$XDG_CACHE_HOME/boba` (fallback `~/.cache/boba`),
-macOS `~/Library/Caches/boba`, Windows `%LOCALAPPDATA%\boba`. The local index layout and
-migration policy will be defined with the cache implementation.
+**Per-user cache root:** `--cache-dir` takes precedence over `BOBA_HOME`; otherwise
+Linux uses `$XDG_CACHE_HOME/boba` (fallback `~/.cache/boba`), macOS uses
+`~/Library/Caches/boba`, and Windows uses `%LOCALAPPDATA%\boba`.
+`boba_cli::paths::CachePaths` computes `cas/`, `binary-cache/`, `build/`, and `staging/`
+without touching the filesystem. Cache consumers will create those directories as needed.
 
 ### Example `boba.toml`
 

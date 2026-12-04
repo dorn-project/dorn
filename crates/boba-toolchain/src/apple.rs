@@ -8,7 +8,7 @@ use crate::{Error, ProbeEnv, Toolchain, ToolchainProbe};
 use std::{path::Path, process::Command};
 
 #[cfg(any(test, target_os = "macos"))]
-use boba_abi::{CompilerFamily, CompilerId};
+use boba_abi::{CRuntime, CompilerFamily, CompilerId};
 #[cfg(any(test, target_os = "macos"))]
 use boba_core::{Arch, Env, Os, Target};
 
@@ -130,6 +130,9 @@ fn discover(
     let cxx = find("clang++");
     let linker = find("ld");
     let archiver = find("ar");
+    let runtime = Some(CRuntime::Darwin {
+        min_os: deployment_target.clone(),
+    });
     let apple_sdk = Some(AppleSdk {
         path: sdk_path,
         version: sdk_version,
@@ -153,6 +156,8 @@ fn discover(
                 os: Os::Macos,
                 env: Env::None,
             },
+            runtime: runtime.clone(),
+            cxx_stdlib: None,
             apple_sdk: apple_sdk.clone(),
         })
         .collect())
@@ -272,6 +277,12 @@ mod tests {
         assert_eq!(
             found[0].apple_sdk.as_ref().unwrap().deployment_target,
             Version::new(14, 2, 1)
+        );
+        assert_eq!(
+            found[0].abi_profile("release", None).unwrap().c_runtime,
+            CRuntime::Darwin {
+                min_os: Version::new(14, 2, 1),
+            }
         );
         env.vars.insert(DEPLOYMENT_TARGET.into(), "invalid".into());
         assert!(matches!(

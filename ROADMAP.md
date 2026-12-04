@@ -28,13 +28,13 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **M1** Lock inputs | manifest, lockfile | F1 | Any | **Ready.** Integration fixtures for manifest targets, cfg forks, and deterministic v2 projection. |
 | [x] **R1** PubGrub baseline | resolver | F1 | Any | Resolve all requested targets with version reuse, lock preferences, and conflict reports. |
 | [x] **G1** Local registry | registry | F1 | Any | Read the v1 local index and import archives using expected CAS digests. |
-| [ ] **T1** Environment probe | toolchain | F1 | Any | **Ready.** Resolve CC/CXX; test native executable lookup. |
-| [ ] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | **Ready.** Implement `GccProbe` and `ClangProbe`; discover version and target. |
+| [x] **T1** Environment probe | toolchain | F1 | Any | Resolve CC/CXX names and paths using the probe environment. |
+| [x] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | Discover versioned drivers and compiler targets; CLI lists candidates. |
 | [x] **T3** Apple clang | toolchain | F1 | macOS | `AppleProbe` discovers the macOS SDK and tools via xcrun. Native verification: macOS arm64. |
 | [ ] **T4** MSVC | toolchain | F1 | Windows | **Ready.** Implement `MsvcProbe` with vswhere and Visual Studio tool selection. |
 | [ ] **T5** clang-cl | toolchain | F1 | Windows | **Ready.** Add a dedicated probe for MSVC-compatible targets. |
-| [ ] **A1** ABI derivation | abi, toolchain | F1 | Any | **Ready.** Derive `AbiProfile`; cover glibc, CRT, and Darwin deployment targets. |
-| [ ] **P1** Cache root | cli | F1 | Any | **Ready.** Resolve XDG, Library/Caches, and Local AppData from injectable inputs. |
+| [x] **A1** ABI derivation | abi, toolchain | F1 | Any | Derive `AbiProfile` for known runtimes; test glibc, musl, CRT, and Darwin inputs. |
+| [x] **P1** Cache root | cli | F1 | Any | Compute platform roots and subpaths with CLI and environment overrides. |
 | [ ] **K1** Local cache | cache | F1 | Any | **Ready.** Implement `BinaryCache` index; test dependency-sensitive keys and atomic publication. |
 | [ ] **P2** Greedy planner | planner | F1 | Any | **Ready.** Project the graph, select default configs, compute dependency-ordered keys, and plan with a fake cache. |
 | [ ] **B1** CMake | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |

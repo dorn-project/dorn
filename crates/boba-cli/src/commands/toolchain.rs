@@ -1,3 +1,5 @@
+use boba_abi::CompilerFamily;
+use boba_toolchain::{Error as ProbeError, ProbeEnv, detect};
 use clap::Subcommand;
 
 use crate::Error;
@@ -7,8 +9,31 @@ pub(crate) enum Action {
     List,
 }
 
-pub(crate) fn run(action: Action) -> Result<(), Error> {
+pub(crate) fn run(action: Action, verbose: u8) -> Result<(), Error> {
     match action {
-        Action::List => Err(Error::Unimplemented("toolchain list")),
+        Action::List => {
+            let (candidates, errors) = detect(&ProbeEnv::from_process());
+            for candidate in candidates {
+                let family = match candidate.compiler.family {
+                    CompilerFamily::Gcc => "gcc",
+                    CompilerFamily::Clang => "clang",
+                    CompilerFamily::AppleClang => "apple-clang",
+                    CompilerFamily::Msvc => "msvc",
+                    CompilerFamily::ClangCl => "clang-cl",
+                };
+                println!(
+                    "{family} {} {} {}",
+                    candidate.compiler.version,
+                    candidate.target,
+                    candidate.cc.display()
+                );
+            }
+            for error in errors {
+                if verbose != 0 || !matches!(error, ProbeError::Unimplemented(_)) {
+                    eprintln!("warning: {error}");
+                }
+            }
+            Ok(())
+        }
     }
 }
