@@ -26,7 +26,9 @@ impl BuildBackend for CMakeBackend {
             fs::write(&file, toolchain_file(ctx, arch))?;
             args.push(define("CMAKE_TOOLCHAIN_FILE", file));
         }
-        run(ctx, "cmake", "configure", args, |_| Ok(()))
+        run(ctx, "cmake", "configure", args, |cmd| {
+            cross_pkg_config(ctx, cmd)
+        })
     }
 
     fn build(&self, ctx: &BuildContext) -> Result<(), Error> {
@@ -42,7 +44,7 @@ impl BuildBackend for CMakeBackend {
                 "--parallel".into(),
                 ctx.jobs.to_string().into(),
             ],
-            |_| Ok(()),
+            |cmd| cross_pkg_config(ctx, cmd),
         )
     }
 
@@ -57,9 +59,23 @@ impl BuildBackend for CMakeBackend {
                 "--config".into(),
                 profile(ctx).into(),
             ],
-            |_| Ok(()),
+            |cmd| cross_pkg_config(ctx, cmd),
         )
     }
+}
+
+fn cross_pkg_config(ctx: &BuildContext, cmd: &mut Command) -> io::Result<()> {
+    if ctx.toolchain.target.os == Os::Macos && ctx.host != ctx.toolchain.target {
+        let dirs = ctx
+            .dependency_prefixes
+            .iter()
+            .flat_map(|prefix| [prefix.join("lib/pkgconfig"), prefix.join("share/pkgconfig")]);
+        cmd.env_remove("PKG_CONFIG_PATH").env(
+            "PKG_CONFIG_LIBDIR",
+            std::env::join_paths(dirs).map_err(io::Error::other)?,
+        );
+    }
+    Ok(())
 }
 
 fn profile(ctx: &BuildContext) -> &'static str {
@@ -123,6 +139,9 @@ fn toolchain_file(ctx: &BuildContext, arch: &str) -> String {
         "set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)\n",
         "set(CMAKE_CROSSCOMPILING_EMULATOR \"\")\n",
     ));
+    if darwin {
+        text.push_str("set(PKG_CONFIG_USE_CMAKE_PREFIX_PATH FALSE)\n");
+    }
     text
 }
 
@@ -582,10 +601,45 @@ pub(crate) mod tests {
         assert!(cmake.contains("set(CMAKE_SYSTEM_NAME Darwin)"));
         assert!(cmake.contains("set(CMAKE_SYSTEM_PROCESSOR arm64)"));
         assert!(cmake.contains("set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)"));
+        assert!(cmake.contains("set(PKG_CONFIG_USE_CMAKE_PREFIX_PATH FALSE)"));
         assert!(cmake.contains(&format!(
             "set(CMAKE_FIND_ROOT_PATH [[{}]])",
             ctx.install_dir.display()
         )));
+    }
+
+    #[test]
+    fn darwin_cmake_cross_pkg_config_uses_only_dependency_prefixes() {
+        let mut ctx = context(Path::new("somewhere"));
+        ctx.host = "aarch64-macos".parse().unwrap();
+        ctx.toolchain.target = ctx.host.clone();
+        let mut cmd = Command::new("cmake");
+        cross_pkg_config(&ctx, &mut cmd).unwrap();
+        assert_eq!(cmd.get_envs().count(), 0);
+
+        ctx.toolchain.target = "x86_64-macos".parse().unwrap();
+        cross_pkg_config(&ctx, &mut cmd).unwrap();
+        let env: std::collections::BTreeMap<_, _> = cmd.get_envs().collect();
+        assert_eq!(env[OsStr::new("PKG_CONFIG_PATH")], None);
+        let dirs: Vec<_> =
+            std::env::split_paths(env[OsStr::new("PKG_CONFIG_LIBDIR")].unwrap()).collect();
+        assert_eq!(
+            dirs,
+            [
+                PathBuf::from("prefix a/lib/pkgconfig"),
+                PathBuf::from("prefix a/share/pkgconfig"),
+                PathBuf::from("prefix b/lib/pkgconfig"),
+                PathBuf::from("prefix b/share/pkgconfig"),
+            ]
+        );
+
+        ctx.dependency_prefixes.clear();
+        cross_pkg_config(&ctx, &mut cmd).unwrap();
+        assert!(
+            cmd.get_envs().any(|(key, value)| {
+                key == "PKG_CONFIG_LIBDIR" && value == Some(OsStr::new(""))
+            })
+        );
     }
 
     #[cfg(unix)]
