@@ -39,7 +39,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **P2** Greedy planner | planner | F1 | Any | Project the target graph and select cache hits or source builds in dependency order. |
 | [ ] **B1** CMake | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
 | [ ] **B2** Meson | build | F1 | Any | **Ready.** Implement staged phases; verify native builds on Ubuntu, Windows, and macOS. |
-| [ ] **B3** Source staging | build | F1 | Any | **Ready.** Stage verified CAS archives; reject traversal, unsafe links, and collisions. |
+| [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [ ] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Bounded parallelism, verified cache fallback, and CAS artifact capture. |
 | [ ] **N1** Recipe parser fixtures | recipe | F1 | Any | **Ready.** Exercise v1 parsing and target projection across package shapes. |
 | [ ] **N2** Native recipe executor | build, recipe | B3 | Any | Implement `boba-native` against fake compile drivers; keep escape-hatch steps disabled until sandboxing. |

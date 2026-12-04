@@ -1,5 +1,7 @@
 //! Models build graphs and backend phases. Does not resolve versions or install artifacts into the user prefix.
 
+pub mod staging;
+
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BinaryHeap},

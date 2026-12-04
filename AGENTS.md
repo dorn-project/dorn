@@ -36,7 +36,7 @@ Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
 | `boba-manifest`, `boba-lockfile`, `boba-recipe` | Project inputs, resolved graphs, and declarative recipe inputs, respectively |
 | `boba-registry`, `boba-resolver`, `boba-planner` | Source adapters, version selection, and build/fetch planning, respectively |
 | `boba-toolchain`, `boba-abi` | Toolchain discovery and ABI derivation; ABI encoding and compatibility, respectively |
-| `boba-build`, `boba-install` | Staged builds and user-prefix materialization, respectively |
+| `boba-build`, `boba-install` | Source staging and build execution; user-prefix materialization, respectively |
 | `boba-cache`, `boba-cas` | Build keys, artifact capture and indexes; immutable blob storage, respectively |
 | `boba-cli` | Dispatch, orchestration, and reporting |
 
