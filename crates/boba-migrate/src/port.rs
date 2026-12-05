@@ -516,10 +516,17 @@ pub(crate) fn vcpkg_port(
                     import.warn(format!("review profile-specific options in {command}"));
                 }
             }
+            // Upstream config stays discoverable only where `find_package` already searches.
+            "vcpkg_cmake_config_fixup"
+                if import.upstream
+                    && conditions == 0
+                    && args
+                        .iter()
+                        .position(|arg| arg == "CONFIG_PATH")
+                        .is_none_or(|at| args.get(at + 1).is_some_and(|path| searched(path))) => {}
             // Layout-only steps the native backend's install already covers.
             "vcpkg_cmake_install"
             | "vcpkg_install_meson"
-            | "vcpkg_cmake_config_fixup"
             | "vcpkg_fixup_pkgconfig"
             | "vcpkg_copy_pdbs"
             | "vcpkg_install_copyright"
@@ -695,6 +702,21 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
         }
     }
     commands
+}
+
+/// Whether `find_package` searches `path` under a prefix on every platform:
+/// `(lib|share)/cmake/<name>`, `(lib|share)/<name>` or `(lib|share)/<name>/cmake`.
+fn searched(path: &str) -> bool {
+    let parts: Vec<_> = path
+        .trim_matches('"')
+        .trim_end_matches('/')
+        .split('/')
+        .collect();
+    matches!(
+        parts.as_slice(),
+        ["lib" | "share", name] | ["lib" | "share", "cmake", name] | ["lib" | "share", name, "cmake" | "CMake"]
+            if !name.is_empty()
+    )
 }
 
 #[cfg(test)]

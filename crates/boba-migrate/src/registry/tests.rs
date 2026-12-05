@@ -45,6 +45,7 @@ vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO owner/demo REF "v${VERSION}" 
 vcpkg_cmake_configure(SOURCE_PATH "${SOURCE_PATH}" OPTIONS -DDEMO_TESTS=OFF)
 vcpkg_cmake_install()
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include")
+vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/demo)
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")
 "#;
 
@@ -73,7 +74,8 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
                     {{"version-date":"2024-01-01","path":"$/ports/demo/date"}},
                     {{"version-semver":"3.0.0","path":"$/ports/demo/three"}},
                     {{"version-semver":"4.0.0","path":"$/ports/demo/gone"}},
-                    {{"version-semver":"5.0.0","path":"$/ports/demo/five"}}]}}"#,
+                    {{"version-semver":"5.0.0","path":"$/ports/demo/five"}},
+                    {{"version-semver":"6.0.0","path":"$/ports/demo/six"}}]}}"#,
                     "a".repeat(40)
                 ),
             ),
@@ -83,6 +85,11 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
             ("ports/demo/new/portfile.cmake", &portfile),
             ("ports/demo/three/vcpkg.json", &manifest("3.0.0", 0)),
             ("ports/demo/five/vcpkg.json", &manifest("5.0.0", 0)),
+            ("ports/demo/six/vcpkg.json", &manifest("6.0.0", 0)),
+            (
+                "ports/demo/six/portfile.cmake",
+                &portfile.replace("lib/cmake/demo", "cmake"),
+            ),
             (
                 "ports/demo/five/portfile.cmake",
                 &format!(
@@ -137,7 +144,12 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
         ]
     );
     let unsupported = registry.unsupported(&name).unwrap();
-    assert_eq!(unsupported.len(), 5, "{unsupported:?}");
+    assert_eq!(unsupported.len(), 6, "{unsupported:?}");
+    assert!(
+        unsupported[5]
+            .contains("6.0.0#0: review untranslated portfile command vcpkg_cmake_config_fixup"),
+        "{unsupported:?}"
+    );
     assert!(
         unsupported[4].contains("5.0.0#0: source must be an HTTPS URL"),
         "{unsupported:?}"
