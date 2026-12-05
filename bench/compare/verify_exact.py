@@ -6,14 +6,14 @@ import json
 from pathlib import Path
 import time
 
-from ortools.sat.python import cp_model
-
 
 def version_key(version):
     return tuple(map(int, version.split(".")))
 
 
 def optimum(universe, costs, timeout=60):
+    from ortools.sat.python import cp_model
+
     deadline = time.monotonic() + timeout
     packages = universe["packages"]
     # Every package in these workloads is required through the dependency chain.

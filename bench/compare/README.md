@@ -188,3 +188,73 @@ ExactSolver where that solver finished.
 This is a benchmark-only path for these single-target fixtures, with the
 same mandatory package set in every solution; it is not a new production
 CLI resolver or a proof of global optimality.
+
+## Independent exact-solver baselines
+
+On Linux with GNU `time`, run `joint.py --scaling --lns --repeat 5` as above,
+then pass the printed scratch directory and the resulting LNS JSON to:
+
+```sh
+venv="$HOME/boba-solver-baselines-venv"
+python3 -m venv "$venv"
+"$venv/bin/python" -m pip install clingo==5.7.1 python-sat==1.8.dev24 \
+    exact==2.2.1 z3-solver==4.15.4.0 ortools==9.12.4544
+"$venv/bin/python" -B bench/compare/test_solver_baselines.py
+"$venv/bin/python" -B bench/compare/solver_baselines.py /path/to/joint-scratch \
+    --boba /path/to/joint-lns.json --output /path/to/results-stem \
+    --scratch "$HOME/boba-solver-baseline-trials" --jobs 8
+```
+
+All adapters read only the serialized fixture, assert that all packages are
+mandatory, and validate each returned incumbent against root and dependency
+ranges. Variants do not constrain other packages: for each release, retaining
+the cheapest ABI/cache/variant outcome is exactly equivalent to explicit
+variant choice. Exact cache hits take precedence over the C-only alternate
+C++ ABI hit; the incompatible compiler never hits. This is the synthetic
+fixture model, not a replacement for Boba's ABI implementation.
+
+Clingo uses priority-level objectives and the same unsat-core optimization
+strategy as pinned Spack (`usc,one`), not Spack's concretizer. Z3 uses three
+lexicographic objectives. RC2 (Glucose 3), Exact (Boolean OPB), and CP-SAT
+use integer big-M weights. For maximum possible version distance D over
+all packages and package count N, one relaxation weighs D+1 and one unit
+of compile cost weighs (N+1)(D+1). Exact reads the generated OPB through its
+Python binding. The original three-pass CP-SAT verifier remains available
+as a separate check; the timed CP-SAT baseline uses one weighted pass.
+
+Each independent sample is a fresh process and has one 60 s wall budget,
+including fixture reads and encoding. Encoding includes solver imports,
+model creation and ASP grounding; interpreter startup and final process
+teardown count only toward wall time. JSON reports each adapter's encoding
+size units; these are front-end sizes, not comparable counts of internal
+SAT clauses. First-solution timing starts after encoding and ends at the
+first exposed incumbent; RC2 exposes no feasible model before proof. Bounds
+are native lower bounds: weighted scalar, Clingo lexicographic tuple, or
+Z3 compile cost only. RC2 reports its latest sampled core-derived lower
+bound when externally killed. Gaps are signed component differences from
+the best proven tuple, not subtractions of scalar weights; a favorable
+lower-priority difference cannot offset a higher-priority loss.
+The published independent trials used up to eight workers and overlapped
+the build-suite refresh. Use `--jobs 1` on an otherwise idle host for
+serial timing; don't attribute wall-time differences solely to solvers.
+The watchdog requests termination at 60 s; recorded wall time includes
+scheduling and teardown and may exceed that limit. Boba rows reuse the
+earlier serial LNS report; it did not isolate encoding or preserve
+timed-out RSS.
+
+**Primary package-level competitor: Spack.** The pinned concretizer's
+`concretize.lp` optimizes reuse by build count and has separate criteria
+for root/dependency version badness, variant defaults, and other policies.
+Its ordinary CLI does not express arbitrary per-variant miss costs followed
+by an ABI-relaxation penalty. Its package-level dependency results in the
+comparative resolve suite therefore do not establish a joint optimum under
+these constraints. A like-for-like concretizer comparison needs an explicit
+objective override and validation of Spack-specific defaults; Clingo with
+a standalone model must not be reported as that comparison.
+
+**CDCL resolution: Resolvo.** Candidate ordering can express a local
+preference but not the global weighted compile/ABI/distance objective or an
+optimality proof. Compare it separately on identical feasibility constraints,
+then score the returned lock under the shared objective (as for PubGrub);
+do not label it a joint optimizer. Both package-level integrations and
+further hybrid research are outside this exact-adapter step.

@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Compare independent exact solvers on serialized joint workloads (Linux)."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from importlib.metadata import version
+import json
+import os
+from pathlib import Path
+import signal
+from statistics import median, median_low
+import subprocess
+import sys
+from threading import Timer
+import time
+import tomllib
+
+from exact_adapters import ADAPTERS, Problem
+from verify_exact import load
+
+
+HERE = Path(__file__).resolve().parent
+PACKAGES = {"clingo": "clingo", "rc2": "python-sat", "pb-exact": "exact",
+            "z3": "z3-solver", "cp-sat": "ortools"}
+
+
+class Trial:
+    def __init__(self, timeout):
+        self.start = time.perf_counter()
+        self.deadline = self.start + timeout
+        self.solve_start = None
+        self.problem = None
+        self.best = None
+        self.last_bound = 0
+
+    @staticmethod
+    def emit(**data):
+        print(json.dumps(data), flush=True)
+
+    def remaining(self):
+        return max(0, self.deadline - time.perf_counter())
+
+    def encoded(self, unit, variables, constraints, byte_size=None):
+        self.solve_start = time.perf_counter()
+        self.emit(encoding_seconds=self.solve_start - self.start, unit=unit,
+                  variables=variables, constraints=constraints, encoding_bytes=byte_size)
+
+    def model(self, selected, *, first=True):
+        elapsed = time.perf_counter() - self.solve_start
+        score = self.problem.value(selected)
+        if self.best is None and first:
+            self.emit(first_solution_seconds=elapsed)
+        if self.best is None or score < self.best:
+            self.best = score
+            self.emit(objective=score)
+
+    def bound(self, unit, value, *, final=False):
+        now = time.perf_counter()
+        if final or now - self.last_bound >= 0.1:
+            self.last_bound = now
+            self.emit(best_bound={"unit": unit, "value": value})
+
+
+def worker(solver, inputs, seconds):
+    pin = PACKAGES[solver]
+    expected = tomllib.loads((HERE / "versions.toml").read_text())["tools"][pin.replace("-", "_")]
+    if version(pin) != expected:
+        raise ValueError(f"{pin}: expected version {expected}")
+    trial = Trial(seconds)
+    trial.problem = Problem(load(inputs / "universe.json"), load(inputs / "costs.json"))
+    status = ADAPTERS[solver](trial.problem, trial)
+    if status == "optimal" and trial.best is None:
+        raise ValueError("proof without a returned solution")
+    trial.emit(status=status, proven_optimal=status == "optimal",
+               solve_seconds=time.perf_counter() - trial.solve_start)
+
+
+def measure(inputs, solver, output, seconds):
+    output.mkdir(parents=True, exist_ok=True)
+    argv = ["/usr/bin/time", "-f", "%M", "-o", str(output / "rss"), sys.executable,
+            "-B", str(Path(__file__).resolve()), str(inputs), "--worker", solver,
+            "--timeout", str(max(seconds * 0.9, seconds - 0.75))]
+    with (output / "events").open("w") as stream, (output / "errors").open("w") as errors:
+        started = time.perf_counter()
+        process = subprocess.Popen(argv, cwd=output, stdout=stream, stderr=errors)
+
+        def stop():
+            # Let GNU time reap the solver and record RSS even on timeout.
+            try:
+                child_ids = Path(f"/proc/{process.pid}/task/{process.pid}/children").read_text().split()
+            except FileNotFoundError:
+                return
+            for child in child_ids:
+                try:
+                    os.kill(int(child), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+        timer = Timer(seconds, stop)
+        timer.start()
+        try:
+            status = process.wait()
+            elapsed = time.perf_counter() - started
+        finally:
+            timer.cancel()
+            timer.join()
+    if status not in (0, 137):
+        raise RuntimeError(f"{solver} worker exited {status}: {output / 'errors'}")
+    result = {"status": "timeout", "proven_optimal": False, "wall_seconds": elapsed}
+    for line in (output / "events").read_text().splitlines():
+        result.update(json.loads(line))
+    if status == 137 and "encoding_seconds" in result:
+        result["solve_seconds"] = seconds - result["encoding_seconds"]
+    result["peak_rss_bytes"] = int((output / "rss").read_text().splitlines()[-1]) * 1024
+    return result
+
+
+def summarize(report, rows):
+    def metric(samples, field, factor=1):
+        values = [sample[field] for sample in samples if sample.get(field) is not None]
+        return f"{median(values) / factor:.3f}" if values else "—"
+
+    text = [
+        "# Joint solver baselines", "",
+        f"{report['repeat']} repeats, {report['timeout_seconds']:g} s wall limit; "
+        f"{report['jobs']} concurrent isolated processes. Times and RSS are medians; "
+        "objectives are lexicographic median-low among available incumbents.",
+        "Bounds shown for timeouts are median-low in their native units. "
+        "Solve times for externally stopped runs are cutoff estimates. "
+        "A dash means not measured or no incumbent/proof.",
+        "Boba rows are reused from the earlier serial LNS benchmark; "
+        "their in-process times do not isolate encoding.", "",
+        "| Workload | Solver | Encode s | Variables / rows | Solve s | Wall s | RSS MiB | First s | Objective | Proved / timeout | Timeout bound | Gap |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---|---:|---|---|",
+    ]
+    for workload, entries in rows.items():
+        proven = {tuple(s["objective"]) for samples in entries.values() for s in samples if s["proven_optimal"]}
+        feasible = [tuple(s["objective"]) for samples in entries.values() for s in samples if "objective" in s]
+        if len(proven) > 1 or (proven and min(feasible) < min(proven)):
+            raise ValueError(f"{workload}: inconsistent optimum: {proven}; best feasible: {min(feasible)}")
+        optimum = min(proven) if proven else None
+        for solver, samples in entries.items():
+            scores = [tuple(s["objective"]) for s in samples if "objective" in s]
+            score = median_low(scores) if scores else None
+            gap = tuple(a - b for a, b in zip(score, optimum)) if score is not None and optimum is not None else None
+            bounds = [s["best_bound"] for s in samples if s["status"] == "timeout" and "best_bound" in s]
+            bound = median_low([s["value"] for s in bounds]) if bounds else None
+            enc = next((s for s in samples if "variables" in s), None)
+            text.append("| " + " | ".join(map(str, [
+                workload, solver, metric(samples, "encoding_seconds"),
+                f"{enc['variables']} / {enc['constraints']}" if enc else "—",
+                metric(samples, "solve_seconds"), metric(samples, "wall_seconds"),
+                metric(samples, "peak_rss_bytes", 2**20), metric(samples, "first_solution_seconds"),
+                score if score is not None else "—",
+                f"{sum(s['proven_optimal'] for s in samples)} / {sum(s['status']=='timeout' for s in samples)}",
+                f"{bound} {bounds[0]['unit']}" if bounds else "—", gap if gap is not None else "—",
+            ])) + " |")
+            report["entries"].append(dict(workload=workload, solver=solver, samples=samples,
+                                          optimum=optimum, gap=gap))
+    return "\n".join(text) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("inputs", type=Path)
+    parser.add_argument("--worker", choices=ADAPTERS)
+    parser.add_argument("--timeout", type=float, default=60)
+    parser.add_argument("--repeat", type=int, default=5)
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--boba", type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--scratch", type=Path)
+    args = parser.parse_args()
+    if args.worker:
+        return worker(args.worker, args.inputs, args.timeout)
+    if not all((args.boba, args.output, args.scratch)) or min(args.jobs, args.repeat, args.timeout) <= 0:
+        parser.error("expected positive jobs/repeat/timeout and --boba, --output, --scratch")
+    baseline = load(args.boba)
+    if baseline["repeat"] != args.repeat or baseline["timeout_seconds"] != args.timeout:
+        raise ValueError("Boba report uses a different trial count or timeout")
+    rows, paths = {}, {}
+    for row in baseline["entries"]:
+        solver, workload = row["solver"], row["workload"]
+        if solver not in ("pubgrub", "exact", "lns-5s"):
+            continue
+        if workload not in paths:
+            size, kind = workload.split(" / ")
+            bounded = kind == "bounded"
+            path = args.inputs.resolve() / f"{size}-{int(bounded)}"
+            fixture = load(path / "universe.json")
+            if (fixture["size"], fixture["bounded"], fixture["seed"]) != (size, bounded, baseline["seed"]):
+                raise ValueError(f"input does not match Boba report: {path}")
+            paths[workload] = path
+        rows.setdefault(workload, {})[solver] = [
+            dict(sample, status="optimal" if solver == "exact" else "feasible",
+                 proven_optimal=solver == "exact", wall_seconds=sample["seconds"],
+                 solve_seconds=sample["solve_nanoseconds"] / 1e9) for sample in row["samples"]
+        ] + [dict(status="timeout", proven_optimal=False, wall_seconds=args.timeout)
+             for _ in range(row["timeouts"])]
+
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        tasks = []
+        for workload, path in paths.items():
+            for repeat in range(args.repeat):
+                for solver in ADAPTERS:
+                    scratch = args.scratch.resolve() / path.name / solver / str(repeat)
+                    tasks.append((workload, solver, pool.submit(measure, path, solver, scratch, args.timeout)))
+        for workload, solver, future in tasks:
+            trial = future.result()
+            rows[workload].setdefault(solver, []).append(trial)
+            print(workload, solver, trial["status"], trial.get("objective"), flush=True)
+    report = dict(platform=baseline["platform"], seed=baseline["seed"], repeat=args.repeat,
+                  timeout_seconds=args.timeout, jobs=args.jobs, entries=[])
+    table = summarize(report, rows)
+    args.output.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    args.output.with_suffix(".md").write_text(table, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
