@@ -7,6 +7,7 @@ import random
 SIZES = {"small": (8, 3), "medium": (24, 5), "large": (64, 8)}
 SCALING_SIZES = {"250": (250, 8), "1000": (1000, 8), "4000": (4000, 8)}
 ROOT = "bench-root"
+FAMILIES = ("chain", "diamonds", "hubs", "modular", "conflicts")
 
 
 def version(i):
@@ -41,6 +42,48 @@ def generate(size, seed, bounded):
             packages[name][version(v)] = deps
     roots = {names[0]: [version(1), None], names[-1]: [version(1), version(m - 1) if bounded else None]}
     return {"seed": seed, "size": size, "bounded": bounded, "roots": roots, "packages": packages}
+
+
+def structured(family, size, seed, releases=8):
+    if family not in FAMILIES or not 1 <= size <= 4000 or releases < 2:
+        raise ValueError("invalid family, package count or release count")
+    rng = random.Random(f"{seed}:{family}:{size}")
+    names = [f"bench-lib{i:04d}" for i in range(size)]
+    incoming = set()
+    packages = {}
+    for i, name in enumerate(names):
+        tail = range(i + 1, size)
+        if family == "chain":
+            children = tail[:1]
+        elif family == "diamonds":
+            # Two independent branches in each motif converge on a shared leaf.
+            children = (tail[:2] if i % 4 == 0 else
+                        [min(size - 1, i - i % 4 + 3)] if i % 4 in (1, 2) and tail else [])
+        elif family == "hubs":
+            # Zipf-like popularity, highest at the end of the topological order.
+            children = {size - 1 - min(len(tail) - 1, int(1 / (1 - rng.random())) - 1)
+                        for _ in range(4)} if tail else []
+        elif family == "modular":
+            children = list(tail[:min(4, 31 - i % 32)])
+            if i % 256 == 30 and i + 2 < size:
+                children.append(i + 2)
+        else:
+            children = rng.sample(tail, min(len(tail), 10))
+        incoming.update(children)
+        versions = {}
+        for v in range(1, releases + 1):
+            deps = {}
+            for child in sorted(children):
+                if family == "conflicts":
+                    lo = rng.randint(1, v)
+                    hi = rng.randint(lo, min(releases, lo + 2))
+                else:
+                    lo, hi = rng.randint(1, v), None
+                deps[names[child]] = [version(lo), version(hi) if hi else None]
+            versions[version(v)] = deps
+        packages[name] = versions
+    roots = {name: [version(1), None] for i, name in enumerate(names) if i not in incoming}
+    return dict(seed=seed, size=size, family=family, roots=roots, packages=packages)
 
 
 def boba(work, universe, target):

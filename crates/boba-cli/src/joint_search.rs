@@ -14,8 +14,8 @@ use boba_core::{
 use boba_lockfile::{LockedDependency, Lockfile};
 use boba_registry::MemoryRegistry;
 use boba_resolver::{
-    BuildVariant, ExactSolver, Registries, ResolveRequest, ResolveRoot, SelectedVariant,
-    VersionPolicy,
+    BuildVariant, ExactSolver, ModelFeatures, Registries, ResolveRequest, ResolveRoot,
+    ResolvoSolver, SelectedVariant, Solver, VersionPolicy,
 };
 
 pub struct Budget {
@@ -35,6 +35,59 @@ type Choice = (Version, BTreeMap<String, String>);
 type Choices = BTreeMap<PackageName, Choice>;
 type Releases = BTreeMap<PackageName, BTreeMap<Version, PackageSummary>>;
 type Score = (u64, u64, u64);
+
+pub fn auto_choice(features: &ModelFeatures, seconds: u64) -> (bool, String) {
+    let density = features.edges as f64 / features.candidates.max(1) as f64;
+    let spread = f64::from(features.cost_spread);
+    let largest = features.component_variables.last().copied().unwrap_or(0);
+    // Serial ExactSolver: about 0.36 s at 2000 variables and 7.4 s at 8000.
+    // Fit only the size term from those points; density and dispersion are conservative modifiers.
+    let coefficient = 0.34 * density.clamp(0.25, 3.0) * (0.6 + 0.4 * spread / (8.0 + spread));
+    let estimate = 0.02
+        + 7e-6 * features.candidates as f64
+        + features
+            .component_variables
+            .iter()
+            .map(|&variables| coefficient * (variables as f64 / 2000.0).powf(2.2))
+            .sum::<f64>();
+    let exact = estimate <= seconds as f64 * 0.6;
+    let reason = format!(
+        "auto: estimated exact {estimate:.3}s vs {:.3}s allowance; candidates={}, variables={}, edges/candidate={density:.2}, cost spread={}, components={}, largest component={largest} variables",
+        seconds as f64 * 0.6,
+        features.candidates,
+        features.variables,
+        features.cost_spread,
+        features.component_variables.len(),
+    );
+    (exact, reason)
+}
+
+pub fn hybrid(
+    request: &ResolveRequest,
+    registries: &Registries,
+    variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
+    abi: &AbiProfile,
+    started: Instant,
+    seconds: u64,
+) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
+    let [root] = request.roots.as_slice() else {
+        return Err("hybrid requires one root".into());
+    };
+    let seed = ResolvoSolver.solve(request, registries)?;
+    search(
+        root,
+        registries,
+        seed,
+        variants_for,
+        abi,
+        Budget {
+            started,
+            seconds,
+            strategy: Strategy::CostGuided,
+            deterministic: true,
+        },
+    )
+}
 
 pub fn search(
     root: &ResolveRoot,
@@ -524,7 +577,7 @@ fn apply(
 #[cfg(test)]
 mod tests {
     use boba_core::{SourceId, Target};
-    use boba_resolver::{PubGrubSolver, Solver};
+    use boba_resolver::PubGrubSolver;
 
     use super::*;
 

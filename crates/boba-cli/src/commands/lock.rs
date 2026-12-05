@@ -17,8 +17,8 @@ use boba_manifest::{Manifest, Workspace};
 use boba_planner::{GreedyPlanner, JointPlanner, PlanRequest};
 use boba_registry::{LocalRegistry, SparseHttpRegistry};
 use boba_resolver::{
-    BuildVariant, ExactSolver, ModelFeatures, PubGrubSolver, Registries, ResolveRequest,
-    ResolveRoot, ResolvoSolver, Solver, VersionPolicy,
+    BuildVariant, ExactSolver, PubGrubSolver, Registries, ResolveRequest, ResolveRoot, Solver,
+    VersionPolicy,
 };
 
 use crate::{Error, paths::CachePaths};
@@ -175,39 +175,6 @@ fn optimize_or_fallback(
     }
 }
 
-fn auto_choice(features: &ModelFeatures, seconds: u64) -> (SolverMode, String) {
-    let density = features.edges as f64 / features.candidates.max(1) as f64;
-    let spread = f64::from(features.cost_spread);
-    let largest = features.component_variables.last().copied().unwrap_or(0);
-    // Serial ExactSolver: about 0.36 s at 2000 variables and 7.4 s at 8000.
-    // Fit only the size term from those points; density and dispersion are conservative modifiers.
-    let coefficient = 0.34 * density.clamp(0.25, 3.0) * (0.6 + 0.4 * spread / (8.0 + spread));
-    let estimate = 0.02
-        + 7e-6 * features.candidates as f64
-        + features
-            .component_variables
-            .iter()
-            .map(|&variables| coefficient * (variables as f64 / 2000.0).powf(2.2))
-            .sum::<f64>();
-    let exact = estimate <= seconds as f64 * 0.6;
-    let reason = format!(
-        "auto: estimated exact {estimate:.3}s vs {:.3}s allowance; candidates={}, variables={}, edges/candidate={density:.2}, cost spread={}, components={}, largest component={largest} variables",
-        seconds as f64 * 0.6,
-        features.candidates,
-        features.variables,
-        features.cost_spread,
-        features.component_variables.len(),
-    );
-    (
-        if exact {
-            SolverMode::Exact
-        } else {
-            SolverMode::Hybrid
-        },
-        reason,
-    )
-}
-
 fn optimize(
     request: &ResolveRequest,
     registries: &Registries,
@@ -251,7 +218,18 @@ fn optimize(
     };
     let decompose = matches!(options.mode, SolverMode::Auto);
     let (mode, reason) = if decompose {
-        auto_choice(&exact.model_features(request, registries)?, options.seconds)
+        let (exact, reason) = crate::joint_search::auto_choice(
+            &exact.model_features(request, registries)?,
+            options.seconds,
+        );
+        (
+            if exact {
+                SolverMode::Exact
+            } else {
+                SolverMode::Hybrid
+            },
+            reason,
+        )
     } else {
         (options.mode, "requested explicitly".into())
     };
@@ -281,19 +259,13 @@ fn optimize(
             };
             let env = boba_toolchain::ProbeEnv::from_process();
             let abi: AbiProfile = toolchain(&env, target)?.abi_profile("release", None)?;
-            let seed = ResolvoSolver.solve(request, registries)?;
-            let (lock, _) = crate::joint_search::search(
-                root,
+            let (lock, _) = crate::joint_search::hybrid(
+                request,
                 registries,
-                seed,
                 &|id| variants(&abi.target, id),
                 &abi,
-                crate::joint_search::Budget {
-                    started,
-                    seconds: options.seconds,
-                    strategy: crate::joint_search::Strategy::CostGuided,
-                    deterministic: true,
-                },
+                started,
+                options.seconds,
             )?;
             (lock, "hybrid")
         }
@@ -735,6 +707,8 @@ fn registries(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::joint_search::auto_choice;
+    use boba_resolver::ModelFeatures;
 
     #[test]
     fn unchanged_target_does_not_veto_a_cache_hit_on_another_target() {
@@ -811,12 +785,9 @@ mod tests {
             cost_spread: 40,
             component_variables: vec![8_000],
         };
-        assert!(matches!(auto_choice(&features, 5).0, SolverMode::Hybrid));
+        assert!(!auto_choice(&features, 5).0);
         features.component_variables = vec![100; 80];
-        assert!(matches!(auto_choice(&features, 5).0, SolverMode::Exact));
-        assert!(matches!(
-            auto_choice(&ModelFeatures::default(), 5).0,
-            SolverMode::Exact
-        ));
+        assert!(auto_choice(&features, 5).0);
+        assert!(auto_choice(&ModelFeatures::default(), 5).0);
     }
 }
