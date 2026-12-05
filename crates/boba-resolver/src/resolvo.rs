@@ -1,5 +1,7 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    any::Any,
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
     time::Duration,
     time::Instant,
 };
@@ -7,18 +9,17 @@ use std::{
 use ::resolvo::utils::{Pool, VersionSet};
 use ::resolvo::{
     Candidates, Condition, ConditionId, ConditionalRequirement, Dependencies, DependencyProvider,
-    HintDependenciesAvailable, Interner, KnownDependencies, NameId, Problem, SolvableId,
-    Solver as CdclSolver, SolverCache, StringId, UnsolvableOrCancelled, VersionSetId,
-    VersionSetUnionId,
+    Interner, KnownDependencies, NameId, Problem, SolvableId, Solver as CdclSolver, SolverCache,
+    StringId, UnsolvableOrCancelled, VersionSetId, VersionSetUnionId,
 };
 use boba_core::{PackageSummary, VersionReq};
 
-use super::{BTreeSet, DependencySpec, Error, Lockfile, PackageKey, Registries, ResolveRequest};
+use super::{DependencySpec, Error, Lockfile, PackageKey, Registries, ResolveRequest};
 use super::{Provider, Reverse, Selection, Solver, Version, active, dep_key, fmt, solve};
 
 pub struct ResolvoSolver;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct ResolvoStats {
     pub encoding: Duration,
     pub solving: Duration,
@@ -39,15 +40,15 @@ impl fmt::Display for Range {
     }
 }
 
-#[derive(Default)]
-struct CdclProvider {
+struct CdclProvider<'a, 'b> {
     pool: Pool<Range, PackageKey>,
-    candidates: HashMap<NameId, Vec<SolvableId>>,
-    requirements: HashMap<SolvableId, Vec<ConditionalRequirement>>,
-    favored: HashMap<NameId, SolvableId>,
+    provider: &'a Provider<'b>,
+    preferred: &'a BTreeMap<PackageKey, Version>,
+    error: RefCell<Option<Error>>,
+    stats: Cell<ResolvoStats>,
 }
 
-impl CdclProvider {
+impl CdclProvider<'_, '_> {
     fn requirement(&self, dep: &DependencySpec) -> Result<ConditionalRequirement, Error> {
         if !dep.features.is_empty() {
             return Err(Error::Unimplemented("Resolvo resolution with features"));
@@ -58,9 +59,22 @@ impl CdclProvider {
             .intern_version_set(name, Range(dep.req.clone()))
             .into())
     }
+
+    fn record<T>(&self, start: Instant, result: Result<T, Error>) -> Option<T> {
+        let mut stats = self.stats.get();
+        stats.encoding += start.elapsed();
+        self.stats.set(stats);
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.error.borrow_mut().get_or_insert(error);
+                None
+            }
+        }
+    }
 }
 
-impl Interner for CdclProvider {
+impl Interner for CdclProvider<'_, '_> {
     type NameId = NameId;
     type SolvableId = SolvableId;
 
@@ -99,7 +113,7 @@ impl Interner for CdclProvider {
     }
 }
 
-impl DependencyProvider for CdclProvider {
+impl DependencyProvider for CdclProvider<'_, '_> {
     async fn filter_candidates(
         &self,
         candidates: &[SolvableId],
@@ -115,12 +129,23 @@ impl DependencyProvider for CdclProvider {
     }
 
     async fn get_candidates(&self, name: NameId) -> Option<Candidates> {
-        Some(Candidates {
-            candidates: self.candidates.get(&name)?.clone(),
-            favored: self.favored.get(&name).copied(),
-            hint_dependencies_available: HintDependenciesAvailable::All,
-            ..Candidates::default()
-        })
+        let start = Instant::now();
+        let key = self.pool.resolve_package_name(name);
+        let result = self.provider.catalog.with_versions(key, |versions| {
+            let mut result = Candidates::default();
+            for version in versions.keys() {
+                let id = self.pool.intern_solvable(name, version.clone());
+                result.candidates.push(id);
+                if self.preferred.get(key) == Some(version) {
+                    result.favored = Some(id);
+                }
+            }
+            let mut stats = self.stats.get();
+            stats.releases += result.candidates.len();
+            self.stats.set(stats);
+            result
+        });
+        self.record(start, result)
     }
 
     async fn sort_candidates(&self, _: &SolverCache<Self>, candidates: &mut [SolvableId]) {
@@ -128,10 +153,37 @@ impl DependencyProvider for CdclProvider {
     }
 
     async fn get_dependencies(&self, id: SolvableId) -> Dependencies {
-        Dependencies::Known(KnownDependencies {
-            requirements: self.requirements[&id].clone(),
-            constrains: Vec::new(),
-        })
+        let start = Instant::now();
+        let solvable = self.pool.resolve_solvable(id);
+        let key = self.pool.resolve_package_name(solvable.name);
+        let result = self.provider.catalog.with_versions(key, |versions| {
+            let summary = versions
+                .get(&solvable.record)
+                .ok_or(Error::Request("solver selected an unindexed version"))?;
+            if !summary.features.is_empty() {
+                return Err(Error::Unimplemented("Resolvo resolution with features"));
+            }
+            let requirements = active(&summary.dependencies, self.provider.target)
+                .filter(|dep| !dep.optional)
+                .map(|dep| self.requirement(dep))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut stats = self.stats.get();
+            stats.requirements += requirements.len();
+            self.stats.set(stats);
+            Ok(Dependencies::Known(KnownDependencies {
+                requirements,
+                constrains: Vec::new(),
+            }))
+        });
+        self.record(start, result.and_then(|deps| deps))
+            .unwrap_or_else(|| Dependencies::Unknown(self.pool.intern_string("registry error")))
+    }
+
+    fn should_cancel_with_value(&self) -> Option<Box<dyn Any>> {
+        self.error
+            .borrow_mut()
+            .take()
+            .map(|error| Box::new(error) as _)
     }
 }
 
@@ -203,76 +255,47 @@ fn select(
     stats: &mut ResolvoStats,
 ) -> Result<Selection, Error> {
     let start = Instant::now();
-    let mut cdcl = CdclProvider::default();
-    let roots: Vec<_> = provider
+    let cdcl = CdclProvider {
+        pool: Pool::default(),
+        provider,
+        preferred,
+        error: RefCell::default(),
+        stats: Cell::default(),
+    };
+    let requirements = provider
         .roots
         .iter()
         .flat_map(|root| active(&root.dependencies, provider.target))
         .filter(|dep| !dep.optional)
-        .collect();
-    let requirements = roots
-        .iter()
         .map(|dep| cdcl.requirement(dep))
         .collect::<Result<Vec<_>, _>>()?;
-    stats.requirements += requirements.len();
-    let mut pending: Vec<_> = roots.iter().map(|&dep| dep.clone()).collect();
-    let mut visited = BTreeSet::new();
-    let mut seen_requirements = HashSet::new();
-    let mut root_reqs = HashMap::<_, Vec<_>>::new();
-    for root in roots {
-        root_reqs.entry(dep_key(root)).or_default().push(&root.req);
-    }
-    while let Some(dep) = pending.pop() {
-        let key = dep_key(&dep);
-        if !seen_requirements.insert((key.clone(), dep.req.clone())) {
-            continue;
-        }
-        let name = cdcl.pool.intern_package_name(key.clone());
-        cdcl.candidates.entry(name).or_default();
-        provider.catalog.with_versions(&key, |versions| {
-            for summary in versions.values() {
-                if !dep.req.matches(&summary.id.version)
-                    || root_reqs.get(&key).is_some_and(|reqs| {
-                        reqs.iter().any(|req| !req.matches(&summary.id.version))
-                    })
-                    || !visited.insert(summary.id.clone())
-                {
-                    continue;
-                }
-                if !summary.features.is_empty() {
-                    return Err(Error::Unimplemented("Resolvo resolution with features"));
-                }
-                let id = cdcl.pool.intern_solvable(name, summary.id.version.clone());
-                if preferred.get(&key) == Some(&summary.id.version) {
-                    cdcl.favored.insert(name, id);
-                }
-                let mut requirements = Vec::new();
-                for dep in
-                    active(&summary.dependencies, provider.target).filter(|dep| !dep.optional)
-                {
-                    pending.push(dep.clone());
-                    requirements.push(cdcl.requirement(dep)?);
-                }
-                stats.releases += 1;
-                stats.requirements += requirements.len();
-                cdcl.candidates.entry(name).or_default().push(id);
-                cdcl.requirements.insert(id, requirements);
-            }
-            Ok(())
-        })??;
-    }
+    cdcl.stats.set(ResolvoStats {
+        encoding: start.elapsed(),
+        requirements: requirements.len(),
+        ..ResolvoStats::default()
+    });
     let problem = Problem::new().requirements(requirements);
     let mut solver = CdclSolver::new(cdcl);
-    stats.encoding += start.elapsed();
     let start = Instant::now();
-    let selected = solver.solve(problem).map_err(|error| match error {
+    let result = solver.solve(problem);
+    let provider = solver.provider();
+    if let Some(error) = provider.error.borrow_mut().take() {
+        return Err(error);
+    }
+    let selected = result.map_err(|error| match error {
         UnsolvableOrCancelled::Unsolvable(conflict) => {
             Error::Conflict(conflict.display_user_friendly(&solver).to_string())
         }
-        UnsolvableOrCancelled::Cancelled(_) => Error::Request("Resolvo was cancelled"),
+        UnsolvableOrCancelled::Cancelled(error) => error
+            .downcast::<Error>()
+            .map_or(Error::Request("Resolvo was cancelled"), |error| *error),
     })?;
-    stats.solving += start.elapsed();
-    let pool = &solver.provider().pool;
+    let measured = provider.stats.get();
+    stats.encoding += measured.encoding;
+    stats.solving += start.elapsed().saturating_sub(measured.encoding);
+    stats.releases += measured.releases;
+    stats.requirements += measured.requirements;
+    let pool = &provider.pool;
     Ok(selected
         .into_iter()
         .map(|id| {

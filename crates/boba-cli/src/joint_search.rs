@@ -874,10 +874,138 @@ fn apply(
 
 #[cfg(test)]
 mod tests {
-    use boba_core::{SourceId, Target};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::{SocketAddr, TcpListener, TcpStream},
+    };
+
+    use boba_core::{Digest, SourceId, Target};
+    use boba_registry::{Error as RegistryError, Registry};
     use boba_resolver::{PubGrubSolver, Solver};
 
     use super::*;
+
+    #[test]
+    fn fallback_seed_does_not_fetch_dependencies_of_unused_releases() {
+        struct LoopbackRegistry {
+            addr: SocketAddr,
+            registry: MemoryRegistry,
+        }
+
+        impl Registry for LoopbackRegistry {
+            fn name(&self) -> &str {
+                self.registry.name()
+            }
+
+            fn versions(&self, name: &PackageName) -> Result<Vec<PackageSummary>, RegistryError> {
+                let mut stream = TcpStream::connect(self.addr)?;
+                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                writeln!(stream, "GET /index/{name}.toml HTTP/1.0\r\n\r")?;
+                let mut status = String::new();
+                BufReader::new(stream).read_line(&mut status)?;
+                assert_eq!(status, "HTTP/1.0 200 OK\r\n");
+                self.registry.versions(name)
+            }
+
+            fn fetch_source(
+                &self,
+                id: &PackageId,
+                expected: &Digest,
+                cas: &boba_cas::LocalCas,
+            ) -> Result<Digest, RegistryError> {
+                self.registry.fetch_source(id, expected, cas)
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut line = String::new();
+                let mut reader = BufReader::new(&mut stream);
+                reader.read_line(&mut line).unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                requests.push(line);
+                while {
+                    line = String::new();
+                    reader.read_line(&mut line).unwrap() > 0 && line != "\r\n"
+                } {}
+                stream
+                    .write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap();
+            }
+            requests
+        });
+
+        let source = SourceId::default_registry();
+        let dependency = |name: &str| DependencySpec {
+            name: name.parse().unwrap(),
+            source: source.clone(),
+            req: "*".parse().unwrap(),
+            cfg: None,
+            optional: false,
+            features: Vec::new(),
+            default_features: true,
+        };
+        let mut registry = MemoryRegistry::new("loopback");
+        for (name, major, dependencies) in [
+            ("app", 1, vec![dependency("unused")]),
+            ("app", 2, vec![dependency("needed")]),
+            ("needed", 1, Vec::new()),
+        ] {
+            registry
+                .add(
+                    PackageSummary {
+                        id: PackageId {
+                            name: name.parse().unwrap(),
+                            source: source.clone(),
+                            version: Version::new(major, 0, 0),
+                        },
+                        checksum: Digest::of(b""),
+                        sha256: None,
+                        download_url: None,
+                        dependencies,
+                        features: BTreeMap::new(),
+                        build: Default::default(),
+                        language: None,
+                    },
+                    Vec::new(),
+                )
+                .unwrap();
+        }
+        let request = ResolveRequest {
+            roots: vec![ResolveRoot {
+                package: PackageId {
+                    name: "root".parse().unwrap(),
+                    source: SourceId::path(".").unwrap(),
+                    version: Version::new(1, 0, 0),
+                },
+                dependencies: vec![dependency("app")],
+                targets: vec!["x86_64-linux-gnu".parse().unwrap()],
+            }],
+            policy: VersionPolicy::Newest,
+            locked: None,
+        };
+        let registries =
+            Registries::from([(source, Box::new(LoopbackRegistry { addr, registry }) as _)]);
+        let seed = fallback_seed(&request, &registries);
+        drop(TcpStream::connect(addr).unwrap());
+        assert_eq!(
+            server.join().unwrap(),
+            [
+                "GET /index/app.toml HTTP/1.0\r\n",
+                "GET /index/needed.toml HTTP/1.0\r\n",
+            ]
+        );
+        assert_eq!(seed.unwrap().packages.len(), 3);
+    }
 
     #[test]
     fn guided_neighborhood_ranks_misses_and_stays_one_hop() {
