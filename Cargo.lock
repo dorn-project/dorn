@@ -597,15 +597,19 @@ name = "dorn-index"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "clap",
  "dorn-core",
  "dorn-recipe",
  "ed25519-dalek",
+ "getrandom 0.4.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "spdx",
+ "tempfile",
  "thiserror",
  "url",
+ "zeroize",
 ]
 
 [[package]]
