@@ -44,6 +44,7 @@ every build variant.
 | `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Pass | Pass |
 | `bsdtar` | libarchive 3.8.1 | Upstream CMake CLI; gzip via zlib and Zstandard via zstd | Local Dorn v1 | Pass | Pass (`zstd_static.lib`) | Pass |
 | `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Pass | Pass |
+| `native_git_registry` | spdlog 1.15.3, fmt 11.2.0, nlohmann/json 3.12.0 | CMake; spdlog → fmt, separate C++ consumer | Native Git (local signed snapshots) | Pass | Untested | Untested |
 | `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Pass | Pass |
 | `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Pass | Pass |
 | `lz4_msbuild` | LZ4 1.10.0 | MSBuild; upstream VS2022 project, static | Local Dorn v1 | Not applicable (MSBuild backend) | Pass | Not applicable (MSBuild backend) |
@@ -67,6 +68,13 @@ rejects plaintext HTTP indexes. The foreign tests exercise the adapters'
 supported static metadata layouts, not the full upstream ports or package
 managers. They prefill the pinned-archive cache after fetching the upstream
 archive; Dorn verifies the foreign pin when resolving and building offline.
+
+The native Git test commits signed metadata to a temporary Git repository;
+Dorn downloads the SHA-256-pinned archives from upstream over HTTPS. It
+locks, builds, and installs three libraries, then publishes a new snapshot
+without spdlog and verifies that the lock still references the original
+revision. With the repository unavailable, Dorn reinstalls into an empty
+prefix from cache, where the CMake consumer builds and runs.
 
 zlib 1.3.1's CMake project always generates both static and shared targets.
 The fixture disables versioned SONAME symlinks, as in the existing zlib e2e
@@ -109,6 +117,7 @@ until those boundaries support stock output.
 ## Run
 
 Install a native C/C++ toolchain, curl, CMake 3.24 or newer, and Ninja.
+The native Git case also needs Git with SHA-256 repository support.
 Install Meson for inih, Make and a POSIX shell for Unix builds, Perl for
 OpenSSL, and bubblewrap on Linux for sandboxed recipe steps. The suite requires
 network access to the pinned source URLs; missing tools or downloads fail their
@@ -123,5 +132,4 @@ cargo test -p dorn-cli --test phase3 -- --ignored
 The existing ignored suites also passed on this Linux host. They cover a
 synthetic package through the vcpkg filesystem adapter, real fmt through vcpkg
 metadata migration into a local registry, and additional shared-library,
-cross-build, and signed remote **binary cache** cases. The native Git registry
-format crate is on main, but the CLI client is not.
+cross-build, and signed remote **binary cache** cases.

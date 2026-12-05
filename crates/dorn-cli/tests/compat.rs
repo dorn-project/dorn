@@ -6,6 +6,12 @@ use std::{
 };
 
 use dorn_core::{Digest, Target};
+use dorn_index::{
+    Backend, Build, ConversionStatus, Dependency, FORMAT_VERSION, INDEX_PATH, MANIFEST_PATH,
+    Manifest, Metadata, PackageIndex, Provenance, Release as IndexRelease, SIGNATURES_PATH,
+    Signatures, SourcePin, package_index_path,
+};
+use dorn_lockfile::Lockfile;
 use sha2::{Digest as _, Sha256};
 
 struct Release {
@@ -392,6 +398,200 @@ fn sparse_https_json() {
         "url = 'https://compat-sparse.fixture.invalid/'\nindex = 'https://raw.githubusercontent.com/dorn-project/dorn/3a0b9e1e85b06ca01f5ed1b8d431fbcbccc79d50e625c4be3f6842e94985175e/crates/dorn-cli/tests/fixtures/compat/sparse/'",
         JSON.name,
         false,
+    );
+}
+
+#[test]
+#[ignore = "downloads pinned upstream sources and needs a native toolchain"]
+fn native_git_registry() {
+    const REGISTRY: &str = "https://compat.fixture.invalid/registry";
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let registry = root.join("registry");
+    fs::create_dir(&registry).unwrap();
+    let git = |args: &[&str]| {
+        success(
+            Command::new("git")
+                .current_dir(&registry)
+                .args([
+                    "-c",
+                    "user.name=Dorn Compat",
+                    "-c",
+                    "user.email=compat@example.test",
+                ])
+                .args(args),
+        )
+    };
+    git(&["init", "--quiet", "--object-format=sha256", "-b", "main"]);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut manifest = Manifest {
+        schema: FORMAT_VERSION,
+        registry: REGISTRY.into(),
+        sequence: 1,
+        issued_at: now - 60,
+        expires_at: now + 3600,
+        packages: Default::default(),
+    };
+    for release in [&FMT, &SPDLOG, &JSON] {
+        let name = release.name.parse().unwrap();
+        let options: toml::Table =
+            toml::from_str(&format!("options = {{ {} }}", release.options)).unwrap();
+        let index = PackageIndex {
+            schema: FORMAT_VERSION,
+            name,
+            versions: vec![IndexRelease {
+                version: release.version.parse().unwrap(),
+                yanked: false,
+                metadata: Metadata {
+                    license: "MIT".into(),
+                    homepage: None,
+                    language: Some("c++".into()),
+                },
+                source: SourcePin {
+                    url: release.url.into(),
+                    blake3: Digest::of(&download(release)),
+                    sha256: Some(release.sha256.into()),
+                    sha512: None,
+                    strip_components: 1,
+                },
+                dependencies: release
+                    .dependencies
+                    .iter()
+                    .map(|dep| Dependency {
+                        name: dep.name.parse().unwrap(),
+                        source: None,
+                        req: format!("={}", dep.version).parse().unwrap(),
+                        cfg: None,
+                        features: Vec::new(),
+                        optional: false,
+                        default_features: true,
+                    })
+                    .collect(),
+                features: Default::default(),
+                build: Build {
+                    backend: Backend::Cmake,
+                    options: options["options"].clone().try_into().unwrap(),
+                    recipe: None,
+                    patches: Vec::new(),
+                },
+                provenance: Provenance {
+                    ecosystem: "dorn".into(),
+                    upstream_url: None,
+                    upstream_ref: None,
+                    upstream_revision: None,
+                    importer_version: None,
+                    status: ConversionStatus::Native,
+                },
+            }],
+        };
+        write(
+            &registry.join(package_index_path(&index.name)),
+            index.canonical_bytes().unwrap(),
+        );
+        manifest
+            .packages
+            .insert(index.name.clone(), index.digest().unwrap());
+    }
+    let publish = |manifest: &Manifest| {
+        write(
+            &registry.join(MANIFEST_PATH),
+            manifest.canonical_bytes().unwrap(),
+        );
+        write(
+            &registry.join(SIGNATURES_PATH),
+            Signatures::sign(manifest, &[[42; 32]])
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+        );
+        git(&["add", "--", INDEX_PATH]);
+        git(&["commit", "--quiet", "-m", "publish registry snapshot"]);
+        String::from_utf8(git(&["rev-parse", "HEAD"]).stdout)
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    let first = publish(&manifest);
+    let location = url::Url::from_directory_path(&registry).unwrap();
+    write(
+        &root.join("dorn.toml"),
+        format!(
+            r#"[package]
+name = "consumer"
+version = "1.0.0"
+targets = ["{}"]
+[registries.fixture]
+protocol = "git"
+url = "{REGISTRY}"
+index = "{location}"
+trusted-keys = ["ed25519:GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE="]
+[dependencies]
+{:?} = {{ registry = "fixture", version = "={}" }}
+{:?} = {{ registry = "fixture", version = "={}" }}
+"#,
+            Target::host(),
+            SPDLOG.name,
+            SPDLOG.version,
+            JSON.name,
+            JSON.version,
+        ),
+    );
+    success(dorn(root).arg("lock"));
+    let lock_path = root.join("dorn.lock");
+    let locked = fs::read_to_string(&lock_path).unwrap();
+    let lock = Lockfile::from_str(&locked).unwrap();
+    assert_eq!(lock.registries.len(), 1);
+    assert_eq!(lock.registries[0].revision, first);
+    let spdlog_name = SPDLOG.name.parse().unwrap();
+    let fmt_name = FMT.name.parse().unwrap();
+    let spdlog = lock
+        .packages
+        .iter()
+        .find(|p| p.name == spdlog_name)
+        .unwrap();
+    assert!(spdlog.dependencies.iter().any(|dep| dep.name == fmt_name));
+    success(dorn(root).arg("build"));
+    let prefix = root.join("prefix");
+    success(dorn(root).args(["install", "--prefix"]).arg(&prefix));
+
+    manifest.sequence += 1;
+    manifest.packages.remove(&spdlog_name).unwrap();
+    fs::remove_file(registry.join(package_index_path(&spdlog_name))).unwrap();
+    assert_ne!(publish(&manifest), first);
+    success(dorn(root).args(["lock", "--locked"]));
+    assert_eq!(fs::read_to_string(&lock_path).unwrap(), locked);
+
+    fs::rename(&registry, root.join("registry-unavailable")).unwrap();
+    fs::remove_dir_all(&prefix).unwrap();
+    success(dorn(root).args(["--offline", "lock", "--locked"]));
+    success(
+        dorn(root)
+            .args(["--offline", "install", "--prefix"])
+            .arg(&prefix),
+    );
+    assert_eq!(fs::read_to_string(&lock_path).unwrap(), locked);
+    consume(
+        root,
+        "CXX",
+        &format!(
+            r#"{JSON_LINK}
+find_package(fmt CONFIG REQUIRED PATHS "${{CMAKE_PREFIX_PATH}}" NO_DEFAULT_PATH)
+find_package(spdlog CONFIG REQUIRED PATHS "${{CMAKE_PREFIX_PATH}}" NO_DEFAULT_PATH)
+target_link_libraries(consumer PRIVATE spdlog::spdlog)
+"#
+        ),
+        r#"
+#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
+int main() {
+    int answer = nlohmann::json::parse(R"({"answer":42})").at("answer");
+    spdlog::info("answer={}", answer);
+    return answer != 42;
+}
+"#,
     );
 }
 
