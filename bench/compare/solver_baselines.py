@@ -123,16 +123,18 @@ def summarize(report, rows):
     text = [
         "# Joint solver baselines", "",
         f"{report['repeat']} repeats, {report['timeout_seconds']:g} s wall limit; "
-        f"{report['jobs']} concurrent isolated processes. Times and RSS are medians; "
+        f"independent exact trials used up to {report['jobs']} concurrent isolated processes. Times and RSS are medians; "
         "objectives are lexicographic median-low among available incumbents.",
         "Bounds shown for timeouts are median-low in their native units. "
         "Solve times for externally stopped runs are cutoff estimates. "
         "A dash means not measured or no incumbent/proof.",
-        "Boba rows are reused from the earlier serial LNS benchmark; "
+        "PubGrub, ExactSolver, and LNS rows come from the earlier serial LNS benchmark; "
         "their in-process times do not isolate encoding.", "",
         "| Workload | Solver | Encode s | Variables / rows | Solve s | Wall s | RSS MiB | First s | Objective | Proved / timeout | Timeout bound | Gap |",
         "|---|---|---:|---:|---:|---:|---:|---:|---|---:|---|---|",
     ]
+    if notes := report.get("measurement_notes"):
+        text[6:6] = notes + [""]
     for workload, entries in rows.items():
         proven = {tuple(s["objective"]) for samples in entries.values() for s in samples if s["proven_optimal"]}
         feasible = [tuple(s["objective"]) for samples in entries.values() for s in samples if "objective" in s]
@@ -160,6 +162,43 @@ def summarize(report, rows):
     return "\n".join(text) + "\n"
 
 
+def write_report(output, report, rows):
+    table = summarize(report, rows)
+    output.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    output.with_suffix(".md").write_text(table, encoding="utf-8")
+
+
+def add_resolvo(report, resolvo, output):
+    for field in ("repeat", "timeout_seconds", "seed", "platform"):
+        if report[field] != resolvo[field]:
+            raise ValueError(f"Resolvo report has different {field}")
+    rows = {}
+    for entry in report["entries"]:
+        rows.setdefault(entry["workload"], {})[entry["solver"]] = entry["samples"]
+    seen = set()
+    for entry in resolvo["entries"]:
+        workload = entry["workload"]
+        if (entry["solver"] != "resolvo" or workload not in rows or workload in seen
+                or len(entry["samples"]) + entry["timeouts"] != report["repeat"]):
+            raise ValueError(f"unexpected Resolvo trial count or workload: {workload}")
+        seen.add(workload)
+        rows[workload]["resolvo"] = [
+            dict(sample, status="feasible", proven_optimal=False, wall_seconds=sample["seconds"])
+            for sample in entry["samples"]
+        ] + [dict(status="timeout", proven_optimal=False, wall_seconds=report["timeout_seconds"])
+             for _ in range(entry["timeouts"])]
+    if seen != rows.keys():
+        raise ValueError("missing Resolvo workloads")
+    report["entries"] = []
+    report["resolvo_version"] = tomllib.loads((HERE / "versions.toml").read_text(encoding="utf-8"))["tools"]["resolvo"]
+    notes = report.setdefault("measurement_notes", [])
+    note = ("Resolvo ran serially, newest-first, and did not optimize the joint objective. "
+            "Its encoding counts candidate releases and requirements.")
+    if note not in notes:
+        notes.append(note)
+    write_report(output, report, rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path)
@@ -168,11 +207,18 @@ def main():
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--boba", type=Path)
+    parser.add_argument("--add-resolvo", type=Path, metavar="JOINT_REPORT",
+                        help="merge a serial Resolvo report into an existing report (inputs)")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--scratch", type=Path)
     args = parser.parse_args()
     if args.worker:
         return worker(args.worker, args.inputs, args.timeout)
+    if args.add_resolvo:
+        if not args.output:
+            parser.error("--add-resolvo requires --output")
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        return add_resolvo(load(args.inputs), load(args.add_resolvo), args.output)
     if not all((args.boba, args.output, args.scratch)) or min(args.jobs, args.repeat, args.timeout) <= 0:
         parser.error("expected positive jobs/repeat/timeout and --boba, --output, --scratch")
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -212,9 +258,7 @@ def main():
             print(workload, solver, trial["status"], trial.get("objective"), flush=True)
     report = dict(platform=baseline["platform"], seed=baseline["seed"], repeat=args.repeat,
                   timeout_seconds=args.timeout, jobs=args.jobs, entries=[])
-    table = summarize(report, rows)
-    args.output.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    args.output.with_suffix(".md").write_text(table, encoding="utf-8")
+    write_report(args.output, report, rows)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,8 @@ use serde::Deserialize;
 
 #[path = "joint_bench/lns.rs"]
 mod lns;
+#[path = "joint_bench/resolvo.rs"]
+mod resolvo;
 
 #[derive(Clone, Deserialize)]
 struct Entry {
@@ -115,14 +117,24 @@ impl CostModel for UnitCost {
     }
 }
 
+impl CostModel for Model {
+    fn compile_cost(&self, unit: &PlannedUnit) -> u64 {
+        self.entries(&unit.package)
+            .iter()
+            .find(|entry| unit.config.options.get("variant") == Some(&entry.name))
+            .map_or(0, |entry| u64::from(entry.cost))
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
-    let mode = args.next().ok_or("expected pubgrub, exact, or lns")?;
+    let mode = args
+        .next()
+        .ok_or("expected pubgrub, exact, lns, or resolvo")?;
     let manifest = Manifest::from_path("boba.toml")?;
     let registry = LocalRegistry::open("registry")?;
     let source = registry.source().clone();
     let target = manifest.package.targets.first().ok_or("no target")?.clone();
-    let registries: Registries = BTreeMap::from([(source.clone(), Box::new(registry) as _)]);
     let mut dependencies = manifest.dependencies();
     for dep in &mut dependencies {
         dep.source = source.clone();
@@ -156,6 +168,64 @@ fn main() -> Result<(), Box<dyn Error>> {
         flags: BTreeMap::new(),
     };
     let started = Instant::now();
+    if mode == "resolvo" {
+        let resolution = resolvo::lock(&request.roots[0], &registry)?;
+        let mut variants = BTreeMap::new();
+        let mut configs = BTreeMap::new();
+        for package in &resolution.lock.packages {
+            if package.source != source {
+                continue;
+            }
+            let id = PackageId {
+                name: package.name.clone(),
+                version: package.version.clone(),
+                source: package.source.clone(),
+            };
+            let entry = model
+                .entries(&id)
+                .iter()
+                .min_by_key(|entry| {
+                    let variant = entry.variant(&abi);
+                    match variant.cached_abi(&abi) {
+                        Some(producer) => (0, producer != &abi, variant.options),
+                        None => (entry.cost, false, variant.options),
+                    }
+                })
+                .ok_or("no build variant")?;
+            configs.insert(
+                id.key(),
+                vec![BuildConfig {
+                    profile: "release".into(),
+                    options: entry.options(),
+                }],
+            );
+            variants.insert(id.name.to_string(), entry.name.clone());
+        }
+        let lock = JointPlanner
+            .choose(
+                [PlanRequest {
+                    lock: &resolution.lock,
+                    target,
+                    abi,
+                    configs,
+                }],
+                &model,
+                &model,
+            )?
+            .ok_or("no Resolvo lock to plan")?;
+        println!(
+            "{} {} {} {} {}",
+            started.elapsed().as_nanos(),
+            resolution.encoding_nanos,
+            resolution.solve_nanos,
+            resolution.releases,
+            resolution.requirements
+        );
+        println!("{}", serde_json::to_string(&variants)?);
+        print!("{}", lock.to_string()?);
+        return Ok(());
+    }
+    let registries: Registries = BTreeMap::from([(source.clone(), Box::new(registry) as _)]);
     let (lock, variants) = match mode.as_str() {
         "pubgrub" | "lns" => {
             let newest = PubGrubSolver.solve(&request, &registries)?;
@@ -261,7 +331,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .collect::<Result<_, Box<dyn Error>>>()?,
             )
         }
-        _ => return Err("expected pubgrub, exact, or lns".into()),
+        _ => return Err("expected pubgrub, exact, lns, or resolvo".into()),
     };
     println!("{}", started.elapsed().as_nanos());
     println!("{}", serde_json::to_string(&variants)?);

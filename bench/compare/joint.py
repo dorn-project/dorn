@@ -71,6 +71,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--scaling", action="store_true", help="include 250, 1000 and 4000 packages")
     parser.add_argument("--lns", action="store_true", help="also run LNS with 1 s and 5 s budgets")
+    parser.add_argument("--resolvo", action="store_true", help="run only the newest-first Resolvo baseline")
     parser.add_argument("--exe", type=Path, default=REPO / "target/release/examples" /
                         ("joint_bench.exe" if SYSTEM == "windows" else "joint_bench"))
     parser.add_argument("--scratch", type=Path, default=Path.home() / "boba-compare-runs")
@@ -78,13 +79,16 @@ def main():
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be positive")
+    if args.resolvo and args.lns:
+        parser.error("--resolvo and --lns are mutually exclusive")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     scratch = args.scratch.resolve() / f"joint-{stamp}"
     print(f"Scratch and raw logs: {scratch}", flush=True)
     seed = PINS["baseline"]["seed"]
     entries = []
     timeout = 60
-    lines = ["# Exact joint optimization", "", f"Linux-first benchmark: {platform.platform()}.",
+    heading = "Resolvo + JointPlanner" if args.resolvo else "Exact joint optimization"
+    lines = [f"# {heading}", "", f"Linux-first benchmark: {platform.platform()}.",
              f"{args.repeat} measured processes per row; median [min, max]. Objective is (miss cost, ABI relaxations, version distance).",
              f"Timeout: {timeout} seconds per process. Timings and RSS summarize completed trials only.",
              "", "| Workload | Solver | Solve + plan (ms) | Wall (s) | Peak RSS (MiB) | Objective | Completed |",
@@ -100,7 +104,10 @@ def main():
             universe.boba(work, model, f"{ARCH}-{TARGETS[SYSTEM]}")
             universe.save(work / "universe.json", model)
             universe.save(work / "costs.json", costs)
-            solvers = ("pubgrub", "exact", "lns-1s", "lns-5s") if args.lns else ("pubgrub", "exact")
+            if args.resolvo:
+                solvers = ("resolvo",)
+            else:
+                solvers = ("pubgrub", "exact", "lns-1s", "lns-5s") if args.lns else ("pubgrub", "exact")
             for solver in solvers:
                 print(f"{label}: {solver}", flush=True)
                 session = Session(solver, [str(args.exe.resolve())], work / solver)
@@ -117,7 +124,14 @@ def main():
                             raise
                         timeouts += 1
                         continue
-                    nanos, _, plan = output.partition("\n")
+                    timing, _, plan = output.partition("\n")
+                    nanos, *extra = map(int, timing.split())
+                    if solver == "resolvo":
+                        encoding, solve, releases, requirements = extra
+                        sample.update(encoding_seconds=encoding / 1e9, solve_seconds=solve / 1e9,
+                                      unit="candidate releases / requirements",
+                                      variables=releases, constraints=requirements,
+                                      first_solution_seconds=solve / 1e9)
                     if reference_plan is None:
                         reference_plan = plan
                     if not lns:
@@ -132,14 +146,14 @@ def main():
                         variants = {name: "default" for name in chosen}
                     if set(variants) != set(chosen):
                         raise ValueError("build variants do not match locked packages")
-                    if lns:
+                    if lns or solver == "resolvo":
                         for package in packages:
                             deps = model["roots"] if package["name"] == universe.ROOT else model["packages"][package["name"]][package["version"]]
                             expected = {name: chosen[name] for name in deps}
                             actual = {dep["name"]: dep["version"] for dep in package.get("dependency", [])}
                             if actual != expected:
                                 raise ValueError(f"incorrect locked dependencies for {package['name']}")
-                    samples.append(sample | {"solve_nanoseconds": int(nanos),
+                    samples.append(sample | {"solve_nanoseconds": nanos,
                                              "objective": objective(model, costs, chosen, variants)})
                 scores = sorted(s["objective"] for s in samples)
                 score = statistics.median_low(scores) if scores else None
@@ -166,7 +180,9 @@ def main():
                 print(row, flush=True)
                 entries.append({"workload": label, "solver": solver, "brute_force_optimum": optimum,
                                 "samples": samples, "timeouts": timeouts})
-    if args.lns:
+    if args.resolvo:
+        suite = "joint-resolvo-scaling" if args.scaling else "joint-resolvo"
+    elif args.lns:
         suite = "joint-lns-scaling" if args.scaling else "joint-lns"
     else:
         suite = "joint-scaling" if args.scaling else "joint-abi"

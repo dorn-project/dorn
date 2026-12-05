@@ -1,9 +1,12 @@
 # Joint solver baselines
 
-5 repeats, 60 s wall limit; 8 concurrent isolated processes. Times and RSS are medians; objectives are lexicographic median-low among available incumbents.
+5 repeats, 60 s wall limit; independent exact trials used up to 8 concurrent isolated processes. Times and RSS are medians; objectives are lexicographic median-low among available incumbents.
 Bounds shown for timeouts are median-low in their native units. Solve times for externally stopped runs are cutoff estimates. A dash means not measured or no incumbent/proof.
-Boba rows are reused from the earlier serial LNS benchmark; their in-process times do not isolate encoding.
-The new trials overlapped a build-suite refresh on the same host. Treat time comparisons as indicative, not controlled serial speedups. The 60 s watchdog cutoff excludes scheduling and teardown latency; maximum measured wall time was 60.660 s.
+PubGrub, ExactSolver, and LNS rows come from the earlier serial LNS benchmark; their in-process times do not isolate encoding.
+
+The independent exact trials overlapped a build-suite refresh. Treat time comparisons as indicative, not controlled serial speedups.
+The 60 s watchdog requests termination; maximum measured wall including scheduling and teardown was 60.660 s.
+Resolvo ran serially, newest-first, and did not optimize the joint objective. Its encoding counts candidate releases and requirements.
 
 | Workload | Solver | Encode s | Variables / rows | Solve s | Wall s | RSS MiB | First s | Objective | Proved / timeout | Timeout bound | Gap |
 |---|---|---:|---:|---:|---:|---:|---:|---|---:|---|---|
@@ -15,6 +18,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | small / lower-only | pb-exact | 0.004 | 24 / 50 | 0.001 | 0.120 | 24.961 | 0.000 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / lower-only | z3 | 0.069 | 24 / 50 | 0.031 | 0.325 | 53.828 | 0.003 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / lower-only | cp-sat | 0.460 | 24 / 50 | 0.004 | 0.660 | 93.797 | 0.004 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
+| small / lower-only | resolvo | 0.000 | 24 / 42 | 0.000 | 0.003 | 4.750 | 0.000 | (281, 0, 0) | 0 / 0 | — | (256, 0, -9) |
 | small / bounded | pubgrub | — | — | 0.002 | 0.004 | 4.750 | — | (141, 0, 6) | 0 / 0 | — | (116, 0, -3) |
 | small / bounded | exact | — | — | 0.001 | 0.003 | 4.750 | — | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / bounded | lns-5s | — | — | 0.009 | 0.011 | 5.125 | — | (25, 0, 9) | 0 / 0 | — | (0, 0, 0) |
@@ -23,6 +27,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | small / bounded | pb-exact | 0.004 | 24 / 50 | 0.001 | 0.167 | 24.957 | 0.000 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / bounded | z3 | 0.069 | 24 / 50 | 0.026 | 0.253 | 53.887 | 0.003 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / bounded | cp-sat | 0.486 | 24 / 50 | 0.004 | 0.730 | 94.023 | 0.003 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
+| small / bounded | resolvo | 0.000 | 24 / 42 | 0.000 | 0.003 | 4.750 | 0.000 | (232, 0, 3) | 0 / 0 | — | (207, 0, -6) |
 | medium / lower-only | pubgrub | — | — | 0.005 | 0.007 | 5.125 | — | (537, 2, 14) | 0 / 0 | — | (484, 0, -41) |
 | medium / lower-only | exact | — | — | 0.003 | 0.005 | 5.625 | — | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / lower-only | lns-5s | — | — | 0.056 | 0.059 | 6.000 | — | (53, 2, 55) | 0 / 0 | — | (0, 0, 0) |
@@ -31,6 +36,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | medium / lower-only | pb-exact | 0.015 | 120 / 252 | 0.003 | 0.202 | 25.051 | 0.001 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / lower-only | z3 | 0.165 | 120 / 252 | 0.361 | 0.628 | 56.984 | 0.006 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / lower-only | cp-sat | 0.459 | 120 / 252 | 0.016 | 0.705 | 96.129 | 0.009 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
+| medium / lower-only | resolvo | 0.000 | 120 / 228 | 0.000 | 0.005 | 5.125 | 0.000 | (611, 3, 0) | 0 / 0 | — | (558, 1, -55) |
 | medium / bounded | pubgrub | — | — | 0.005 | 0.007 | 5.250 | — | (719, 1, 16) | 0 / 0 | — | (666, -1, -39) |
 | medium / bounded | exact | — | — | 0.003 | 0.005 | 5.500 | — | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / bounded | lns-5s | — | — | 0.056 | 0.059 | 6.000 | — | (53, 2, 55) | 0 / 0 | — | (0, 0, 0) |
@@ -39,6 +45,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | medium / bounded | pb-exact | 0.009 | 120 / 252 | 0.004 | 0.174 | 25.125 | 0.001 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / bounded | z3 | 0.129 | 120 / 252 | 0.230 | 0.563 | 56.605 | 0.006 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / bounded | cp-sat | 0.460 | 120 / 252 | 0.017 | 0.664 | 96.117 | 0.009 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
+| medium / bounded | resolvo | 0.000 | 120 / 228 | 0.000 | 0.004 | 5.125 | 0.000 | (729, 2, 4) | 0 / 0 | — | (676, 0, -51) |
 | large / lower-only | pubgrub | — | — | 0.015 | 0.018 | 6.625 | — | (2707, 3, 48) | 0 / 0 | — | (2628, -7, -173) |
 | large / lower-only | exact | — | — | 0.018 | 0.021 | 8.125 | — | (79, 10, 221) | 5 / 0 | — | (0, 0, 0) |
 | large / lower-only | lns-5s | — | — | 0.178 | 0.182 | 7.500 | — | (101, 7, 145) | 0 / 0 | — | (22, -3, -76) |
@@ -47,6 +54,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | large / lower-only | pb-exact | 0.040 | 512 / 1067 | 0.522 | 0.694 | 36.625 | 0.004 | (79, 10, 221) | 5 / 0 | — | (0, 0, 0) |
 | large / lower-only | z3 | 0.405 | 512 / 1067 | 2.373 | 2.898 | 76.180 | 0.020 | (79, 10, 221) | 5 / 0 | — | (0, 0, 0) |
 | large / lower-only | cp-sat | 0.436 | 512 / 1067 | 0.362 | 1.060 | 99.660 | 0.031 | (79, 10, 221) | 5 / 0 | — | (0, 0, 0) |
+| large / lower-only | resolvo | 0.000 | 512 / 1003 | 0.001 | 0.010 | 6.250 | 0.001 | (1662, 5, 0) | 0 / 0 | — | (1583, -5, -221) |
 | large / bounded | pubgrub | — | — | 0.015 | 0.019 | 6.594 | — | (2541, 3, 53) | 0 / 0 | — | (2462, -7, -169) |
 | large / bounded | exact | — | — | 0.019 | 0.023 | 8.125 | — | (79, 10, 222) | 5 / 0 | — | (0, 0, 0) |
 | large / bounded | lns-5s | — | — | 0.193 | 0.198 | 7.594 | — | (101, 7, 148) | 0 / 0 | — | (22, -3, -74) |
@@ -55,6 +63,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | large / bounded | pb-exact | 0.041 | 512 / 1067 | 0.606 | 0.813 | 38.500 | 0.003 | (79, 10, 222) | 5 / 0 | — | (0, 0, 0) |
 | large / bounded | z3 | 0.392 | 512 / 1067 | 1.669 | 2.180 | 71.051 | 0.020 | (79, 10, 222) | 5 / 0 | — | (0, 0, 0) |
 | large / bounded | cp-sat | 0.444 | 512 / 1067 | 0.217 | 0.934 | 99.438 | 0.032 | (79, 10, 222) | 5 / 0 | — | (0, 0, 0) |
+| large / bounded | resolvo | 0.000 | 512 / 1003 | 0.001 | 0.010 | 6.250 | 0.001 | (1654, 5, 6) | 0 / 0 | — | (1575, -5, -216) |
 | 250 / lower-only | pubgrub | — | — | 0.061 | 0.069 | 12.441 | — | (8447, 20, 145) | 0 / 0 | — | (8174, -6, -594) |
 | 250 / lower-only | exact | — | — | 0.337 | 0.347 | 26.508 | — | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / lower-only | lns-5s | — | — | 1.071 | 1.079 | 13.191 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
@@ -63,6 +72,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | 250 / lower-only | pb-exact | 0.158 | 2000 / 4229 | 59.832 | 60.027 | 218.531 | 0.020 | (5591, 23, 836) | 0 / 5 | 14943041 weighted | (5318, -3, 97) |
 | 250 / lower-only | z3 | 1.264 | 2000 / 4229 | 58.042 | 59.464 | 308.102 | 0.081 | (273, 26, 742) | 0 / 5 | 273 compile_cost | (0, 0, 3) |
 | 250 / lower-only | cp-sat | 0.550 | 2000 / 4229 | 58.715 | 59.525 | 133.465 | 0.135 | (979, 19, 640) | 0 / 5 | 34735180 weighted | (706, -7, -99) |
+| 250 / lower-only | resolvo | 0.001 | 2000 / 3979 | 0.004 | 0.033 | 10.273 | 0.004 | (5246, 27, 0) | 0 / 0 | — | (4973, 1, -739) |
 | 250 / bounded | pubgrub | — | — | 0.060 | 0.067 | 12.461 | — | (8333, 21, 156) | 0 / 0 | — | (8060, -5, -583) |
 | 250 / bounded | exact | — | — | 0.328 | 0.336 | 26.508 | — | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / bounded | lns-5s | — | — | 1.109 | 1.117 | 13.211 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
@@ -71,6 +81,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | 250 / bounded | pb-exact | 0.152 | 2000 / 4229 | 59.239 | 59.579 | 227.512 | 0.018 | (926, 27, 757) | 0 / 5 | 14943041 weighted | (653, 1, 18) |
 | 250 / bounded | z3 | 1.333 | 2000 / 4229 | 37.638 | 39.060 | 244.426 | 0.077 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / bounded | cp-sat | 0.626 | 2000 / 4229 | 58.639 | 59.493 | 134.176 | 0.153 | (891, 22, 508) | 0 / 5 | 34735189 weighted | (618, -4, -231) |
+| 250 / bounded | resolvo | 0.001 | 2000 / 3979 | 0.004 | 0.034 | 10.648 | 0.004 | (5157, 28, 6) | 0 / 0 | — | (4884, 2, -733) |
 | 1000 / lower-only | pubgrub | — | — | 0.273 | 0.296 | 35.922 | — | (36738, 83, 678) | 0 / 0 | — | (35585, -43, -2265) |
 | 1000 / lower-only | exact | — | — | 7.151 | 7.177 | 61.734 | — | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / lower-only | lns-5s | — | — | 4.763 | 4.789 | 37.297 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
@@ -79,6 +90,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | 1000 / lower-only | pb-exact | 0.935 | 8000 / 16979 | 58.919 | 60.049 | 632.652 | 0.165 | (21517, 80, 3489) | 0 / 5 | 728832111 weighted | (20364, -46, 546) |
 | 1000 / lower-only | z3 | 6.397 | 8000 / 16979 | 52.977 | 59.636 | 268.773 | 0.488 | (4646, 167, 3338) | 0 / 5 | 398 compile_cost | (3493, 41, 395) |
 | 1000 / lower-only | cp-sat | 2.106 | 8000 / 16979 | 57.176 | 59.792 | 233.941 | 0.937 | (7280, 90, 3034) | 0 / 5 | 3518473262 weighted | (6127, -36, 91) |
+| 1000 / lower-only | resolvo | 0.005 | 8000 / 15979 | 0.017 | 0.135 | 28.500 | 0.017 | (23247, 97, 0) | 0 / 0 | — | (22094, -29, -2943) |
 | 1000 / bounded | pubgrub | — | — | 0.266 | 0.289 | 35.957 | — | (36738, 83, 678) | 0 / 0 | — | (35585, -43, -2265) |
 | 1000 / bounded | exact | — | — | 7.533 | 7.562 | 61.109 | — | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / bounded | lns-5s | — | — | 4.594 | 4.619 | 36.707 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
@@ -87,6 +99,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | 1000 / bounded | pb-exact | 0.725 | 8000 / 16979 | 58.704 | 59.588 | 621.715 | 0.116 | (16564, 112, 3496) | 0 / 5 | 728832111 weighted | (15411, -14, 553) |
 | 1000 / bounded | z3 | 5.916 | 8000 / 16979 | 53.401 | 59.583 | 285.344 | 0.548 | (4549, 163, 3316) | 0 / 5 | 398 compile_cost | (3396, 37, 373) |
 | 1000 / bounded | cp-sat | 1.548 | 8000 / 16979 | 57.754 | 59.601 | 266.719 | 1.013 | (7790, 116, 5515) | 0 / 5 | 3518473262 weighted | (6637, -10, 2572) |
+| 1000 / bounded | resolvo | 0.005 | 8000 / 15979 | 0.017 | 0.134 | 28.500 | 0.017 | (23290, 97, 5) | 0 / 0 | — | (22137, -29, -2938) |
 | 4000 / lower-only | pubgrub | — | — | 1.354 | 1.447 | 128.336 | — | (140904, 340, 2507) | 0 / 0 | — | (136445, -124, -8604) |
 | 4000 / lower-only | exact | — | — | — | 60.000 | — | — | — | 0 / 5 | — | — |
 | 4000 / lower-only | lns-5s | — | — | 4.818 | 4.912 | 129.465 | — | (10747, 410, 7750) | 0 / 0 | — | (6288, -54, -3361) |
@@ -95,6 +108,7 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | 4000 / lower-only | pb-exact | 3.046 | 32000 / 67979 | 56.954 | 60.075 | 829.637 | 0.365 | (91578, 352, 12040) | 0 / 5 | 32713344350 weighted | (87119, -112, 929) |
 | 4000 / lower-only | z3 | 21.748 | 32000 / 67979 | 38.252 | 60.048 | 515.242 | 2.512 | (68839, 372, 12993) | 0 / 5 | 0 compile_cost | (64380, -92, 1882) |
 | 4000 / lower-only | cp-sat | 4.469 | 32000 / 67979 | 54.897 | 59.742 | 395.516 | — | — | 0 / 5 | 203455944009 weighted | — |
+| 4000 / lower-only | resolvo | 0.026 | 32000 / 63979 | 0.081 | 0.579 | 99.879 | 0.081 | (92852, 335, 0) | 0 / 0 | — | (88393, -129, -11111) |
 | 4000 / bounded | pubgrub | — | — | 1.236 | 1.332 | 128.477 | — | (140751, 337, 2545) | 0 / 0 | — | (136277, -128, -8572) |
 | 4000 / bounded | exact | — | — | — | 60.000 | — | — | — | 0 / 5 | — | — |
 | 4000 / bounded | lns-5s | — | — | 4.825 | 4.928 | 129.352 | — | (10896, 408, 7707) | 0 / 0 | — | (6422, -57, -3410) |
@@ -103,3 +117,4 @@ The new trials overlapped a build-suite refresh on the same host. Treat time com
 | 4000 / bounded | pb-exact | 3.255 | 32000 / 67979 | 56.324 | 60.094 | 829.570 | 0.483 | (92042, 353, 12061) | 0 / 5 | 30808800328 weighted | (87568, -112, 944) |
 | 4000 / bounded | z3 | 24.302 | 32000 / 67979 | 35.698 | 59.818 | 515.484 | 2.447 | (92102, 355, 2944) | 0 / 5 | 0 compile_cost | (87628, -110, -8173) |
 | 4000 / bounded | cp-sat | 5.703 | 32000 / 67979 | 53.670 | 59.728 | 394.637 | — | — | 0 / 5 | 203455944011 weighted | — |
+| 4000 / bounded | resolvo | 0.026 | 32000 / 63979 | 0.083 | 0.588 | 99.883 | 0.083 | (92854, 335, 5) | 0 / 0 | — | (88380, -130, -11112) |

@@ -4,6 +4,11 @@
   "repeat": 5,
   "timeout_seconds": 60,
   "jobs": 8,
+  "measurement_notes": [
+    "The independent exact trials overlapped a build-suite refresh. Treat time comparisons as indicative, not controlled serial speedups.",
+    "The 60 s watchdog requests termination; maximum measured wall including scheduling and teardown was 60.660 s.",
+    "Resolvo ran serially, newest-first, and did not optimize the joint objective. Its encoding counts candidate releases and requirements."
+  ],
   "entries": [
     {
       "workload": "small / lower-only",
@@ -876,6 +881,117 @@
         0,
         0,
         0
+      ]
+    },
+    {
+      "workload": "small / lower-only",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.003626706005888991,
+          "peak_rss_bytes": 4980736,
+          "encoding_seconds": 9.0406e-05,
+          "solve_seconds": 0.000115524,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 0.000115524,
+          "solve_nanoseconds": 911361,
+          "objective": [
+            281,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.003626706005888991
+        },
+        {
+          "seconds": 0.0030988040016382,
+          "peak_rss_bytes": 4980736,
+          "encoding_seconds": 8.9546e-05,
+          "solve_seconds": 8.6987e-05,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 8.6987e-05,
+          "solve_nanoseconds": 804834,
+          "objective": [
+            281,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.0030988040016382
+        },
+        {
+          "seconds": 0.0028839399965363555,
+          "peak_rss_bytes": 4980736,
+          "encoding_seconds": 8.0534e-05,
+          "solve_seconds": 8.5704e-05,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 8.5704e-05,
+          "solve_nanoseconds": 797736,
+          "objective": [
+            281,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.0028839399965363555
+        },
+        {
+          "seconds": 0.0028447660006349906,
+          "peak_rss_bytes": 4980736,
+          "encoding_seconds": 7.7159e-05,
+          "solve_seconds": 8.0609e-05,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 8.0609e-05,
+          "solve_nanoseconds": 781596,
+          "objective": [
+            281,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.0028447660006349906
+        },
+        {
+          "seconds": 0.002958156997920014,
+          "peak_rss_bytes": 4980736,
+          "encoding_seconds": 0.000101371,
+          "solve_seconds": 8.8428e-05,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 8.8428e-05,
+          "solve_nanoseconds": 825404,
+          "objective": [
+            281,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.002958156997920014
+        }
+      ],
+      "optimum": [
+        25,
+        0,
+        9
+      ],
+      "gap": [
+        256,
+        0,
+        -9
       ]
     },
     {
@@ -1752,6 +1868,117 @@
       ]
     },
     {
+      "workload": "small / bounded",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.0037001770033384673,
+          "peak_rss_bytes": 5111808,
+          "encoding_seconds": 9.7966e-05,
+          "solve_seconds": 0.000110769,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 0.000110769,
+          "solve_nanoseconds": 925038,
+          "objective": [
+            232,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.0037001770033384673
+        },
+        {
+          "seconds": 0.002989840999362059,
+          "peak_rss_bytes": 4980736,
+          "encoding_seconds": 7.4004e-05,
+          "solve_seconds": 9.3936e-05,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 9.3936e-05,
+          "solve_nanoseconds": 801849,
+          "objective": [
+            232,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.002989840999362059
+        },
+        {
+          "seconds": 0.0028830920055042952,
+          "peak_rss_bytes": 4980736,
+          "encoding_seconds": 7.0814e-05,
+          "solve_seconds": 9.6852e-05,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 9.6852e-05,
+          "solve_nanoseconds": 780996,
+          "objective": [
+            232,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.0028830920055042952
+        },
+        {
+          "seconds": 0.002914044998760801,
+          "peak_rss_bytes": 4980736,
+          "encoding_seconds": 9.9476e-05,
+          "solve_seconds": 9.0283e-05,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 9.0283e-05,
+          "solve_nanoseconds": 831351,
+          "objective": [
+            232,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.002914044998760801
+        },
+        {
+          "seconds": 0.002815798005030956,
+          "peak_rss_bytes": 5111808,
+          "encoding_seconds": 0.00010508,
+          "solve_seconds": 8.4879e-05,
+          "unit": "candidate releases / requirements",
+          "variables": 24,
+          "constraints": 42,
+          "first_solution_seconds": 8.4879e-05,
+          "solve_nanoseconds": 806425,
+          "objective": [
+            232,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.002815798005030956
+        }
+      ],
+      "optimum": [
+        25,
+        0,
+        9
+      ],
+      "gap": [
+        207,
+        0,
+        -6
+      ]
+    },
+    {
       "workload": "medium / lower-only",
       "solver": "pubgrub",
       "samples": [
@@ -2622,6 +2849,117 @@
         0,
         0,
         0
+      ]
+    },
+    {
+      "workload": "medium / lower-only",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.004616026999428868,
+          "peak_rss_bytes": 5373952,
+          "encoding_seconds": 0.000131604,
+          "solve_seconds": 0.000282332,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.000282332,
+          "solve_nanoseconds": 2312164,
+          "objective": [
+            611,
+            3,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.004616026999428868
+        },
+        {
+          "seconds": 0.0044881990033900365,
+          "peak_rss_bytes": 5373952,
+          "encoding_seconds": 0.000121159,
+          "solve_seconds": 0.000280077,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.000280077,
+          "solve_nanoseconds": 2224839,
+          "objective": [
+            611,
+            3,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.0044881990033900365
+        },
+        {
+          "seconds": 0.004452267996384762,
+          "peak_rss_bytes": 5373952,
+          "encoding_seconds": 0.000112169,
+          "solve_seconds": 0.000269985,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.000269985,
+          "solve_nanoseconds": 2192807,
+          "objective": [
+            611,
+            3,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.004452267996384762
+        },
+        {
+          "seconds": 0.004557946995191742,
+          "peak_rss_bytes": 5242880,
+          "encoding_seconds": 0.000127391,
+          "solve_seconds": 0.000298919,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.000298919,
+          "solve_nanoseconds": 2242198,
+          "objective": [
+            611,
+            3,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.004557946995191742
+        },
+        {
+          "seconds": 0.004569550997985061,
+          "peak_rss_bytes": 5373952,
+          "encoding_seconds": 0.000121895,
+          "solve_seconds": 0.000285372,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.000285372,
+          "solve_nanoseconds": 2253466,
+          "objective": [
+            611,
+            3,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.004569550997985061
+        }
+      ],
+      "optimum": [
+        53,
+        2,
+        55
+      ],
+      "gap": [
+        558,
+        1,
+        -55
       ]
     },
     {
@@ -3498,6 +3836,117 @@
       ]
     },
     {
+      "workload": "medium / bounded",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.004510844999458641,
+          "peak_rss_bytes": 5373952,
+          "encoding_seconds": 0.000122527,
+          "solve_seconds": 0.000280231,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.000280231,
+          "solve_nanoseconds": 2227278,
+          "objective": [
+            729,
+            2,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.004510844999458641
+        },
+        {
+          "seconds": 0.00447702100063907,
+          "peak_rss_bytes": 5505024,
+          "encoding_seconds": 0.000118283,
+          "solve_seconds": 0.00028156,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.00028156,
+          "solve_nanoseconds": 2179832,
+          "objective": [
+            729,
+            2,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.00447702100063907
+        },
+        {
+          "seconds": 0.004564292998111341,
+          "peak_rss_bytes": 5373952,
+          "encoding_seconds": 0.000125816,
+          "solve_seconds": 0.000273047,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.000273047,
+          "solve_nanoseconds": 2284165,
+          "objective": [
+            729,
+            2,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.004564292998111341
+        },
+        {
+          "seconds": 0.004495886001677718,
+          "peak_rss_bytes": 5373952,
+          "encoding_seconds": 0.000142539,
+          "solve_seconds": 0.000271261,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.000271261,
+          "solve_nanoseconds": 2165002,
+          "objective": [
+            729,
+            2,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.004495886001677718
+        },
+        {
+          "seconds": 0.004395782001665793,
+          "peak_rss_bytes": 5505024,
+          "encoding_seconds": 0.000115212,
+          "solve_seconds": 0.000271875,
+          "unit": "candidate releases / requirements",
+          "variables": 120,
+          "constraints": 228,
+          "first_solution_seconds": 0.000271875,
+          "solve_nanoseconds": 2167569,
+          "objective": [
+            729,
+            2,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.004395782001665793
+        }
+      ],
+      "optimum": [
+        53,
+        2,
+        55
+      ],
+      "gap": [
+        676,
+        0,
+        -51
+      ]
+    },
+    {
       "workload": "large / lower-only",
       "solver": "pubgrub",
       "samples": [
@@ -4371,6 +4820,117 @@
       ]
     },
     {
+      "workload": "large / lower-only",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.010867379001865629,
+          "peak_rss_bytes": 6553600,
+          "encoding_seconds": 0.000324989,
+          "solve_seconds": 0.00106065,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.00106065,
+          "solve_nanoseconds": 7356720,
+          "objective": [
+            1662,
+            5,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.010867379001865629
+        },
+        {
+          "seconds": 0.010529275998123921,
+          "peak_rss_bytes": 6684672,
+          "encoding_seconds": 0.000315022,
+          "solve_seconds": 0.001134798,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.001134798,
+          "solve_nanoseconds": 7199493,
+          "objective": [
+            1662,
+            5,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.010529275998123921
+        },
+        {
+          "seconds": 0.010136755001440179,
+          "peak_rss_bytes": 6553600,
+          "encoding_seconds": 0.000310996,
+          "solve_seconds": 0.001011388,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.001011388,
+          "solve_nanoseconds": 7058527,
+          "objective": [
+            1662,
+            5,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.010136755001440179
+        },
+        {
+          "seconds": 0.010036269995907787,
+          "peak_rss_bytes": 6553600,
+          "encoding_seconds": 0.000303304,
+          "solve_seconds": 0.000997614,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.000997614,
+          "solve_nanoseconds": 6909799,
+          "objective": [
+            1662,
+            5,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.010036269995907787
+        },
+        {
+          "seconds": 0.009880422992864624,
+          "peak_rss_bytes": 6553600,
+          "encoding_seconds": 0.000287314,
+          "solve_seconds": 0.001003931,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.001003931,
+          "solve_nanoseconds": 6877478,
+          "objective": [
+            1662,
+            5,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.009880422992864624
+        }
+      ],
+      "optimum": [
+        79,
+        10,
+        221
+      ],
+      "gap": [
+        1583,
+        -5,
+        -221
+      ]
+    },
+    {
       "workload": "large / bounded",
       "solver": "pubgrub",
       "samples": [
@@ -5241,6 +5801,117 @@
         0,
         0,
         0
+      ]
+    },
+    {
+      "workload": "large / bounded",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.010030912999354769,
+          "peak_rss_bytes": 6553600,
+          "encoding_seconds": 0.000294783,
+          "solve_seconds": 0.001023453,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.001023453,
+          "solve_nanoseconds": 6895986,
+          "objective": [
+            1654,
+            5,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.010030912999354769
+        },
+        {
+          "seconds": 0.010314048995496705,
+          "peak_rss_bytes": 6553600,
+          "encoding_seconds": 0.000319838,
+          "solve_seconds": 0.001066051,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.001066051,
+          "solve_nanoseconds": 7121141,
+          "objective": [
+            1654,
+            5,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.010314048995496705
+        },
+        {
+          "seconds": 0.01013683200289961,
+          "peak_rss_bytes": 6553600,
+          "encoding_seconds": 0.000287761,
+          "solve_seconds": 0.001019116,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.001019116,
+          "solve_nanoseconds": 7063433,
+          "objective": [
+            1654,
+            5,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.01013683200289961
+        },
+        {
+          "seconds": 0.009840747996349819,
+          "peak_rss_bytes": 6553600,
+          "encoding_seconds": 0.000282197,
+          "solve_seconds": 0.001035684,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.001035684,
+          "solve_nanoseconds": 6856813,
+          "objective": [
+            1654,
+            5,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.009840747996349819
+        },
+        {
+          "seconds": 0.009887927000818308,
+          "peak_rss_bytes": 6553600,
+          "encoding_seconds": 0.000307115,
+          "solve_seconds": 0.001002891,
+          "unit": "candidate releases / requirements",
+          "variables": 512,
+          "constraints": 1003,
+          "first_solution_seconds": 0.001002891,
+          "solve_nanoseconds": 6812015,
+          "objective": [
+            1654,
+            5,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.009887927000818308
+        }
+      ],
+      "optimum": [
+        79,
+        10,
+        222
+      ],
+      "gap": [
+        1575,
+        -5,
+        -216
       ]
     },
     {
@@ -6125,6 +6796,117 @@
       ]
     },
     {
+      "workload": "250 / lower-only",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.0340708910007379,
+          "peak_rss_bytes": 10903552,
+          "encoding_seconds": 0.001130347,
+          "solve_seconds": 0.004109878,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.004109878,
+          "solve_nanoseconds": 27461200,
+          "objective": [
+            5246,
+            27,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.0340708910007379
+        },
+        {
+          "seconds": 0.03343618400685955,
+          "peak_rss_bytes": 10641408,
+          "encoding_seconds": 0.000992349,
+          "solve_seconds": 0.003871691,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.003871691,
+          "solve_nanoseconds": 26649148,
+          "objective": [
+            5246,
+            27,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.03343618400685955
+        },
+        {
+          "seconds": 0.03250132700486574,
+          "peak_rss_bytes": 10772480,
+          "encoding_seconds": 0.000974863,
+          "solve_seconds": 0.003788167,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.003788167,
+          "solve_nanoseconds": 26281257,
+          "objective": [
+            5246,
+            27,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.03250132700486574
+        },
+        {
+          "seconds": 0.03252951699687401,
+          "peak_rss_bytes": 10641408,
+          "encoding_seconds": 0.000956075,
+          "solve_seconds": 0.003799562,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.003799562,
+          "solve_nanoseconds": 26432810,
+          "objective": [
+            5246,
+            27,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.03252951699687401
+        },
+        {
+          "seconds": 0.038975397998001426,
+          "peak_rss_bytes": 11165696,
+          "encoding_seconds": 0.001149405,
+          "solve_seconds": 0.004072971,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.004072971,
+          "solve_nanoseconds": 31433693,
+          "objective": [
+            5246,
+            27,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.038975397998001426
+        }
+      ],
+      "optimum": [
+        273,
+        26,
+        739
+      ],
+      "gap": [
+        4973,
+        1,
+        -739
+      ]
+    },
+    {
       "workload": "250 / bounded",
       "solver": "pubgrub",
       "samples": [
@@ -6995,6 +7777,117 @@
         618,
         -4,
         -231
+      ]
+    },
+    {
+      "workload": "250 / bounded",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.034819722997781355,
+          "peak_rss_bytes": 11296768,
+          "encoding_seconds": 0.001144551,
+          "solve_seconds": 0.004207412,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.004207412,
+          "solve_nanoseconds": 27812494,
+          "objective": [
+            5157,
+            28,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.034819722997781355
+        },
+        {
+          "seconds": 0.0337397730036173,
+          "peak_rss_bytes": 10772480,
+          "encoding_seconds": 0.001051859,
+          "solve_seconds": 0.004034302,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.004034302,
+          "solve_nanoseconds": 27104487,
+          "objective": [
+            5157,
+            28,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.0337397730036173
+        },
+        {
+          "seconds": 0.03314302099897759,
+          "peak_rss_bytes": 11165696,
+          "encoding_seconds": 0.000984221,
+          "solve_seconds": 0.003896526,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.003896526,
+          "solve_nanoseconds": 26558939,
+          "objective": [
+            5157,
+            28,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.03314302099897759
+        },
+        {
+          "seconds": 0.036572949997207616,
+          "peak_rss_bytes": 11296768,
+          "encoding_seconds": 0.001170844,
+          "solve_seconds": 0.004135122,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.004135122,
+          "solve_nanoseconds": 29398192,
+          "objective": [
+            5157,
+            28,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.036572949997207616
+        },
+        {
+          "seconds": 0.03346328400220955,
+          "peak_rss_bytes": 10641408,
+          "encoding_seconds": 0.001009966,
+          "solve_seconds": 0.003943713,
+          "unit": "candidate releases / requirements",
+          "variables": 2000,
+          "constraints": 3979,
+          "first_solution_seconds": 0.003943713,
+          "solve_nanoseconds": 26955747,
+          "objective": [
+            5157,
+            28,
+            6
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.03346328400220955
+        }
+      ],
+      "optimum": [
+        273,
+        26,
+        739
+      ],
+      "gap": [
+        4884,
+        2,
+        -733
       ]
     },
     {
@@ -7872,6 +8765,117 @@
         6127,
         -36,
         91
+      ]
+    },
+    {
+      "workload": "1000 / lower-only",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.1346932590022334,
+          "peak_rss_bytes": 29888512,
+          "encoding_seconds": 0.005269428,
+          "solve_seconds": 0.017185289,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.017185289,
+          "solve_nanoseconds": 113516851,
+          "objective": [
+            23247,
+            97,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.1346932590022334
+        },
+        {
+          "seconds": 0.13419910600350704,
+          "peak_rss_bytes": 29884416,
+          "encoding_seconds": 0.005400232,
+          "solve_seconds": 0.017450114,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.017450114,
+          "solve_nanoseconds": 112820020,
+          "objective": [
+            23247,
+            97,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.13419910600350704
+        },
+        {
+          "seconds": 0.1332886870004586,
+          "peak_rss_bytes": 29753344,
+          "encoding_seconds": 0.00508308,
+          "solve_seconds": 0.017015593,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.017015593,
+          "solve_nanoseconds": 112133278,
+          "objective": [
+            23247,
+            97,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.1332886870004586
+        },
+        {
+          "seconds": 0.14939079499890795,
+          "peak_rss_bytes": 29753344,
+          "encoding_seconds": 0.005638341,
+          "solve_seconds": 0.029965027,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.029965027,
+          "solve_nanoseconds": 127846637,
+          "objective": [
+            23247,
+            97,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.14939079499890795
+        },
+        {
+          "seconds": 0.14290089499991154,
+          "peak_rss_bytes": 29888512,
+          "encoding_seconds": 0.005435382,
+          "solve_seconds": 0.019016068,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.019016068,
+          "solve_nanoseconds": 121771356,
+          "objective": [
+            23247,
+            97,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.14290089499991154
+        }
+      ],
+      "optimum": [
+        1153,
+        126,
+        2943
+      ],
+      "gap": [
+        22094,
+        -29,
+        -2943
       ]
     },
     {
@@ -8764,6 +9768,117 @@
       ]
     },
     {
+      "workload": "1000 / bounded",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.13889389899850357,
+          "peak_rss_bytes": 29884416,
+          "encoding_seconds": 0.005512047,
+          "solve_seconds": 0.017624338,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.017624338,
+          "solve_nanoseconds": 117608847,
+          "objective": [
+            23290,
+            97,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.13889389899850357
+        },
+        {
+          "seconds": 0.13607662499998696,
+          "peak_rss_bytes": 29888512,
+          "encoding_seconds": 0.005329763,
+          "solve_seconds": 0.017529049,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.017529049,
+          "solve_nanoseconds": 113840566,
+          "objective": [
+            23290,
+            97,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.13607662499998696
+        },
+        {
+          "seconds": 0.1329393030027859,
+          "peak_rss_bytes": 29753344,
+          "encoding_seconds": 0.005126873,
+          "solve_seconds": 0.017113456,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.017113456,
+          "solve_nanoseconds": 111763203,
+          "objective": [
+            23290,
+            97,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.1329393030027859
+        },
+        {
+          "seconds": 0.13390404600067995,
+          "peak_rss_bytes": 29884416,
+          "encoding_seconds": 0.005333264,
+          "solve_seconds": 0.017157754,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.017157754,
+          "solve_nanoseconds": 112497492,
+          "objective": [
+            23290,
+            97,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.13390404600067995
+        },
+        {
+          "seconds": 0.13357423500565346,
+          "peak_rss_bytes": 29884416,
+          "encoding_seconds": 0.005062819,
+          "solve_seconds": 0.017111482,
+          "unit": "candidate releases / requirements",
+          "variables": 8000,
+          "constraints": 15979,
+          "first_solution_seconds": 0.017111482,
+          "solve_nanoseconds": 111930182,
+          "objective": [
+            23290,
+            97,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.13357423500565346
+        }
+      ],
+      "optimum": [
+        1153,
+        126,
+        2943
+      ],
+      "gap": [
+        22137,
+        -29,
+        -2938
+      ]
+    },
+    {
       "workload": "4000 / lower-only",
       "solver": "pubgrub",
       "samples": [
@@ -9523,6 +10638,117 @@
       "gap": null
     },
     {
+      "workload": "4000 / lower-only",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.575887786995736,
+          "peak_rss_bytes": 104734720,
+          "encoding_seconds": 0.025896391,
+          "solve_seconds": 0.080864386,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.080864386,
+          "solve_nanoseconds": 495105443,
+          "objective": [
+            92852,
+            335,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.575887786995736
+        },
+        {
+          "seconds": 0.5754596349943313,
+          "peak_rss_bytes": 104730624,
+          "encoding_seconds": 0.02611944,
+          "solve_seconds": 0.079816867,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.079816867,
+          "solve_nanoseconds": 493361771,
+          "objective": [
+            92852,
+            335,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.5754596349943313
+        },
+        {
+          "seconds": 0.7762843659947976,
+          "peak_rss_bytes": 104730624,
+          "encoding_seconds": 0.040780022,
+          "solve_seconds": 0.122367963,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.122367963,
+          "solve_nanoseconds": 653257632,
+          "objective": [
+            92852,
+            335,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.7762843659947976
+        },
+        {
+          "seconds": 1.287201000006462,
+          "peak_rss_bytes": 104468480,
+          "encoding_seconds": 0.05963859,
+          "solve_seconds": 0.242648861,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.242648861,
+          "solve_nanoseconds": 1027420871,
+          "objective": [
+            92852,
+            335,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 1.287201000006462
+        },
+        {
+          "seconds": 0.5786330319970148,
+          "peak_rss_bytes": 104337408,
+          "encoding_seconds": 0.026487579,
+          "solve_seconds": 0.081048972,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.081048972,
+          "solve_nanoseconds": 495446781,
+          "objective": [
+            92852,
+            335,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.5786330319970148
+        }
+      ],
+      "optimum": [
+        4459,
+        464,
+        11111
+      ],
+      "gap": [
+        88393,
+        -129,
+        -11111
+      ]
+    },
+    {
       "workload": "4000 / bounded",
       "solver": "pubgrub",
       "samples": [
@@ -10256,6 +11482,118 @@
         11117
       ],
       "gap": null
+    },
+    {
+      "workload": "4000 / bounded",
+      "solver": "resolvo",
+      "samples": [
+        {
+          "seconds": 0.5877303779998329,
+          "peak_rss_bytes": 104734720,
+          "encoding_seconds": 0.026271063,
+          "solve_seconds": 0.085267601,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.085267601,
+          "solve_nanoseconds": 505900169,
+          "objective": [
+            92854,
+            335,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.5877303779998329
+        },
+        {
+          "seconds": 0.5880384800038883,
+          "peak_rss_bytes": 104734720,
+          "encoding_seconds": 0.025630541,
+          "solve_seconds": 0.081506025,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.081506025,
+          "solve_nanoseconds": 501436036,
+          "objective": [
+            92854,
+            335,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.5880384800038883
+        },
+        {
+          "seconds": 0.5728834719993756,
+          "peak_rss_bytes": 104865792,
+          "encoding_seconds": 0.025149552,
+          "solve_seconds": 0.078604894,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.078604894,
+          "solve_nanoseconds": 489543107,
+          "objective": [
+            92854,
+            335,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.5728834719993756
+        },
+        {
+          "seconds": 1.0036931920039933,
+          "peak_rss_bytes": 104730624,
+          "encoding_seconds": 0.053457021,
+          "solve_seconds": 0.27337461,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.27337461,
+          "solve_nanoseconds": 878097953,
+          "objective": [
+            92854,
+            335,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 1.0036931920039933
+        },
+        {
+          "seconds": 0.5992265370005043,
+          "peak_rss_bytes": 104734720,
+          "encoding_seconds": 0.026163871,
+          "solve_seconds": 0.08337504,
+          "unit": "candidate releases / requirements",
+          "variables": 32000,
+          "constraints": 63979,
+          "first_solution_seconds": 0.08337504,
+          "solve_nanoseconds": 510390668,
+          "objective": [
+            92854,
+            335,
+            5
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 0.5992265370005043
+        }
+      ],
+      "optimum": [
+        4474,
+        465,
+        11117
+      ],
+      "gap": [
+        88380,
+        -130,
+        -11112
+      ]
     }
-  ]
+  ],
+  "resolvo_version": "0.12.2"
 }

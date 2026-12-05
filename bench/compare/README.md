@@ -252,9 +252,19 @@ these constraints. A like-for-like concretizer comparison needs an explicit
 objective override and validation of Spack-specific defaults; Clingo with
 a standalone model must not be reported as that comparison.
 
-**CDCL resolution: Resolvo.** Candidate ordering can express a local
-preference but not the global weighted compile/ABI/distance objective or an
-optimality proof. Compare it separately on identical feasibility constraints,
-then score the returned lock under the shared objective (as for PubGrub);
-do not label it a joint optimizer. Both package-level integrations and
-further hybrid research are outside this exact-adapter step.
+**CDCL resolution: Resolvo.** The `joint_bench` example reads the same
+serialized version ranges and tries newest releases first. It keeps the
+first feasible version lock, picks the cheapest local variant for each
+release using the same ABI rules as ExactSolver, and submits the lock to
+JointPlanner. The harness checks the lock and reports its shared objective
+and gap; the result is not a joint optimum. Unlike this newest-first row,
+the PubGrub baseline gives JointPlanner both newest and cache-preferred
+locks and uses the default variant. Resolver solve time excludes lock
+construction and planning for Resolvo; process wall time includes them.
+
+```sh
+cargo build --release --locked -p boba-cli --example joint_bench
+python3 -B bench/compare/joint.py --scaling --resolvo --repeat 5
+python3 -B bench/compare/solver_baselines.py /path/to/solver-baselines.json \
+    --add-resolvo /path/to/joint-resolvo-scaling.json --output /path/to/results-stem
+```
