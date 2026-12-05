@@ -162,9 +162,10 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
             let delimited = value.starts_with('(') || value.starts_with('[');
             if delimited {
                 while !(value.ends_with(')') || value.ends_with(']')) {
-                    let Some((_, next)) = lines
-                        .next_if(|(_, next)| next.trim_start().starts_with(['"', '\'', ')', ']']))
-                    else {
+                    let Some((_, next)) = lines.next_if(|(_, next)| {
+                        let line = without_comment(next).trim();
+                        line.is_empty() || line.starts_with(['"', '\'', ')', ']'])
+                    }) else {
                         break;
                     };
                     value.push_str(without_comment(next).trim());
@@ -229,6 +230,25 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(text: &str) -> (Vec<Dependency>, Vec<String>) {
+        let mut import = Import {
+            ecosystem: crate::Ecosystem::Conan,
+            registry: "conan".into(),
+            mappings: Default::default(),
+            warnings: Vec::new(),
+        };
+        let deps = dependencies(&mut import, text, true);
+        (deps, import.warnings)
+    }
+
+    #[test]
+    fn requires_allows_comment_and_blank_lines() {
+        let (deps, warnings) =
+            parse("requires = (\n # comment\n\n 'fmt/1.0', # note\n 'zlib/1.0',\n)\n");
+        assert_eq!(deps.len(), 2);
+        assert!(warnings.is_empty());
+    }
 
     #[test]
     fn conditional_class_requires_is_reported_but_not_imported() {
