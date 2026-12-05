@@ -95,6 +95,11 @@ fn conan_folder(
     .find(|construct| text.contains(construct))
     {
         Err(format!("conanfile.py uses imperative {construct:?}"))
+    } else if text
+        .lines()
+        .any(|line| line.contains("copy(") && !line.contains("\"licenses\""))
+    {
+        Err("conanfile.py copies files outside CMake install rules".into())
     } else if !import.warnings.is_empty() {
         Err(import.warnings.join("; "))
     } else {
@@ -309,7 +314,13 @@ impl ForeignIndex for VcpkgFilesystem {
             }
         }
         for (key, spelling, entry) in newest.into_values() {
-            releases.push((spelling, vcpkg_release(port, &key, &entry, source, read)?));
+            let release = match vcpkg_release(port, &key, &entry, source, read) {
+                Ok(release) => release,
+                // A broken port directory only makes its own release unusable.
+                Err(RegistryError::Index(reason)) => Err(reason),
+                Err(error) => return Err(error),
+            };
+            releases.push((spelling, release));
         }
         Ok(releases)
     }

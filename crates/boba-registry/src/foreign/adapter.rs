@@ -192,16 +192,19 @@ impl ForeignRegistry {
         Ok(overlay
             .versions(name)?
             .into_iter()
-            .map(|mut summary| {
-                summary.id.source = self.source.clone();
-                for dep in &mut summary.dependencies {
-                    if dep.source == *overlay.source() {
-                        dep.source = self.source.clone();
-                    }
-                }
-                summary
-            })
+            .map(|summary| self.rebase(overlay, summary))
             .collect())
+    }
+
+    /// Presents an overlay summary under the foreign source ID.
+    fn rebase(&self, overlay: &LocalRegistry, mut summary: PackageSummary) -> PackageSummary {
+        summary.id.source = self.source.clone();
+        for dep in &mut summary.dependencies {
+            if dep.source == *overlay.source() {
+                dep.source = self.source.clone();
+            }
+        }
+        summary
     }
 
     /// Verifies the foreign pin and returns the cached archive path and its BLAKE3 digest.
@@ -315,10 +318,19 @@ fn checked_pin(pin: &ForeignPin) -> Result<(&'static str, String), String> {
 
 impl ForeignRegistry {
     fn overlay_package(&self, id: &PackageId) -> Result<Option<PackageSummary>, Error> {
-        Ok(self
-            .overlay(&id.name)?
-            .into_iter()
-            .find(|summary| summary.id.version == id.version))
+        let Some(overlay) = &self.overlay else {
+            return Ok(None);
+        };
+        // Exact lookup so yanked overlay releases still serve existing locks.
+        let overlay_id = PackageId {
+            source: overlay.source().clone(),
+            ..id.clone()
+        };
+        match overlay.package(&overlay_id) {
+            Ok(summary) => Ok(Some(self.rebase(overlay, summary))),
+            Err(Error::MissingSource(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     fn release(&self, id: &PackageId) -> Result<ForeignRelease, Error> {

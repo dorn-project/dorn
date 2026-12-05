@@ -71,7 +71,8 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
                     {{"version-semver":"1.0.0","port-version":1,"path":"$/ports/demo/new"}},
                     {{"version":"2.0.0","git-tree":"{}"}},
                     {{"version-date":"2024-01-01","path":"$/ports/demo/date"}},
-                    {{"version-semver":"3.0.0","path":"$/ports/demo/three"}}]}}"#,
+                    {{"version-semver":"3.0.0","path":"$/ports/demo/three"}},
+                    {{"version-semver":"4.0.0","path":"$/ports/demo/gone"}}]}}"#,
                     "a".repeat(40)
                 ),
             ),
@@ -126,10 +127,11 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
         ]
     );
     let unsupported = registry.unsupported(&name).unwrap();
-    assert_eq!(unsupported.len(), 3, "{unsupported:?}");
+    assert_eq!(unsupported.len(), 4, "{unsupported:?}");
     assert!(unsupported[0].contains("2024-01-01#0: vcpkg version scheme has no SemVer order"));
     assert!(unsupported[1].contains("2.0.0#0: git-tree entries"));
     assert!(unsupported[2].contains("3.0.0#0: review conditional"));
+    assert!(unsupported[3].contains("4.0.0#0: missing ports/demo/gone/vcpkg.json"));
 
     let cas_dir = tempfile::tempdir().unwrap();
     let cas = LocalCas::open(cas_dir.path()).unwrap();
@@ -174,7 +176,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
         &[
             (
                 "recipes/demo/config.yml",
-                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n  \"3.0.0\": {folder: script}\n",
+                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n  \"3.0.0\": {folder: script}\n  \"4.0.0\": {folder: copies}\n",
             ),
             ("recipes/demo/all/conanfile.py", RECIPE),
             (
@@ -196,6 +198,13 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
                 ),
             ),
             ("recipes/demo/script/conandata.yml", "sources: {}\n"),
+            (
+                "recipes/demo/copies/conanfile.py",
+                &format!(
+                    "{RECIPE}\n    def package(self):\n        copy(self, \"LICENSE\", self.source_folder, os.path.join(self.package_folder, \"licenses\"))\n        copy(self, \"*.h\", self.source_folder, self.package_folder)\n"
+                ),
+            ),
+            ("recipes/demo/copies/conandata.yml", "sources: {}\n"),
         ],
     );
     let overlay = root.path().join("overlay");
@@ -210,7 +219,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             (
                 "index/conan/demo.toml",
                 &format!(
-                    "[[version]]\nversion = '1.1.0'\nchecksum = '{}'\narchive = 'demo.tar.gz'\n",
+                    "[[version]]\nversion = '1.1.0'\nchecksum = '{0}'\narchive = 'demo.tar.gz'\n[[version]]\nversion = '1.2.0'\nchecksum = '{0}'\narchive = 'demo.tar.gz'\nyanked = true\n",
                     Digest::of(patched)
                 ),
             ),
@@ -244,6 +253,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             "conan/demo 1.1.0: conandata.yml patches are not applied",
             "conan/demo 2.0: conanfile.py uses imperative \".variables[\"",
             "conan/demo 3.0.0: conanfile.py uses imperative \"build_script_folder\"",
+            "conan/demo 4.0.0: conanfile.py copies files outside CMake install rules",
         ]
     );
 
@@ -269,6 +279,13 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             ("1.0.0".into(), Digest::of(archive)),
             ("1.1.0".into(), Digest::of(patched))
         ]
+    );
+    // Yanked overlay releases are not listed but still serve existing locks.
+    let mut yanked = packages[0].id.clone();
+    yanked.version = "1.2.0".parse().unwrap();
+    assert_eq!(
+        reviewed.package(&yanked).unwrap().checksum,
+        Digest::of(patched)
     );
 }
 

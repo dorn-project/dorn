@@ -204,8 +204,9 @@ and features; `unsupported` reports them. Only the newest port revision of each 
 version is listed, as `<version>+port.<N>`; the lock pins N, so a new port revision
 is a different version and older revisions are not selectable. Conan recipe revisions
 (`#rrev`) are not derived; the locked archive digest is the only Conan pin. A reviewed overlay is a local Boba registry (for example,
-reviewed `boba migrate --fetch` output) whose `<protocol>/<name>` versions replace
-upstream versions; summaries keep the foreign source ID and archives come from the
+reviewed `boba migrate --fetch` output renamed to the upstream name) whose
+`<protocol>/<name>` versions, such as `conan/fmt` rather than the migrated
+`fmtlib/fmt`, replace upstream versions; summaries keep the foreign source ID and archives come from the
 overlay. Neither CLI resolution nor manifests select these adapters yet. Executing
 Conan or vcpkg recipes is deferred.
 
