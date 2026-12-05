@@ -214,6 +214,28 @@ index = "registry"
             .contains(&digest.to_string())
     );
     run().arg("--locked").assert().success();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| {
+            for dir in [cache.join("cas"), cache.join("roots"), cache.clone()] {
+                fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        mode(0o555);
+        let read_only = run()
+            .arg("--locked")
+            .arg("--cache-dir")
+            .arg(&cache)
+            .output();
+        mode(0o755);
+        let read_only = read_only.unwrap();
+        assert!(
+            read_only.status.success(),
+            "{}",
+            String::from_utf8_lossy(&read_only.stderr)
+        );
+    }
     let file_url = url::Url::from_directory_path(path.join("registry")).unwrap();
     fs::write(
         &manifest,
