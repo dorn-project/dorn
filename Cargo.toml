@@ -30,6 +30,7 @@ dorn-cache = { path = "crates/dorn-cache", version = "0.1.0" }
 dorn-build = { path = "crates/dorn-build", version = "0.1.0" }
 dorn-install = { path = "crates/dorn-install", version = "0.1.0" }
 dorn-migrate = { path = "crates/dorn-migrate", version = "0.1.0" }
+dorn-import = { path = "crates/dorn-import", version = "0.1.0" }
 assert_cmd = "2"
 base64 = "0.22"
 blake3 = "1"
@@ -49,6 +50,7 @@ rustix = { version = "1", features = ["fs"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml_ng = "0.10"
 percent-encoding = "2"
 sha2 = "0.10"
 spdx = "=0.10.9"

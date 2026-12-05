@@ -568,6 +568,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "dorn-import"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "clap",
+ "dorn-core",
+ "dorn-index",
+ "dorn-recipe",
+ "flate2",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+ "spdx",
+ "tar",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "ureq",
+ "url",
+ "zip",
+]
+
+[[package]]
 name = "dorn-index"
 version = "0.1.0"
 dependencies = [

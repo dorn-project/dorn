@@ -1,0 +1,671 @@
+//! Automated multi-ecosystem importer, validator, deduplicator, and registry publisher
+//! for Dorn Git registry format v2.
+
+pub mod archive;
+pub mod conan;
+pub mod dedup;
+pub mod model;
+pub mod patch;
+pub mod spack;
+pub mod spdx_norm;
+pub mod vcpkg;
+pub mod wrapdb;
+pub mod xmake;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+use dorn_core::{Digest, PackageName, Version};
+use dorn_index::{
+    Backend, Build, ConversionStatus, Dependency, FORMAT_VERSION, Metadata, PackageIndex,
+    Provenance, Release, SourcePin, package_index_path, release_dir, verify_blob,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    archive::{ArchiveCache, VerifiedArchive, fetch_and_verify},
+    dedup::{Canonicalizer, PackageProvenance, SelectedCandidate, deduplicate},
+    model::{Ecosystem, QuarantineEntry, RawCandidate},
+};
+
+pub const IMPORTER_VERSION: &str = "0.1.0";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ImportConfig {
+    #[serde(default)]
+    pub sources: Vec<SourceConfig>,
+    #[serde(default)]
+    pub canonical_names: BTreeMap<String, String>,
+    #[serde(default)]
+    pub wrapdb_licenses: BTreeMap<String, String>,
+    #[serde(default)]
+    pub allow_packages: Vec<String>,
+    #[serde(default)]
+    pub deny_packages: Vec<String>,
+    /// Optional cap on how many newest versions per package to publish in a run.
+    #[serde(default)]
+    pub max_versions_per_package: Option<usize>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SourceConfig {
+    pub ecosystem: Ecosystem,
+    pub path: PathBuf,
+    pub upstream_url: String,
+    pub upstream_revision: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ImportStats {
+    pub raw_candidates_by_ecosystem: BTreeMap<String, usize>,
+    pub quarantined_by_ecosystem: BTreeMap<String, usize>,
+    pub quarantined_by_category: BTreeMap<String, usize>,
+    pub published_packages: usize,
+    pub published_releases: usize,
+    pub preserved_existing_releases: usize,
+    pub deduplicated_overlaps: usize,
+    pub archive_cache_hits: usize,
+    pub archive_fetches: usize,
+    pub archive_failures: usize,
+}
+
+pub struct RunOptions {
+    pub verify_archives: bool,
+    pub jobs: usize,
+    pub limit_packages: Option<usize>,
+    pub only_packages: BTreeSet<String>,
+    pub cache_path: Option<PathBuf>,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            verify_archives: true,
+            jobs: 8,
+            limit_packages: None,
+            only_packages: BTreeSet::new(),
+            cache_path: None,
+        }
+    }
+}
+
+/// Run the full multi-ecosystem import, deduplication, archive verification,
+/// `dorn-index` validation, and idempotent emission into `output_dir`.
+pub fn run_import(
+    config: &ImportConfig,
+    output_dir: &Path,
+    opts: &RunOptions,
+) -> Result<ImportStats, String> {
+    let mut raw_candidates: Vec<RawCandidate> = Vec::new();
+    let mut quarantine: Vec<QuarantineEntry> = Vec::new();
+
+    for src in &config.sources {
+        if !src.enabled {
+            continue;
+        }
+        let before = raw_candidates.len();
+        match src.ecosystem {
+            Ecosystem::Conan => conan::scan_conan_center(
+                &src.path,
+                &src.upstream_url,
+                &src.upstream_revision,
+                &mut raw_candidates,
+                &mut quarantine,
+            )?,
+            Ecosystem::Vcpkg => vcpkg::scan_vcpkg(
+                &src.path,
+                &src.upstream_url,
+                &src.upstream_revision,
+                &mut raw_candidates,
+                &mut quarantine,
+            )?,
+            Ecosystem::Xmake => xmake::scan_xmake(
+                &src.path,
+                &src.upstream_url,
+                &src.upstream_revision,
+                &mut raw_candidates,
+                &mut quarantine,
+            )?,
+            Ecosystem::Spack => spack::scan_spack(
+                &src.path,
+                &src.upstream_url,
+                &src.upstream_revision,
+                &mut raw_candidates,
+                &mut quarantine,
+            )?,
+            Ecosystem::Wrapdb => wrapdb::scan_wrapdb(
+                &src.path,
+                &src.upstream_url,
+                &src.upstream_revision,
+                &config.wrapdb_licenses,
+                &mut raw_candidates,
+                &mut quarantine,
+            )?,
+        }
+        let added = raw_candidates.len() - before;
+        eprintln!(
+            "[dorn-import] scanned {}: {} raw candidates",
+            src.ecosystem.as_str(),
+            added
+        );
+    }
+
+    let mut stats = ImportStats::default();
+    for c in &raw_candidates {
+        *stats
+            .raw_candidates_by_ecosystem
+            .entry(c.ecosystem.as_str().to_owned())
+            .or_insert(0) += 1;
+    }
+
+    let canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
+
+    let mut allow: BTreeSet<String> = config.allow_packages.iter().cloned().collect();
+    if !opts.only_packages.is_empty() {
+        allow = opts.only_packages.clone();
+    }
+    let deny: BTreeSet<String> = config.deny_packages.iter().cloned().collect();
+
+    let (mut selected, _skipped_policy) =
+        deduplicate(raw_candidates, &canonicalizer, &allow, &deny);
+
+    // Group selected candidates by canonical package so we can apply per-package version cap
+    // and optional package limit deterministically.
+    let mut by_pkg: BTreeMap<PackageName, Vec<SelectedCandidate>> = BTreeMap::new();
+    for sc in selected.drain(..) {
+        by_pkg
+            .entry(sc.canonical_name.clone())
+            .or_default()
+            .push(sc);
+    }
+
+    if let Some(max_vers) = config.max_versions_per_package {
+        for list in by_pkg.values_mut() {
+            // Keep the newest SemVer versions (descending SemVer precedence).
+            list.sort_by(|a, b| b.winner.version.cmp(&a.winner.version));
+            list.truncate(max_vers);
+        }
+    }
+
+    let mut pkg_list: Vec<(PackageName, Vec<SelectedCandidate>)> = by_pkg.into_iter().collect();
+    if let Some(limit) = opts.limit_packages {
+        pkg_list.truncate(limit);
+    }
+
+    // Load archive verification cache.
+    let mut cache = match &opts.cache_path {
+        Some(p) => ArchiveCache::load(p)?,
+        None => ArchiveCache::default(),
+    };
+
+    // Flatten tasks for parallel archive verification.
+    let mut verify_targets: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut seen_keys: BTreeSet<String> = BTreeSet::new();
+    for (_, list) in &pkg_list {
+        for sc in list {
+            let key = ArchiveCache::key(
+                &sc.winner.source_url,
+                sc.winner.sha256.as_deref(),
+                sc.winner.sha512.as_deref(),
+            );
+            if cache.entries.contains_key(&key) {
+                stats.archive_cache_hits += 1;
+            } else if opts.verify_archives && seen_keys.insert(key) {
+                verify_targets.push((
+                    sc.winner.source_url.clone(),
+                    sc.winner.sha256.clone(),
+                    sc.winner.sha512.clone(),
+                ));
+            }
+        }
+    }
+
+    type FetchedEntry = (String, Option<String>, Option<String>, VerifiedArchive);
+    let fetch_errors: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    let new_cache_entries: Mutex<Vec<FetchedEntry>> = Mutex::new(Vec::new());
+
+    if opts.verify_archives && !verify_targets.is_empty() {
+        let total = verify_targets.len();
+        eprintln!(
+            "[dorn-import] verifying {} uncached archives ({} threads)...",
+            total,
+            opts.jobs.max(1)
+        );
+        let jobs = opts.jobs.max(1);
+        let chunk_size = total.div_ceil(jobs);
+        let done_counter = &Mutex::new(0usize);
+        let new_cache_ref = &new_cache_entries;
+        let fetch_errors_ref = &fetch_errors;
+        std::thread::scope(|s| {
+            for chunk in verify_targets.chunks(chunk_size) {
+                s.spawn(move || {
+                    for (url, sha256, sha512) in chunk {
+                        let key = ArchiveCache::key(url, sha256.as_deref(), sha512.as_deref());
+                        match fetch_and_verify(url, sha256.as_deref(), sha512.as_deref()) {
+                            Ok(verified) => {
+                                new_cache_ref.lock().unwrap().push((
+                                    url.clone(),
+                                    sha256.clone(),
+                                    sha512.clone(),
+                                    verified,
+                                ));
+                            }
+                            Err(err) => {
+                                fetch_errors_ref.lock().unwrap().insert(key, err);
+                            }
+                        }
+                        let mut c = done_counter.lock().unwrap();
+                        *c += 1;
+                        if *c % 50 == 0 || *c == total {
+                            eprintln!("[dorn-import] verified {}/{} archives", *c, total);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    let fetched = new_cache_entries.into_inner().unwrap();
+    stats.archive_fetches = fetched.len();
+    for (url, sha256, sha512, verified) in fetched {
+        cache.insert(&url, sha256.as_deref(), sha512.as_deref(), verified);
+    }
+    let errors_map = fetch_errors.into_inner().unwrap();
+    stats.archive_failures = errors_map.len();
+
+    if let Some(p) = &opts.cache_path {
+        cache.save(p)?;
+    }
+
+    let importer_version: Version = IMPORTER_VERSION
+        .parse()
+        .map_err(|e| format!("invalid IMPORTER_VERSION: {e}"))?;
+
+    // Assemble, validate, and write PackageIndex shards + sidecar patches + provenance records.
+    for (pkg_name, candidates_for_pkg) in pkg_list {
+        let shard_rel = package_index_path(&pkg_name);
+        let shard_path = output_dir.join(&shard_rel);
+
+        // Preserve already-published releases per SPEC.md immutability rule.
+        let mut versions_by_str: BTreeMap<String, Release> = BTreeMap::new();
+        if shard_path.is_file() {
+            let existing_bytes = fs::read(&shard_path)
+                .map_err(|e| format!("read existing shard {}: {e}", shard_path.display()))?;
+            let existing = PackageIndex::parse(&existing_bytes)
+                .map_err(|e| format!("parse existing shard {}: {e}", shard_path.display()))?;
+            for rel in existing.versions {
+                stats.preserved_existing_releases += 1;
+                versions_by_str.insert(rel.version.to_string(), rel);
+            }
+        }
+
+        let mut pkg_prov = PackageProvenance {
+            name: pkg_name.to_string(),
+            versions: BTreeMap::new(),
+        };
+
+        let mut sidecars_to_write: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+
+        for sc in candidates_for_pkg {
+            let ver_str = sc.winner.version.to_string();
+            if versions_by_str.contains_key(&ver_str) {
+                continue;
+            }
+            let key = ArchiveCache::key(
+                &sc.winner.source_url,
+                sc.winner.sha256.as_deref(),
+                sc.winner.sha512.as_deref(),
+            );
+            let verified = match cache.entries.get(&key) {
+                Some(v) => v.clone(),
+                None => {
+                    let reason = errors_map
+                        .get(&key)
+                        .cloned()
+                        .unwrap_or_else(|| "archive not verified".into());
+                    quarantine.push(QuarantineEntry {
+                        ecosystem: sc.winner.ecosystem,
+                        upstream_name: sc.winner.upstream_name.clone(),
+                        version: Some(ver_str),
+                        upstream_ref: sc.winner.upstream_ref.clone(),
+                        category: "archive_verification_failed".into(),
+                        reason,
+                    });
+                    continue;
+                }
+            };
+
+            // Map dependencies to canonical names and build sorted unique list.
+            let mut dep_map: BTreeMap<(PackageName, Option<String>, Option<String>), Dependency> =
+                BTreeMap::new();
+            let mut dep_name_map: BTreeMap<String, PackageName> = BTreeMap::new();
+            let mut dep_failed = None;
+            for raw_dep in &sc.winner.dependencies {
+                let Some(mapped) =
+                    canonicalizer.resolve(sc.winner.ecosystem, &raw_dep.upstream_name)
+                else {
+                    dep_failed = Some(format!(
+                        "unmappable dependency name {:?}",
+                        raw_dep.upstream_name
+                    ));
+                    break;
+                };
+                dep_name_map.insert(raw_dep.upstream_name.clone(), mapped.clone());
+                let dep_key = (
+                    mapped.clone(),
+                    None,
+                    raw_dep.cfg.as_ref().map(ToString::to_string),
+                );
+                let mut feats = raw_dep.features.clone();
+                feats.sort();
+                feats.dedup();
+                dep_map.entry(dep_key).or_insert(Dependency {
+                    name: mapped,
+                    source: None,
+                    req: raw_dep.req.clone(),
+                    cfg: raw_dep.cfg.clone(),
+                    features: feats,
+                    optional: raw_dep.optional,
+                    default_features: raw_dep.default_features,
+                });
+            }
+            if let Some(reason) = dep_failed {
+                quarantine.push(QuarantineEntry {
+                    ecosystem: sc.winner.ecosystem,
+                    upstream_name: sc.winner.upstream_name.clone(),
+                    version: Some(ver_str),
+                    upstream_ref: sc.winner.upstream_ref.clone(),
+                    category: "invalid_dependency".into(),
+                    reason,
+                });
+                continue;
+            }
+            let dependencies: Vec<Dependency> = dep_map.into_values().collect();
+            let optional_dep_names: BTreeSet<PackageName> = dependencies
+                .iter()
+                .filter(|d| d.optional)
+                .map(|d| d.name.clone())
+                .collect();
+
+            // Rewrite feature implications `dep:<upstream>` -> `dep:<canonical>` and filter invalid refs.
+            let mut features: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for (fname, enables) in &sc.winner.features {
+                let mut mapped_enables = Vec::new();
+                for item in enables {
+                    if let Some(up) = item.strip_prefix("dep:") {
+                        if let Some(canon) = dep_name_map.get(up) {
+                            if optional_dep_names.contains(canon) {
+                                mapped_enables.push(format!("dep:{canon}"));
+                            }
+                        }
+                    } else if item == "default" || sc.winner.features.contains_key(item) {
+                        mapped_enables.push(item.clone());
+                    }
+                }
+                mapped_enables.sort();
+                mapped_enables.dedup();
+                features.insert(fname.clone(), mapped_enables);
+            }
+
+            // Prepare sidecar patch digests & files.
+            let rel_dir = release_dir(&pkg_name, &sc.winner.version);
+            let mut patch_digests = Vec::with_capacity(sc.winner.patches.len());
+            for (idx, p) in sc.winner.patches.iter().enumerate() {
+                let digest = Digest::of(&p.bytes);
+                patch_digests.push(digest);
+                let patch_rel = format!("{rel_dir}/patches/{:04}.patch", idx + 1);
+                sidecars_to_write.push((output_dir.join(patch_rel), p.bytes.clone()));
+            }
+
+            let release = Release {
+                version: sc.winner.version.clone(),
+                yanked: false,
+                metadata: Metadata {
+                    license: sc.winner.license.clone(),
+                    homepage: sc.winner.homepage.clone(),
+                    language: sc.winner.language.clone(),
+                },
+                source: SourcePin {
+                    url: sc.winner.source_url.clone(),
+                    blake3: verified.blake3,
+                    sha256: verified.sha256,
+                    sha512: verified.sha512,
+                    strip_components: verified.strip_components,
+                },
+                dependencies,
+                features,
+                build: Build {
+                    backend: sc.winner.backend,
+                    options: sc.winner.options.clone(),
+                    recipe: None,
+                    patches: patch_digests,
+                },
+                provenance: Provenance {
+                    ecosystem: sc.winner.ecosystem.as_str().to_owned(),
+                    upstream_url: Some(sc.winner.upstream_url.clone()),
+                    upstream_ref: Some(sc.winner.upstream_ref.clone()),
+                    upstream_revision: Some(sc.winner.upstream_revision.clone()),
+                    importer_version: Some(importer_version.clone()),
+                    status: ConversionStatus::Verified,
+                },
+            };
+
+            if let Err(err) = release.validate() {
+                quarantine.push(QuarantineEntry {
+                    ecosystem: sc.winner.ecosystem,
+                    upstream_name: sc.winner.upstream_name.clone(),
+                    version: Some(ver_str),
+                    upstream_ref: sc.winner.upstream_ref.clone(),
+                    category: "index_validation_failed".into(),
+                    reason: format!("dorn-index Release::validate failed: {err}"),
+                });
+                continue;
+            }
+
+            if sc.was_deduplicated {
+                stats.deduplicated_overlaps += 1;
+            }
+            pkg_prov.versions.insert(ver_str.clone(), sc.provenance);
+            versions_by_str.insert(ver_str, release);
+        }
+
+        if versions_by_str.is_empty() {
+            continue;
+        }
+
+        let shard = PackageIndex {
+            schema: FORMAT_VERSION,
+            name: pkg_name.clone(),
+            versions: versions_by_str.into_values().collect(),
+        };
+        let canonical_bytes = shard
+            .canonical_bytes()
+            .map_err(|e| format!("canonical encode {pkg_name}: {e}"))?;
+        // Round-trip verification against dorn-index parser.
+        PackageIndex::parse(&canonical_bytes)
+            .map_err(|e| format!("round-trip validate {pkg_name}: {e}"))?;
+
+        if let Some(parent) = shard_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+        }
+        fs::write(&shard_path, &canonical_bytes)
+            .map_err(|e| format!("write shard {}: {e}", shard_path.display()))?;
+
+        for (p_path, p_bytes) in sidecars_to_write {
+            if let Some(parent) = p_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("create patch dir {}: {e}", parent.display()))?;
+            }
+            fs::write(&p_path, &p_bytes)
+                .map_err(|e| format!("write patch {}: {e}", p_path.display()))?;
+        }
+
+        if !pkg_prov.versions.is_empty() {
+            let prov_path = output_dir.join(format!("import/provenance/{pkg_name}.json"));
+            if let Some(parent) = prov_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("create provenance dir {}: {e}", parent.display()))?;
+            }
+            let prov_json = serde_json::to_string_pretty(&pkg_prov)
+                .map_err(|e| format!("encode provenance: {e}"))?;
+            fs::write(&prov_path, format!("{prov_json}\n"))
+                .map_err(|e| format!("write provenance {}: {e}", prov_path.display()))?;
+        }
+
+        stats.published_packages += 1;
+        stats.published_releases += shard.versions.len();
+    }
+
+    // Sort quarantine deterministically and compute stats.
+    quarantine.sort();
+    quarantine.dedup();
+    for q in &quarantine {
+        *stats
+            .quarantined_by_ecosystem
+            .entry(q.ecosystem.as_str().to_owned())
+            .or_insert(0) += 1;
+        *stats
+            .quarantined_by_category
+            .entry(q.category.clone())
+            .or_insert(0) += 1;
+    }
+
+    // Write quarantine report and human-readable summary under import/reports/.
+    let reports_dir = output_dir.join("import/reports");
+    fs::create_dir_all(&reports_dir).map_err(|e| format!("create reports dir: {e}"))?;
+
+    let quarantine_json = serde_json::to_string_pretty(&quarantine)
+        .map_err(|e| format!("encode quarantine.json: {e}"))?;
+    fs::write(
+        reports_dir.join("quarantine.json"),
+        format!("{quarantine_json}\n"),
+    )
+    .map_err(|e| format!("write quarantine.json: {e}"))?;
+
+    let summary_md = render_summary(&stats, quarantine.len());
+    fs::write(reports_dir.join("summary.md"), summary_md)
+        .map_err(|e| format!("write summary.md: {e}"))?;
+
+    Ok(stats)
+}
+
+fn render_summary(stats: &ImportStats, total_quarantined: usize) -> String {
+    let mut out = String::new();
+    out.push_str("# Package Ecosystem Import Summary\n\n");
+    out.push_str(&format!(
+        "- **Published packages:** {}\n- **Published releases:** {} ({} preserved from existing registry)\n- **Cross-ecosystem deduplicated overlaps:** {}\n- **Quarantined entries:** {}\n- **Archive cache hits / live fetches / failures:** {} / {} / {}\n\n",
+        stats.published_packages,
+        stats.published_releases,
+        stats.preserved_existing_releases,
+        stats.deduplicated_overlaps,
+        total_quarantined,
+        stats.archive_cache_hits,
+        stats.archive_fetches,
+        stats.archive_failures,
+    ));
+
+    out.push_str("## Raw Candidates by Ecosystem\n\n| Ecosystem | Raw Candidates | Quarantined |\n| --- | ---: | ---: |\n");
+    let mut ecos: BTreeSet<&String> = stats.raw_candidates_by_ecosystem.keys().collect();
+    ecos.extend(stats.quarantined_by_ecosystem.keys());
+    for eco in ecos {
+        let raw = stats
+            .raw_candidates_by_ecosystem
+            .get(eco)
+            .copied()
+            .unwrap_or(0);
+        let q = stats
+            .quarantined_by_ecosystem
+            .get(eco)
+            .copied()
+            .unwrap_or(0);
+        out.push_str(&format!("| {eco} | {raw} | {q} |\n"));
+    }
+
+    out.push_str("\n## Quarantine Breakdown by Category\n\n| Category | Count |\n| --- | ---: |\n");
+    for (cat, count) in &stats.quarantined_by_category {
+        out.push_str(&format!("| `{cat}` | {count} |\n"));
+    }
+    out
+}
+
+/// Validate every `index/v2/packages/**/*.json` shard and all referenced sidecar patches/recipes
+/// in `registry_dir` using `dorn-index`.
+pub fn validate_registry_dir(registry_dir: &Path) -> Result<(usize, usize), String> {
+    let root = registry_dir.join("index/v2/packages");
+    if !root.is_dir() {
+        return Err(format!("missing {}", root.display()));
+    }
+    let mut files = Vec::new();
+    collect_json_files(&root, &mut files)?;
+    files.sort();
+
+    let mut total_packages = 0usize;
+    let mut total_releases = 0usize;
+    for path in files {
+        let rel = path
+            .strip_prefix(&root)
+            .map_err(|e| format!("strip prefix: {e}"))?;
+        let expected_name = rel
+            .to_string_lossy()
+            .strip_suffix(".json")
+            .ok_or_else(|| format!("non-json shard {}", path.display()))?
+            .replace('\\', "/");
+
+        let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let index = PackageIndex::parse(&bytes)
+            .map_err(|e| format!("invalid shard {}: {e}", path.display()))?;
+        if index.name.to_string() != expected_name {
+            return Err(format!(
+                "shard {} declares name {:?}, expected {:?}",
+                path.display(),
+                index.name.to_string(),
+                expected_name
+            ));
+        }
+        for release in &index.versions {
+            let rdir = registry_dir.join(release_dir(&index.name, &release.version));
+            for (i, digest) in release.build.patches.iter().enumerate() {
+                let ppath = rdir.join(format!("patches/{:04}.patch", i + 1));
+                let pbytes = fs::read(&ppath)
+                    .map_err(|e| format!("missing sidecar patch {}: {e}", ppath.display()))?;
+                verify_blob(&pbytes, digest)
+                    .map_err(|e| format!("patch digest mismatch {}: {e}", ppath.display()))?;
+            }
+            if release.build.backend == Backend::Recipe {
+                let rpath = rdir.join("recipe.toml");
+                let rbytes = fs::read(&rpath)
+                    .map_err(|e| format!("missing sidecar recipe {}: {e}", rpath.display()))?;
+                release
+                    .verify_recipe(&index.name, &rbytes)
+                    .map_err(|e| format!("invalid recipe {}: {e}", rpath.display()))?;
+            }
+            total_releases += 1;
+        }
+        total_packages += 1;
+    }
+    Ok((total_packages, total_releases))
+}
+
+fn collect_json_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| format!("dir entry: {e}"))?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_json_files(&path, out)?;
+        } else if path.extension().is_some_and(|e| e == "json") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
