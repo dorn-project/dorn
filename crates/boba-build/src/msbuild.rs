@@ -127,7 +127,7 @@ fn build_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
         format!("/m:{}", ctx.jobs.max(1)).into(),
         format!("/p:Configuration={config}").into(),
         format!("/p:Platform={platform}").into(),
-        format!("/p:OutDir={out}").into(),
+        format!("/p:OutDir={out}\\").into(),
     ];
     if let Some(version) = vc_tools(&ctx.toolchain.cc)
         .and_then(Path::file_name)
@@ -302,6 +302,11 @@ mod tests {
             fs::write(ctx.source_dir.join("test.h"), "int answer(void);").unwrap();
             MsBuildBackend.configure(&ctx).unwrap();
             MsBuildBackend.build(&ctx).unwrap();
+            assert!(
+                ctx.build_dir.join("out/out-dir-check.txt").is_file(),
+                "project wrote next to OutDir: {}",
+                ctx.build_dir.join("outout-dir-check.txt").is_file()
+            );
 
             let missing = "msbuild.artifact.bin/missing.dll";
             ctx.options.insert(missing.into(), "missing.dll".into());
@@ -324,7 +329,8 @@ mod tests {
     }
 
     #[cfg(windows)]
-    const PROJECT: &str = r#"<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+    const PROJECT: &str = r#"<Project DefaultTargets="Build" InitialTargets="CheckOutDir" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup><OutDirCheckFile>$(OutDir)out-dir-check.txt</OutDirCheckFile></PropertyGroup>
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
     <ProjectConfiguration Include="Debug|ARM64"><Configuration>Debug</Configuration><Platform>ARM64</Platform></ProjectConfiguration>
@@ -338,6 +344,9 @@ mod tests {
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ItemGroup><ClCompile Include="test.c" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CheckOutDir">
+    <WriteLinesToFile File="$(OutDirCheckFile)" Lines="OutDir" Overwrite="true" />
+  </Target>
 </Project>"#;
 
     #[cfg(windows)]
