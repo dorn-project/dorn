@@ -192,15 +192,18 @@ cache) using a `ForeignIndex` from `boba-migrate`: `ConanCenter` reads
 `recipes/<name>/config.yml` and each folder's `conanfile.py`/`conandata.yml` text;
 `VcpkgFilesystem` reads a filesystem registry's `versions/<c>-/<port>.json` and
 `$/`-relative port directories. Summaries use the protocol's source ID, upstream
-dependency names in the same registry, and the first upstream archive URL. Listing
-downloads each archive once, verifies its SHA-256/SHA-512 pin, caches it by pin, and
-records its BLAKE3 digest; `fetch_source` re-verifies both. A release is listed only when
+dependency names in the same registry, and the first upstream archive URL. `versions`
+reads metadata only and returns a stand-in checksum derived from the upstream pin;
+`package` downloads the selected archive once, verifies its SHA-256/SHA-512 pin, caches
+it by pin, and returns its BLAKE3 digest, which the lock must record. `fetch_source`
+re-verifies both, so a lock holding the stand-in fails. A release is listed only when
 static conversion yields an existing backend with no migration warning. Unusable releases
 include patches, `def source`, toolchain `variables`, non-SemVer schemes, vcpkg
 `git-tree` entries, conditional or untranslated portfile commands, host dependencies,
 and features; `unsupported` reports them. Only the newest port revision of each upstream
-version is listed, because Boba versions have no revision component. Conan recipe
-revisions are not derived. A reviewed overlay is a local Boba registry (for example,
+version is listed, as `<version>+port.<N>`; the lock pins N, so a new port revision
+is a different version and older revisions are not selectable. Conan recipe revisions
+(`#rrev`) are not derived; the locked archive digest is the only Conan pin. A reviewed overlay is a local Boba registry (for example,
 reviewed `boba migrate --fetch` output) whose `<protocol>/<name>` versions replace
 upstream versions; summaries keep the foreign source ID and archives come from the
 overlay. Neither CLI resolution nor manifests select these adapters yet. Executing

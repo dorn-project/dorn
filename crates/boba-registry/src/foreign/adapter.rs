@@ -1,7 +1,7 @@
 //! Registry adapter over static Conan/vcpkg metadata; never executes foreign recipes.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     time::Duration,
@@ -205,20 +205,8 @@ impl ForeignRegistry {
     }
 
     /// Verifies the foreign pin and returns the cached archive path and its BLAKE3 digest.
-    // shortcut: listing derives BLAKE3 by downloading every candidate archive once (then cached);
-    // add lazy checksums if the resolver gains a per-candidate checksum hook.
     fn archive(&self, release: &ForeignRelease) -> Result<(PathBuf, Digest), Error> {
-        let (algorithm, hex, length) = match &release.pin {
-            ForeignPin::Sha256(hex) => ("sha256", hex, 64),
-            ForeignPin::Sha512(hex) => ("sha512", hex, 128),
-        };
-        let hex = hex.to_ascii_lowercase();
-        if hex.len() != length || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(Error::Index(format!(
-                "invalid {algorithm} pin for {}",
-                release.url
-            )));
-        }
+        let (algorithm, hex) = checked_pin(&release.pin).map_err(Error::Index)?;
         let path = self.archives.join(format!("{algorithm}-{hex}"));
         match fs::File::open(&path) {
             Ok(file) => return Ok((path, pinned_copy(file, io::sink(), &release.pin)?)),
@@ -309,6 +297,45 @@ fn pinned_copy(
     Ok(digest)
 }
 
+/// Overlays replace upstream releases regardless of build metadata (vcpkg `+port.N`).
+fn same_release(a: &Version, b: &Version) -> bool {
+    (a.major, a.minor, a.patch, &a.pre) == (b.major, b.minor, b.patch, &b.pre)
+}
+
+fn checked_pin(pin: &ForeignPin) -> Result<(&'static str, String), String> {
+    let (algorithm, hex, length) = match pin {
+        ForeignPin::Sha256(hex) => ("sha256", hex, 64),
+        ForeignPin::Sha512(hex) => ("sha512", hex, 128),
+    };
+    if hex.len() != length || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("invalid {algorithm} pin"));
+    }
+    Ok((algorithm, hex.to_ascii_lowercase()))
+}
+
+impl ForeignRegistry {
+    fn overlay_package(&self, id: &PackageId) -> Result<Option<PackageSummary>, Error> {
+        Ok(self
+            .overlay(&id.name)?
+            .into_iter()
+            .find(|summary| summary.id.version == id.version))
+    }
+
+    fn release(&self, id: &PackageId) -> Result<ForeignRelease, Error> {
+        if id.source != self.source {
+            return Err(Error::MissingSource(id.clone()));
+        }
+        let port = self
+            .port(&id.name)
+            .ok_or_else(|| Error::MissingSource(id.clone()))?;
+        self.releases(port)?
+            .into_iter()
+            .filter_map(|(_, release)| release.ok())
+            .find(|release| release.version == id.version)
+            .ok_or_else(|| Error::MissingSource(id.clone()))
+    }
+}
+
 impl Registry for ForeignRegistry {
     fn name(&self) -> &str {
         &self.name
@@ -318,32 +345,42 @@ impl Registry for ForeignRegistry {
         let Some(port) = self.port(name) else {
             return Ok(Vec::new());
         };
-        let mut packages = BTreeMap::new();
-        for summary in self.overlay(name)? {
-            packages.insert(summary.id.version.clone(), summary);
-        }
-        let overlaid: BTreeSet<_> = packages.keys().cloned().collect();
+        let mut packages: BTreeMap<_, _> = self
+            .overlay(name)?
+            .into_iter()
+            .map(|summary| (summary.id.version.clone(), summary))
+            .collect();
+        let overlaid: Vec<_> = packages.keys().cloned().collect();
         let mut unusable = Vec::new();
         for (spelling, release) in self.releases(port)? {
             let release = match release {
-                Ok(release) if overlaid.contains(&release.version) => continue,
+                Ok(release)
+                    if overlaid
+                        .iter()
+                        .any(|version| same_release(version, &release.version)) =>
+                {
+                    continue;
+                }
                 Ok(release) => release,
                 Err(reason) => {
                     unusable.push(format!("{spelling}: {reason}"));
                     continue;
                 }
             };
-            let checksum = match self.archive(&release) {
-                Ok((_, checksum)) => checksum,
-                Err(Error::Offline(url)) => {
-                    unusable.push(format!("{spelling}: archive not cached offline: {url}"));
+            let (algorithm, hex) = match checked_pin(&release.pin) {
+                Ok(pin) => pin,
+                Err(reason) => {
+                    unusable.push(format!("{spelling}: {reason}"));
                     continue;
                 }
-                Err(error) => return Err(error),
             };
+            // Stand-in until `package` downloads the archive; a lock that kept it fails `fetch_source`.
+            let checksum = Digest::of(format!("boba-foreign-pin:{algorithm}:{hex}").as_bytes());
             let version = release.version.clone();
-            let summary = self.summary(name, release, checksum);
-            if packages.insert(version.clone(), summary).is_some() {
+            if packages
+                .insert(version.clone(), self.summary(name, release, checksum))
+                .is_some()
+            {
                 return Err(Error::Index(format!(
                     "{name}: duplicate upstream version {version}"
                 )));
@@ -356,6 +393,16 @@ impl Registry for ForeignRegistry {
             )));
         }
         Ok(packages.into_values().collect())
+    }
+
+    /// Downloads (or reuses the cached) archive, verifies its pin, and reports its BLAKE3.
+    fn package(&self, id: &PackageId) -> Result<PackageSummary, Error> {
+        if let Some(summary) = self.overlay_package(id)? {
+            return Ok(summary);
+        }
+        let release = self.release(id)?;
+        let (_, checksum) = self.archive(&release)?;
+        Ok(self.summary(&id.name, release, checksum))
     }
 
     fn fetch_source(
@@ -371,27 +418,14 @@ impl Registry for ForeignRegistry {
             cas.verify(expected)?;
             return Ok(*expected);
         }
-        if let Some(overlay) = &self.overlay {
+        if let (Some(overlay), Some(_)) = (&self.overlay, self.overlay_package(id)?) {
             let overlay_id = PackageId {
                 source: overlay.source().clone(),
                 ..id.clone()
             };
-            match overlay.package(&overlay_id) {
-                Ok(_) => return overlay.fetch_source(&overlay_id, expected, cas),
-                Err(Error::MissingSource(_)) => {}
-                Err(error) => return Err(error),
-            }
+            return overlay.fetch_source(&overlay_id, expected, cas);
         }
-        let port = self
-            .port(&id.name)
-            .ok_or_else(|| Error::MissingSource(id.clone()))?;
-        let release = self
-            .releases(port)?
-            .into_iter()
-            .filter_map(|(_, release)| release.ok())
-            .find(|release| release.version == id.version)
-            .ok_or_else(|| Error::MissingSource(id.clone()))?;
-        let (path, actual) = self.archive(&release)?;
+        let (path, actual) = self.archive(&self.release(id)?)?;
         if actual != *expected {
             return Err(Error::Checksum {
                 expected: *expected,

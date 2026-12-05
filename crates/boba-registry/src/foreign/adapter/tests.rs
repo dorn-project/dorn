@@ -138,13 +138,19 @@ fn lists_verified_upstream_archives_over_http_and_offline() {
     let name: PackageName = "conan/demo".parse().unwrap();
     let packages = online.versions(&name).unwrap();
     assert_eq!(packages.len(), 1);
-    assert_eq!(packages[0].checksum, Digest::of(&archive));
+    assert_ne!(packages[0].checksum, Digest::of(&archive));
     assert_eq!(packages[0].id.source, conan());
     assert_eq!(
         packages[0].sha256.as_deref(),
         Some(sha256(&archive).as_str())
     );
-    let error = online.versions(&"conan/bad".parse().unwrap()).unwrap_err();
+    // Listings read metadata only; archives are downloaded for selected packages.
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    let package = online.package(&packages[0].id).unwrap();
+    assert_eq!(package.checksum, Digest::of(&archive));
+    assert_eq!(requests.load(Ordering::SeqCst), 3);
+    let bad = online.versions(&"conan/bad".parse().unwrap()).unwrap();
+    let error = online.package(&bad[0].id).unwrap_err();
     assert!(error.to_string().contains("SHA-256 mismatch"), "{error}");
     let error = online
         .versions(&"conan/broken".parse().unwrap())
@@ -173,18 +179,24 @@ fn lists_verified_upstream_archives_over_http_and_offline() {
     let before = requests.load(Ordering::SeqCst);
     let offline = open(true);
     assert_eq!(offline.versions(&name).unwrap(), packages);
+    assert_eq!(offline.package(&package.id).unwrap(), package);
     let cas_dir = tempfile::tempdir().unwrap();
     let cas = LocalCas::open(cas_dir.path()).unwrap();
-    let wrong = Digest::of(b"wrong");
     assert!(matches!(
-        offline.fetch_source(&packages[0].id, &wrong, &cas),
+        offline.fetch_source(&package.id, &packages[0].checksum, &cas),
         Err(Error::Checksum { .. })
     ));
     offline
-        .fetch_source(&packages[0].id, &packages[0].checksum, &cas)
+        .fetch_source(&package.id, &package.checksum, &cas)
         .unwrap();
-    cas.verify(&packages[0].checksum).unwrap();
+    cas.verify(&package.checksum).unwrap();
     assert_eq!(requests.load(Ordering::SeqCst), before);
+    let mut missing = package.id.clone();
+    missing.version = "9.0.0".parse().unwrap();
+    assert!(matches!(
+        offline.package(&missing),
+        Err(Error::MissingSource(_))
+    ));
 
     fs::write(
         cache
@@ -193,7 +205,18 @@ fn lists_verified_upstream_archives_over_http_and_offline() {
         b"tampered",
     )
     .unwrap();
-    assert!(offline.versions(&name).is_err());
+    assert!(offline.package(&package.id).is_err());
+}
+
+#[test]
+fn overlays_match_upstream_versions_ignoring_build_metadata() {
+    let version = |text: &str| text.parse::<Version>().unwrap();
+    assert!(same_release(&version("1.0.0+port.2"), &version("1.0.0")));
+    assert!(!same_release(
+        &version("1.0.0-rc.1+port.2"),
+        &version("1.0.0")
+    ));
+    assert!(!same_release(&version("1.0.1"), &version("1.0.0")));
 }
 
 #[test]
@@ -239,6 +262,7 @@ fn overlays_replace_upstream_versions_and_serve_their_archives() {
     assert_eq!(package.id.source, conan());
     assert_eq!(package.dependencies[0].source, conan());
     assert_eq!(package.build.backend, "recipe");
+    assert_eq!(registry.package(&package.id).unwrap(), *package);
     let cas_dir = tempfile::tempdir().unwrap();
     let cas = LocalCas::open(cas_dir.path()).unwrap();
     registry

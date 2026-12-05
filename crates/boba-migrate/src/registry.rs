@@ -85,9 +85,14 @@ fn conan_folder(
     let deps = conan::dependencies(&mut import, &text, true);
     let recipe = if conan::attribute(&text, "name").is_some_and(|name| name != port) {
         Err(format!("{dir}/conanfile.py names a different package"))
-    } else if let Some(construct) = ["def source(", ".variables[", ".cache_variables["]
-        .into_iter()
-        .find(|construct| text.contains(construct))
+    } else if let Some(construct) = [
+        "def source(",
+        ".variables[",
+        ".cache_variables[",
+        "build_script_folder",
+    ]
+    .into_iter()
+    .find(|construct| text.contains(construct))
     {
         Err(format!("conanfile.py uses imperative {construct:?}"))
     } else if !import.warnings.is_empty() {
@@ -224,8 +229,12 @@ fn vcpkg_release(
             .backend
             .ok_or("portfile has no static vcpkg_cmake_configure or vcpkg_configure_meson")?;
         let release = port.versions.into_iter().next().ok_or("no static source")?;
+        let mut version = key.upstream.clone();
+        version.build = format!("port.{}", key.port_revision)
+            .parse()
+            .map_err(|error: semver::Error| error.to_string())?;
         Ok(ForeignRelease {
-            version: key.upstream.clone(),
+            version,
             url: release.url,
             pin: ForeignPin::Sha512(release.checksum),
             dependencies: specs(port.deps, source)?,

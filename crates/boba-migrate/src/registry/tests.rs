@@ -98,8 +98,8 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
     let name: PackageName = "vcpkg/demo".parse().unwrap();
     let packages = registry.versions(&name).unwrap();
     assert_eq!(packages.len(), 1);
-    let package = &packages[0];
-    assert_eq!(package.id.version.to_string(), "1.0.0");
+    assert_eq!(packages[0].id.version.to_string(), "1.0.0+port.1");
+    let package = &registry.package(&packages[0].id).unwrap();
     assert_eq!(package.checksum, Digest::of(archive));
     assert_eq!(
         package.download_url.as_deref(),
@@ -174,7 +174,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
         &[
             (
                 "recipes/demo/config.yml",
-                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n",
+                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n  \"3.0.0\": {folder: script}\n",
             ),
             ("recipes/demo/all/conanfile.py", RECIPE),
             (
@@ -189,6 +189,13 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
                 &format!("{RECIPE}\n    def generate(self):\n        tc.variables[\"X\"] = 1\n"),
             ),
             ("recipes/demo/imperative/conandata.yml", "sources: {}\n"),
+            (
+                "recipes/demo/script/conanfile.py",
+                &format!(
+                    "{RECIPE}\n    def build(self):\n        CMake(self).configure(build_script_folder=\"src\")\n"
+                ),
+            ),
+            ("recipes/demo/script/conandata.yml", "sources: {}\n"),
         ],
     );
     let overlay = root.path().join("overlay");
@@ -223,8 +230,9 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
     );
     let packages = upstream.versions(&name).unwrap();
     assert_eq!(packages.len(), 1);
-    let package = &packages[0];
+    let package = &upstream.package(&packages[0].id).unwrap();
     assert_eq!(package.id.version.to_string(), "1.0.0");
+    assert_eq!(package.checksum, Digest::of(archive));
     assert_eq!(package.sha256.as_deref(), Some(sha256.as_str()));
     assert_eq!(package.build.backend, "cmake");
     assert_eq!(package.dependencies[0].name.to_string(), "conan/zlib");
@@ -235,6 +243,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
         [
             "conan/demo 1.1.0: conandata.yml patches are not applied",
             "conan/demo 2.0: conanfile.py uses imperative \".variables[\"",
+            "conan/demo 3.0.0: conanfile.py uses imperative \"build_script_folder\"",
         ]
     );
 
@@ -249,7 +258,10 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
         .versions(&name)
         .unwrap()
         .into_iter()
-        .map(|summary| (summary.id.version.to_string(), summary.checksum))
+        .map(|summary| {
+            let summary = reviewed.package(&summary.id).unwrap();
+            (summary.id.version.to_string(), summary.checksum)
+        })
         .collect();
     assert_eq!(
         versions,
