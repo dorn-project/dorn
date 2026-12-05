@@ -85,6 +85,9 @@ pub struct RunOptions {
     pub limit_packages: Option<usize>,
     pub only_packages: BTreeSet<String>,
     pub cache_path: Option<PathBuf>,
+    /// Emit `packages/<name>/index.json` authoring inputs only (do not write `index/v2/packages/`),
+    /// letting `dorn-index build` / `scripts/publish.sh` generate and sign `index/v2/**`.
+    pub authoring_only: bool,
 }
 
 impl Default for RunOptions {
@@ -95,6 +98,7 @@ impl Default for RunOptions {
             limit_packages: None,
             only_packages: BTreeSet::new(),
             cache_path: None,
+            authoring_only: false,
         }
     }
 }
@@ -291,18 +295,26 @@ pub fn run_import(
         .parse()
         .map_err(|e| format!("invalid IMPORTER_VERSION: {e}"))?;
 
-    // Assemble, validate, and write PackageIndex shards + sidecar patches + provenance records.
+    // Assemble, validate, and write PackageIndex authoring inputs + shards + sidecars + provenance.
     for (pkg_name, candidates_for_pkg) in pkg_list {
+        let authoring_path = output_dir.join(format!("packages/{pkg_name}/index.json"));
         let shard_rel = package_index_path(&pkg_name);
         let shard_path = output_dir.join(&shard_rel);
 
         // Preserve already-published releases per SPEC.md immutability rule.
+        let existing_path = if authoring_path.is_file() {
+            Some(&authoring_path)
+        } else if shard_path.is_file() {
+            Some(&shard_path)
+        } else {
+            None
+        };
         let mut versions_by_str: BTreeMap<String, Release> = BTreeMap::new();
-        if shard_path.is_file() {
-            let existing_bytes = fs::read(&shard_path)
-                .map_err(|e| format!("read existing shard {}: {e}", shard_path.display()))?;
+        if let Some(path) = existing_path {
+            let existing_bytes = fs::read(path)
+                .map_err(|e| format!("read existing shard {}: {e}", path.display()))?;
             let existing = PackageIndex::parse(&existing_bytes)
-                .map_err(|e| format!("parse existing shard {}: {e}", shard_path.display()))?;
+                .map_err(|e| format!("parse existing shard {}: {e}", path.display()))?;
             for rel in existing.versions {
                 stats.preserved_existing_releases += 1;
                 versions_by_str.insert(rel.version.to_string(), rel);
@@ -344,6 +356,32 @@ pub fn run_import(
                     continue;
                 }
             };
+
+            // Verify root build-system marker file when archive layout was recorded.
+            if !verified.root_files.is_empty() {
+                let required_marker = match sc.winner.backend {
+                    dorn_index::Backend::Cmake => Some("CMakeLists.txt"),
+                    dorn_index::Backend::Meson => Some("meson.build"),
+                    dorn_index::Backend::Autotools => Some("configure"),
+                    _ => None,
+                };
+                if let Some(marker) = required_marker {
+                    if !verified.root_files.contains(marker) {
+                        quarantine.push(QuarantineEntry {
+                            ecosystem: sc.winner.ecosystem,
+                            upstream_name: sc.winner.upstream_name.clone(),
+                            version: Some(ver_str),
+                            upstream_ref: sc.winner.upstream_ref.clone(),
+                            category: "missing_root_build_file".into(),
+                            reason: format!(
+                                "archive root after strip_components={} lacks required {marker}",
+                                verified.strip_components
+                            ),
+                        });
+                        continue;
+                    }
+                }
+            }
 
             // Map dependencies to canonical names and build sorted unique list.
             let mut dep_map: BTreeMap<(PackageName, Option<String>, Option<String>), Dependency> =
@@ -495,12 +533,21 @@ pub fn run_import(
         PackageIndex::parse(&canonical_bytes)
             .map_err(|e| format!("round-trip validate {pkg_name}: {e}"))?;
 
-        if let Some(parent) = shard_path.parent() {
+        if let Some(parent) = authoring_path.parent() {
             fs::create_dir_all(parent)
-                .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+                .map_err(|e| format!("create authoring dir {}: {e}", parent.display()))?;
         }
-        fs::write(&shard_path, &canonical_bytes)
-            .map_err(|e| format!("write shard {}: {e}", shard_path.display()))?;
+        fs::write(&authoring_path, &canonical_bytes)
+            .map_err(|e| format!("write authoring index {}: {e}", authoring_path.display()))?;
+
+        if !opts.authoring_only {
+            if let Some(parent) = shard_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+            }
+            fs::write(&shard_path, &canonical_bytes)
+                .map_err(|e| format!("write shard {}: {e}", shard_path.display()))?;
+        }
 
         for (p_path, p_bytes) in sidecars_to_write {
             if let Some(parent) = p_path.parent() {
@@ -599,10 +646,10 @@ fn render_summary(stats: &ImportStats, total_quarantined: usize) -> String {
     out
 }
 
-/// Validate every `index/v2/packages/**/*.json` shard and all referenced sidecar patches/recipes
-/// in `registry_dir` using `dorn-index`.
+/// Validate every package shard (derived from `dorn_index::FORMAT_VERSION`) and all
+/// referenced sidecar patches/recipes in `registry_dir` using `dorn-index`.
 pub fn validate_registry_dir(registry_dir: &Path) -> Result<(usize, usize), String> {
-    let root = registry_dir.join("index/v2/packages");
+    let root = registry_dir.join(format!("index/v{FORMAT_VERSION}/packages"));
     if !root.is_dir() {
         return Err(format!("missing {}", root.display()));
     }

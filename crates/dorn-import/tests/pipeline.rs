@@ -9,16 +9,15 @@ use dorn_import::{
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest as _, Sha256, Sha512};
 
-fn make_tar_gz(dir: &str) -> (Vec<u8>, String, String) {
+fn make_tar_gz_with_file(dir: &str, filename: &str, data: &[u8]) -> (Vec<u8>, String, String) {
     let encoder = GzEncoder::new(Vec::new(), Compression::fast());
     let mut builder = tar::Builder::new(encoder);
-    let data = b"cmake_minimum_required(VERSION 3.16)\nproject(demo)\n";
     let mut header = tar::Header::new_gnu();
     header.set_size(data.len() as u64);
     header.set_mode(0o644);
     header.set_cksum();
     builder
-        .append_data(&mut header, format!("{dir}/CMakeLists.txt"), &data[..])
+        .append_data(&mut header, format!("{dir}/{filename}"), data)
         .unwrap();
     let bytes = builder.into_inner().unwrap().finish().unwrap();
     let sha256: String = Sha256::digest(&bytes)
@@ -32,6 +31,14 @@ fn make_tar_gz(dir: &str) -> (Vec<u8>, String, String) {
     (bytes, sha256, sha512)
 }
 
+fn make_tar_gz(dir: &str) -> (Vec<u8>, String, String) {
+    make_tar_gz_with_file(
+        dir,
+        "CMakeLists.txt",
+        b"cmake_minimum_required(VERSION 3.16)\nproject(demo)\n",
+    )
+}
+
 #[test]
 fn end_to_end_multi_ecosystem_dedup_quarantine_and_idempotency() {
     let root = tempfile::tempdir().unwrap();
@@ -40,7 +47,8 @@ fn end_to_end_multi_ecosystem_dedup_quarantine_and_idempotency() {
     let (tar_fmt, _, _) = make_tar_gz("fmt-10.2.1");
     let (tar_xmake, sha256_xmake, _) = make_tar_gz("tiny-1.0.0");
     let (tar_spack, sha256_spack, _) = make_tar_gz("hpc-2.0.0");
-    let (tar_wrap, sha256_wrap, _) = make_tar_gz("inih-58.0.0");
+    let (tar_wrap, sha256_wrap, _) =
+        make_tar_gz_with_file("inih-58.0.0", "meson.build", b"project('inih', 'c')\n");
 
     // 1. ConanCenter fixture: zlib (1.3.1 + 1.2.13 with patch) + broken dynamic recipe
     let conan_dir = root.path().join("conan");
@@ -320,6 +328,7 @@ patches:
         limit_packages: None,
         only_packages: Default::default(),
         cache_path: Some(cache_path.clone()),
+        authoring_only: false,
     };
 
     let stats = run_import(&cfg, &out, &opts).unwrap();
@@ -328,7 +337,13 @@ patches:
     assert_eq!(stats.deduplicated_overlaps, 1); // zlib 1.3.1 deduplicated across vcpkg + conan
 
     // Quarantined dynamicpkg must NOT be published
-    assert!(!out.join("index/v2/packages/dynamicpkg.json").exists());
+    assert!(
+        !out.join(dorn_index::package_index_path(
+            &"dynamicpkg".parse().unwrap()
+        ))
+        .exists()
+    );
+    assert!(out.join("packages/zlib/index.json").is_file());
     let q_text = fs::read_to_string(out.join("import/reports/quarantine.json")).unwrap();
     assert!(q_text.contains("dynamicpkg"));
 
@@ -342,9 +357,10 @@ patches:
     assert_eq!((v_pkgs, v_rels), (5, 6));
 
     // Idempotent re-run: preserves existing releases byte-for-byte
-    let zlib_before = fs::read(out.join("index/v2/packages/zlib.json")).unwrap();
+    let zlib_shard = out.join(dorn_index::package_index_path(&"zlib".parse().unwrap()));
+    let zlib_before = fs::read(&zlib_shard).unwrap();
     let stats2 = run_import(&cfg, &out, &opts).unwrap();
     assert_eq!(stats2.preserved_existing_releases, 6);
-    let zlib_after = fs::read(out.join("index/v2/packages/zlib.json")).unwrap();
+    let zlib_after = fs::read(&zlib_shard).unwrap();
     assert_eq!(zlib_before, zlib_after);
 }

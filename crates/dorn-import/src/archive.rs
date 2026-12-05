@@ -23,6 +23,10 @@ pub struct VerifiedArchive {
     pub sha512: Option<String>,
     pub strip_components: u32,
     pub size_bytes: u64,
+    /// Top-level file names at the archive root after applying `strip_components`
+    /// (populated for completeness checks such as `CMakeLists.txt`, `meson.build`, `configure`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub root_files: BTreeSet<String>,
 }
 
 /// Persistent JSON cache keyed by `"<url>|<sha256_or_empty>|<sha512_or_empty>"`.
@@ -155,7 +159,7 @@ pub fn verify_archive_bytes(
         }
     }
 
-    let strip_components = detect_strip_components(bytes)?;
+    let (strip_components, root_files) = inspect_archive_layout(bytes)?;
     let blake3 = Digest::of(bytes);
 
     Ok(VerifiedArchive {
@@ -164,15 +168,22 @@ pub fn verify_archive_bytes(
         sha512: expected_sha512.map(|_| actual_sha512),
         strip_components,
         size_bytes: bytes.len() as u64,
+        root_files,
     })
 }
 
 /// Inspect gzip tar or ZIP archive magic and entries to verify format and compute `strip_components`.
 pub fn detect_strip_components(bytes: &[u8]) -> Result<u32, String> {
+    inspect_archive_layout(bytes).map(|(strip, _)| strip)
+}
+
+/// Inspect gzip tar or ZIP archive magic and entries to compute `strip_components`
+/// and collect build-system marker files at the stripped root.
+pub fn inspect_archive_layout(bytes: &[u8]) -> Result<(u32, BTreeSet<String>), String> {
     if bytes.len() < 4 {
         return Err("archive too small".into());
     }
-    let top_entries = match &bytes[..4] {
+    let (top_entries, depth1_files) = match &bytes[..4] {
         [0x1f, 0x8b, ..] => inspect_tar_gz(bytes)?,
         b"PK\x03\x04" | b"PK\x05\x06" => inspect_zip(bytes)?,
         _ => {
@@ -188,16 +199,29 @@ pub fn detect_strip_components(bytes: &[u8]) -> Result<u32, String> {
     if top_entries.len() == 1 {
         let only = top_entries.iter().next().expect("nonempty");
         if only.1 {
-            return Ok(1);
+            return Ok((1, depth1_files));
         }
     }
-    Ok(0)
+    let depth0_files = top_entries
+        .into_iter()
+        .filter(|(_, is_dir)| !*is_dir)
+        .map(|(name, _)| name)
+        .filter(|n| is_build_marker(n))
+        .collect();
+    Ok((0, depth0_files))
 }
 
-fn inspect_tar_gz(bytes: &[u8]) -> Result<BTreeSet<(String, bool)>, String> {
+fn is_build_marker(name: &str) -> bool {
+    matches!(name, "CMakeLists.txt" | "meson.build" | "configure")
+}
+
+type ArchiveLayout = (BTreeSet<(String, bool)>, BTreeSet<String>);
+
+fn inspect_tar_gz(bytes: &[u8]) -> Result<ArchiveLayout, String> {
     let decoder = MultiGzDecoder::new(Cursor::new(bytes));
     let mut archive = Archive::new(decoder);
     let mut tops = BTreeSet::new();
+    let mut depth1 = BTreeSet::new();
     let entries = archive
         .entries()
         .map_err(|e| format!("invalid tar.gz archive: {e}"))?;
@@ -205,40 +229,59 @@ fn inspect_tar_gz(bytes: &[u8]) -> Result<BTreeSet<(String, bool)>, String> {
         let entry = entry.map_err(|e| format!("corrupt tar entry: {e}"))?;
         let path = entry.path().map_err(|e| format!("invalid tar path: {e}"))?;
         let path_str = path.to_string_lossy();
-        let trimmed = path_str.trim_start_matches("./");
+        let trimmed = path_str.trim_start_matches("./").trim_end_matches('/');
         if trimmed.is_empty() || trimmed == "." {
             continue;
         }
-        let first = trimmed.split('/').next().unwrap_or("");
+        let mut parts = trimmed.split('/');
+        let first = parts.next().unwrap_or("");
         if first.is_empty() || first == "." || first == "pax_global_header" {
             continue;
         }
-        let is_dir = trimmed.contains('/') || entry.header().entry_type().is_dir();
+        let second = parts.next();
+        let third = parts.next();
+        let is_entry_dir = entry.header().entry_type().is_dir();
+        let is_dir = second.is_some() || is_entry_dir;
         tops.insert((first.to_owned(), is_dir));
+        if let Some(f) = second {
+            if third.is_none() && !is_entry_dir && is_build_marker(f) {
+                depth1.insert(f.to_owned());
+            }
+        }
     }
-    Ok(tops)
+    Ok((tops, depth1))
 }
 
-fn inspect_zip(bytes: &[u8]) -> Result<BTreeSet<(String, bool)>, String> {
+fn inspect_zip(bytes: &[u8]) -> Result<ArchiveLayout, String> {
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("invalid ZIP archive: {e}"))?;
     let mut tops = BTreeSet::new();
+    let mut depth1 = BTreeSet::new();
     for i in 0..archive.len() {
         let file = archive
             .by_index(i)
             .map_err(|e| format!("corrupt ZIP entry: {e}"))?;
-        let name = file.name().trim_start_matches("./");
+        let is_entry_dir = file.is_dir();
+        let name = file.name().trim_start_matches("./").trim_end_matches('/');
         if name.is_empty() || name == "." {
             continue;
         }
-        let first = name.split('/').next().unwrap_or("");
+        let mut parts = name.split('/');
+        let first = parts.next().unwrap_or("");
         if first.is_empty() || first == "." {
             continue;
         }
-        let is_dir = name.contains('/') || file.is_dir();
+        let second = parts.next();
+        let third = parts.next();
+        let is_dir = second.is_some() || is_entry_dir;
         tops.insert((first.to_owned(), is_dir));
+        if let Some(f) = second {
+            if third.is_none() && !is_entry_dir && is_build_marker(f) {
+                depth1.insert(f.to_owned());
+            }
+        }
     }
-    Ok(tops)
+    Ok((tops, depth1))
 }
 
 fn hex_lower(bytes: &[u8]) -> String {

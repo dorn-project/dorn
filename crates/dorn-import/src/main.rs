@@ -38,6 +38,9 @@ enum Command {
         /// Comma-separated canonical package names to import.
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
+        /// Emit `packages/<name>/index.json` authoring inputs only (skip `index/v2/packages/`).
+        #[arg(long)]
+        authoring_only: bool,
     },
     /// Validate every v2 package shard and sidecar in a registry directory against dorn-index.
     Validate {
@@ -58,6 +61,7 @@ fn main() -> ExitCode {
             jobs,
             limit,
             only,
+            authoring_only,
         } => {
             let text = match fs::read_to_string(&config) {
                 Ok(t) => t,
@@ -79,6 +83,7 @@ fn main() -> ExitCode {
                 limit_packages: limit,
                 only_packages: only.into_iter().collect::<BTreeSet<_>>(),
                 cache_path: cache,
+                authoring_only,
             };
             match run_import(&cfg, &output, &opts) {
                 Ok(stats) => {
