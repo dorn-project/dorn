@@ -1,5 +1,4 @@
 use boba_abi::AbiProfile;
-use boba_core::VersionReq;
 use microlp::{ComparisonOp, OptimizationDirection, Problem, Variable};
 
 use super::*;
@@ -476,6 +475,20 @@ impl ExactSolver<'_> {
                 "exact solver objective exceeds numeric range",
             ));
         }
+        if component_bound.is_none()
+            && blocked.is_empty()
+            && variables.values().all(|choices| choices.len() <= 1)
+        {
+            // With no version choices, presolve has already established the required closure.
+            return collect_selection(
+                target,
+                &graph,
+                required,
+                options,
+                selected_variants,
+                |key| variables[key].keys().next(),
+            );
+        }
         let allowed = |dep: &DependencySpec| {
             variables[&dep_key(dep)]
                 .iter()
@@ -621,33 +634,49 @@ impl ExactSolver<'_> {
         let solution = problem
             .solve()
             .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
-        // Zero-cost, newest versions may be selected even if not needed. Keep only the root closure.
-        let mut selected = Selection::new();
-        let mut pending: Vec<_> = required.into_iter().collect();
-        while let Some(key) = pending.pop() {
-            let version = variables[&key]
-                .iter()
-                .find_map(|(version, &var)| (solution[var] > 0.5).then_some(version))
-                .ok_or(Error::Request("exact solver omitted an active dependency"))?;
-            if selected.insert(key.clone(), version.clone()).is_none() {
-                let summary = &graph[&key][version];
-                let options = options
-                    .remove(&summary.id)
-                    .ok_or(Error::Request("exact solver omitted build options"))?;
-                selected_variants.push(SelectedVariant {
-                    target: target.clone(),
-                    package: summary.id.clone(),
-                    options,
-                });
-                pending.extend(
-                    active(&summary.dependencies, target)
-                        .filter(mandatory)
-                        .map(dep_key),
-                );
-            }
-        }
-        Ok(selected)
+        collect_selection(
+            target,
+            &graph,
+            required,
+            options,
+            selected_variants,
+            |key| {
+                variables[key]
+                    .iter()
+                    .find_map(|(version, &var)| (solution[var] > 0.5).then_some(version))
+            },
+        )
     }
+}
+
+fn collect_selection<'a>(
+    target: &Target,
+    graph: &BTreeMap<PackageKey, Versions>,
+    required: BTreeSet<PackageKey>,
+    mut options: BTreeMap<&PackageId, BTreeMap<String, String>>,
+    selected_variants: &mut Vec<SelectedVariant>,
+    selected_version: impl Fn(&PackageKey) -> Option<&'a Version>,
+) -> Result<Selection, Error> {
+    // Zero-cost, newest versions may be selected even if not needed. Keep only the root closure.
+    let mut selected = Selection::new();
+    let mut pending: Vec<_> = required.into_iter().collect();
+    while let Some(key) = pending.pop() {
+        let version = selected_version(&key)
+            .ok_or(Error::Request("exact solver omitted an active dependency"))?;
+        if selected.insert(key.clone(), version.clone()).is_none() {
+            let summary = &graph[&key][version];
+            let options = options
+                .remove(&summary.id)
+                .ok_or(Error::Request("exact solver omitted build options"))?;
+            selected_variants.push(SelectedVariant {
+                target: target.clone(),
+                package: summary.id.clone(),
+                options,
+            });
+            pending.extend(mandatory_dependencies(&summary.dependencies, target).map(dep_key));
+        }
+    }
+    Ok(selected)
 }
 
 type Row = (Vec<(Variable, f64)>, ComparisonOp, f64);
@@ -747,76 +776,129 @@ fn reduce_required_domains(
     graph: &BTreeMap<PackageKey, Versions>,
     visited: &mut BTreeSet<PackageId>,
 ) -> Result<(), Error> {
-    let mut required = required.clone();
-    let mut parents = BTreeMap::<_, BTreeSet<_>>::new();
-    for (key, versions) in graph {
-        for summary in versions.values().filter(|s| visited.contains(&s.id)) {
-            for dep in mandatory_dependencies(&summary.dependencies, target) {
-                parents.entry(dep_key(dep)).or_default().insert(key);
-            }
-        }
+    if required.is_empty() {
+        return Ok(());
     }
-    let mut pending = required.clone();
-    while let Some(key) = pending.pop_first() {
-        let mut changed = BTreeSet::new();
-        let mut candidates = BTreeMap::new();
-        for summary in graph[&key].values().filter(|s| visited.contains(&s.id)) {
-            let mut children = BTreeMap::<_, Vec<_>>::new();
+    let indices: std::collections::HashMap<_, _> = graph
+        .keys()
+        .enumerate()
+        .map(|(i, key)| ((&key.source, &key.name), i))
+        .collect();
+    let releases: Vec<Vec<_>> = graph
+        .values()
+        .map(|versions| {
+            versions
+                .values()
+                .filter(|s| visited.contains(&s.id))
+                .collect()
+        })
+        .collect();
+    let mut domains: Vec<_> = releases.iter().map(|v| vec![true; v.len()]).collect();
+    let mut incoming = vec![Vec::new(); releases.len()];
+    let mut outgoing = Vec::with_capacity(releases.len());
+    for (parent, versions) in releases.iter().enumerate() {
+        let mut children = BTreeMap::<_, Vec<_>>::new();
+        for (release, summary) in versions.iter().enumerate() {
+            let mut requirements = BTreeMap::<_, Vec<_>>::new();
             for dep in mandatory_dependencies(&summary.dependencies, target) {
-                children.entry(dep_key(dep)).or_default().push(&dep.req);
+                let child = indices[&(&dep.source, &dep.name)];
+                requirements.entry(child).or_default().push(&dep.req);
             }
-            candidates.insert(&summary.id, children);
+            for (child, reqs) in requirements {
+                let supported: Vec<_> = releases[child]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| reqs.iter().all(|req| req.matches(&s.id.version)))
+                    .map(|(i, _)| i)
+                    .collect();
+                children
+                    .entry(child)
+                    .or_default()
+                    .push((release, supported));
+            }
         }
-        if candidates.is_empty() {
+        for &child in children.keys() {
+            incoming[child].push(parent);
+        }
+        outgoing.push(children);
+    }
+
+    let mut required_nodes = vec![false; releases.len()];
+    let mut pending = std::collections::VecDeque::new();
+    for key in required {
+        let node = indices[&(&key.source, &key.name)];
+        required_nodes[node] = true;
+        pending.push_back(node);
+    }
+    let mut queued = required_nodes.clone();
+    let mut supported = Vec::new();
+    let mut changed = Vec::new();
+    while let Some(parent) = pending.pop_front() {
+        queued[parent] = false;
+        let mut count = domains[parent].iter().filter(|&&live| live).count();
+        for (&child, constraints) in &outgoing[parent] {
+            for (release, eligible) in constraints {
+                if domains[parent][*release] && !eligible.iter().any(|&i| domains[child][i]) {
+                    domains[parent][*release] = false;
+                    count -= 1;
+                    changed.push(parent);
+                }
+            }
+            if constraints
+                .iter()
+                .filter(|(i, _)| domains[parent][*i])
+                .count()
+                != count
+                || count == 0
+            {
+                continue;
+            }
+            if !required_nodes[child] {
+                required_nodes[child] = true;
+                changed.push(child);
+            }
+            supported.clear();
+            supported.resize(domains[child].len(), false);
+            for (release, eligible) in constraints {
+                if domains[parent][*release] {
+                    for &i in eligible {
+                        supported[i] = true;
+                    }
+                }
+            }
+            for (live, &supported) in domains[child].iter_mut().zip(&supported) {
+                if *live && !supported {
+                    *live = false;
+                    changed.push(child);
+                }
+            }
+            if child == parent {
+                count = domains[parent].iter().filter(|&&live| live).count();
+            }
+        }
+        if count == 0 {
+            let key = graph
+                .keys()
+                .nth(parent)
+                .ok_or(Error::Request("unknown domain"))?;
             return Err(Error::Conflict(format!(
                 "{target}: no version of {}",
                 key.name
             )));
         }
-        let children: BTreeSet<_> = candidates.values().flat_map(BTreeMap::keys).collect();
-        for child in children {
-            let mandatory = candidates.values().all(|deps| deps.contains_key(child));
-            if mandatory && required.insert(child.clone()) {
-                changed.insert(child.clone());
-            }
-            let support = |deps: &BTreeMap<PackageKey, Vec<&VersionReq>>, version: &Version| {
-                deps.get(child)
-                    .is_none_or(|reqs| reqs.iter().all(|r| r.matches(version)))
-            };
-            let domain: Vec<_> = graph[child]
-                .values()
-                .filter(|s| visited.contains(&s.id))
-                .collect();
-            for (&id, deps) in &candidates {
-                if deps.contains_key(child)
-                    && !domain.iter().any(|s| support(deps, &s.id.version))
-                    && visited.remove(id)
-                {
-                    changed.insert(key.clone());
-                }
-            }
-            if required.contains(child) || mandatory {
-                for s in domain {
-                    if !candidates.values().any(|deps| support(deps, &s.id.version))
-                        && visited.remove(&s.id)
-                    {
-                        changed.insert(child.clone());
-                    }
+        for node in changed.drain(..) {
+            for next in std::iter::once(&node).chain(&incoming[node]).copied() {
+                if required_nodes[next] && !queued[next] {
+                    queued[next] = true;
+                    pending.push_back(next);
                 }
             }
         }
-        for changed in changed {
-            pending.extend(
-                parents
-                    .get(&changed)
-                    .into_iter()
-                    .flatten()
-                    .copied()
-                    .filter(|parent| required.contains(*parent))
-                    .cloned(),
-            );
-            if required.contains(&changed) {
-                pending.insert(changed);
+    }
+    for (releases, domain) in releases.into_iter().zip(domains) {
+        for (summary, live) in releases.into_iter().zip(domain) {
+            if !live {
+                visited.remove(&summary.id);
             }
         }
     }

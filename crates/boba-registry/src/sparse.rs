@@ -264,6 +264,10 @@ impl Registry for SparseHttpRegistry {
         self.base.as_str()
     }
 
+    fn can_prefetch_versions(&self) -> bool {
+        self.offline
+    }
+
     fn versions(&self, name: &PackageName) -> Result<Vec<PackageSummary>, Error> {
         self.entries(name)?
             .into_iter()

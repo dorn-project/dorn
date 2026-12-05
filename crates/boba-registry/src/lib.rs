@@ -39,6 +39,10 @@ pub enum Error {
 
 pub trait Registry {
     fn name(&self) -> &str;
+    /// Whether version lookups may be prefetched while considering unselected releases.
+    fn can_prefetch_versions(&self) -> bool {
+        true
+    }
     fn versions(&self, name: &PackageName) -> Result<Vec<PackageSummary>, Error>;
     fn package(&self, id: &PackageId) -> Result<PackageSummary, Error> {
         self.versions(&id.name)?

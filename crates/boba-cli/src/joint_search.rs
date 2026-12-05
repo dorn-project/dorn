@@ -897,6 +897,10 @@ mod tests {
                 self.registry.name()
             }
 
+            fn can_prefetch_versions(&self) -> bool {
+                false
+            }
+
             fn versions(&self, name: &PackageName) -> Result<Vec<PackageSummary>, RegistryError> {
                 let mut stream = TcpStream::connect(self.addr)?;
                 stream.set_read_timeout(Some(Duration::from_secs(5)))?;

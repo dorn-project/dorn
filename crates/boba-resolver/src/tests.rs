@@ -306,6 +306,42 @@ fn exact_features_exclude_releases_ruled_out_by_combined_bounds() {
 }
 
 #[test]
+fn required_domains_revisit_parents_after_a_dependency_becomes_mandatory() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("required domains");
+    add(
+        &mut registry,
+        &source,
+        "a",
+        "1.0.0",
+        vec![dep("b", "=1"), dep("c", "=1")],
+    );
+    add(&mut registry, &source, "a", "2.0.0", vec![dep("b", "=2")]);
+    add(&mut registry, &source, "b", "1.0.0", vec![]);
+    add(&mut registry, &source, "b", "2.0.0", vec![]);
+    add(&mut registry, &source, "c", "1.0.0", vec![]);
+    add(&mut registry, &source, "c", "2.0.0", vec![]);
+    add(&mut registry, &source, "d", "1.0.0", vec![dep("b", "=1")]);
+    add(&mut registry, &source, "e", "1.0.0", vec![dep("c", "=2")]);
+    add(&mut registry, &source, "e", "2.0.0", vec![]);
+    let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let mut req = request(vec![dep("a", "*"), dep("d", "*"), dep("e", "*")]);
+    req.roots[0].targets.truncate(1);
+    let solver = ExactSolver {
+        abis: &[],
+        variants: &|_, _| vec![from_source(1)],
+    };
+    let model = solver.prepare(&req, &registries).unwrap();
+    assert_eq!(model.features.variables, 5);
+    assert_eq!(solver.solve_prepared(model).unwrap().0.packages.len(), 6);
+    req.roots[0].dependencies[2] = dep("e", "=1");
+    assert!(matches!(
+        solver.prepare(&req, &registries),
+        Err(Error::Conflict(_))
+    ));
+}
+
+#[test]
 fn prepared_exact_preserves_empty_and_invalid_requests() {
     let registries = Registries::new();
     let mut req = request(Vec::new());

@@ -291,6 +291,11 @@ that fallback as the hybrid incumbent. `auto-guided` is a benchmark-only
 control that keeps the pre-blocker neighborhood strategy with the same
 fallback and exact estimator.
 
+The [dense-conflicts follow-up](results/2026-12-05-linux-x86_64-solver-dense.md)
+profiles auto at all three budgets on conflicts and at 5 s on the other
+families. Use the `--cell` filter with `BOBA_BENCH_PROFILE=1` and the same
+fixtures for comparisons across builds.
+
 The neighborhood runner reproduces the retained blocker operator but not the
 discarded adaptive prototype. The incremental runner pins selected direct
 dependencies to the prior lock's versions, then compares a cold hybrid seed

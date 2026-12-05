@@ -261,7 +261,8 @@ including feature selection, multi-target or multi-root resolution, or a
 prior lock whose version preferences must be preserved. A single-target
 conditional dependency can use the seed because both resolvers evaluate
 its condition against that target. `--prefer-cached` still uses its
-cache-preferred PubGrub baseline.
+cache-preferred PubGrub baseline. Resolvo loads online sparse dependency
+indexes on demand; local and offline metadata can still be prefetched.
 Opt-in solvers use local cached-version hints and the default build config;
 when hints exist JointPlanner checks changed target plans against the baseline
 using real build keys. It rejects increases in plan cost, not ties. The exact
@@ -281,6 +282,10 @@ Within 60% of the requested budget it uses exact per independent component;
 otherwise it chooses hybrid with miss-cost blocker neighborhoods. Explicit
 `hybrid` still uses cost-guided neighborhoods. Auto reuses its reduced candidate
 model, component partition and catalog for exact solving and lock assembly.
+Required-domain reduction indexes release support and reverse dependencies
+once per target. When every domain in an exact component has at most one
+release, exact takes the required dependency closure without encoding the
+dependency constraints or running the integer solver.
 The CLI reports the choice and reason.
 
 The optimization budget defaults to five seconds and includes project and

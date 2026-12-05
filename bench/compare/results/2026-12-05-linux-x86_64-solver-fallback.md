@@ -98,3 +98,6 @@ from 41 to 45; completed fallbacks went from 7 to 14 and no-lock
 timeouts from 15 to 4. The 1 s large-graph fallbacks now return valid
 locks where the former process often produced nothing, but the fast
 seed is not cost-optimized.
+
+The [dense-conflicts follow-up](2026-12-05-linux-x86_64-solver-dense.md)
+profiles the remaining 5 s fallback and tests reducing preparation and proof time.

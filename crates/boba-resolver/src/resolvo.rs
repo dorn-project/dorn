@@ -9,8 +9,9 @@ use std::{
 use ::resolvo::utils::{Pool, VersionSet};
 use ::resolvo::{
     Candidates, Condition, ConditionId, ConditionalRequirement, Dependencies, DependencyProvider,
-    Interner, KnownDependencies, NameId, Problem, SolvableId, Solver as CdclSolver, SolverCache,
-    StringId, UnsolvableOrCancelled, VersionSetId, VersionSetUnionId,
+    HintDependenciesAvailable, Interner, KnownDependencies, NameId, Problem, SolvableId,
+    Solver as CdclSolver, SolverCache, StringId, UnsolvableOrCancelled, VersionSetId,
+    VersionSetUnionId,
 };
 use boba_core::{PackageSummary, VersionReq};
 
@@ -44,8 +45,10 @@ struct CdclProvider<'a, 'b> {
     pool: Pool<Range, PackageKey>,
     provider: &'a Provider<'b>,
     preferred: &'a BTreeMap<PackageKey, Version>,
+    root_requirements: BTreeMap<PackageKey, Vec<&'a VersionReq>>,
     error: RefCell<Option<Error>>,
     stats: Cell<ResolvoStats>,
+    eager: bool,
 }
 
 impl CdclProvider<'_, '_> {
@@ -133,12 +136,41 @@ impl DependencyProvider for CdclProvider<'_, '_> {
         let key = self.pool.resolve_package_name(name);
         let result = self.provider.catalog.with_versions(key, |versions| {
             let mut result = Candidates::default();
-            for version in versions.keys() {
+            if self.eager {
+                result.hint_dependencies_available = HintDependenciesAvailable::All;
+            }
+            let mut local_dependencies = Vec::new();
+            for (version, summary) in versions {
+                if self
+                    .root_requirements
+                    .get(key)
+                    .is_some_and(|reqs| reqs.iter().any(|req| !req.matches(version)))
+                {
+                    continue;
+                }
                 let id = self.pool.intern_solvable(name, version.clone());
                 result.candidates.push(id);
                 if self.preferred.get(key) == Some(version) {
                     result.favored = Some(id);
                 }
+                if !self.eager
+                    && self.provider.catalog.registries[&key.source].can_prefetch_versions()
+                    && active(&summary.dependencies, self.provider.target)
+                        .filter(|dep| !dep.optional)
+                        .all(|dep| {
+                            self.provider
+                                .catalog
+                                .registries
+                                .get(&dep.source)
+                                .is_some_and(|registry| registry.can_prefetch_versions())
+                        })
+                {
+                    local_dependencies.push(id);
+                }
+            }
+            if !local_dependencies.is_empty() {
+                result.hint_dependencies_available =
+                    HintDependenciesAvailable::Some(local_dependencies);
             }
             let mut stats = self.stats.get();
             stats.releases += result.candidates.len();
@@ -255,18 +287,34 @@ fn select(
     stats: &mut ResolvoStats,
 ) -> Result<Selection, Error> {
     let start = Instant::now();
+    let roots = || {
+        provider
+            .roots
+            .iter()
+            .flat_map(|root| active(&root.dependencies, provider.target))
+            .filter(|dep| !dep.optional)
+    };
+    let mut root_requirements = BTreeMap::<_, Vec<_>>::new();
+    for dep in roots() {
+        root_requirements
+            .entry(dep_key(dep))
+            .or_default()
+            .push(&dep.req);
+    }
     let cdcl = CdclProvider {
         pool: Pool::default(),
         provider,
         preferred,
+        root_requirements,
         error: RefCell::default(),
         stats: Cell::default(),
+        eager: provider
+            .catalog
+            .registries
+            .values()
+            .all(|registry| registry.can_prefetch_versions()),
     };
-    let requirements = provider
-        .roots
-        .iter()
-        .flat_map(|root| active(&root.dependencies, provider.target))
-        .filter(|dep| !dep.optional)
+    let requirements = roots()
         .map(|dep| cdcl.requirement(dep))
         .collect::<Result<Vec<_>, _>>()?;
     cdcl.stats.set(ResolvoStats {
@@ -276,7 +324,6 @@ fn select(
     });
     let problem = Problem::new().requirements(requirements);
     let mut solver = CdclSolver::new(cdcl);
-    let start = Instant::now();
     let result = solver.solve(problem);
     let provider = solver.provider();
     if let Some(error) = provider.error.borrow_mut().take() {
