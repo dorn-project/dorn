@@ -4,7 +4,7 @@ from math import ceil
 from pathlib import Path
 import time
 
-from verify_exact import version_key
+from bench.solver.verify_exact import version_key
 
 
 class Problem:

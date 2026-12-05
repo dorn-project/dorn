@@ -7,8 +7,12 @@ from itertools import product
 import json
 from pathlib import Path
 from statistics import median_low
+import sys
 
-from calibrate_auto import estimate
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from bench.solver.calibrate_auto import estimate
 
 
 FALLBACK = {"fallback", "timeout", "error"}

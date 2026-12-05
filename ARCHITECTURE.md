@@ -379,7 +379,7 @@ Unsupported inputs and optimization errors also fall back.
 
 #### Evidence and research-only alternatives
 
-The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)
+The [solver-baselines report](bench/results/solver/research/2026-12-05-linux-x86_64-solver-baselines.md)
 compares the same mandatory-package fixtures and lexicographic objective across
 ExactSolver, Clingo/ASP, RC2 weighted MaxSAT, Exact pseudo-Boolean, Z3 SMT, and
 CP-SAT. PubGrub + JointPlanner and newest-first Resolvo/CDCL are feasibility
@@ -388,23 +388,23 @@ external concretizer comparison: its metadata-only cache markers exercise native
 reuse, but unit build counts cannot express weighted misses or penalize ABI
 relaxation, so its locks are also scored afterward.
 
-- Retained: [blockers and component decomposition](bench/compare/results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md),
-  [checkpointed refinement](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md),
-  [mandatory-path DP](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md),
-  and the [reduced-model estimator cap](bench/compare/results/2026-12-05-linux-x86_64-solver-root-lp-estimate.md).
+- Retained: [blockers and component decomposition](bench/results/solver/research/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md),
+  [checkpointed refinement](bench/results/solver/research/2026-12-05-linux-x86_64-solver-exact-refinement.md),
+  [mandatory-path DP](bench/results/solver/research/2026-12-05-linux-x86_64-solver-path.md),
+  and the [reduced-model estimator cap](bench/results/solver/research/2026-12-05-linux-x86_64-solver-root-lp-estimate.md).
   Clingo is the reference oracle; RC2 supplies an independent optimum check
   where it finishes.
 - Benchmark only: cost-guided and random LNS are historical controls.
-  [Warm starts and LP bounds](bench/compare/results/2026-12-05-linux-x86_64-solver-gap-rerun.md#five-second-bounds-and-search-follow-up)
+  [Warm starts and LP bounds](bench/results/solver/research/2026-12-05-linux-x86_64-solver-gap-rerun.md#five-second-bounds-and-search-follow-up)
   did not consistently improve both quality and resource use.
-  [LP-guided search](bench/compare/results/2026-12-05-linux-x86_64-solver-lp.md)
+  [LP-guided search](bench/results/solver/research/2026-12-05-linux-x86_64-solver-lp.md)
   did not improve held-out dispatch; its bound certifies miss cost, not ABI
   and version tie-breaks.
 - Dropped: SAT-core and dominance presolve did not show a repeatable win
-  ([baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)).
-  [Seeded walks](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
+  ([baselines report](bench/results/solver/research/2026-12-05-linux-x86_64-solver-baselines.md)).
+  [Seeded walks](bench/results/solver/research/2026-12-05-linux-x86_64-solver-exact-refinement.md)
   added work without improving the final result. [Exact windows and wider
-  separator DP](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md)
+  separator DP](bench/results/solver/research/2026-12-05-linux-x86_64-solver-path.md)
   did not demonstrate a general end-to-end improvement over the retained path DP.
 
 ### ADR-16 — Accepted: declarative-first recipes

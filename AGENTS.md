@@ -7,6 +7,8 @@
   `crates/dorn-cli/tests/`. Unit tests live with their code.
 - Criterion benchmarks live in `crates/dorn-cas/benches/cas.rs` and
   `crates/dorn-build/benches/graph.rs`.
+- [Benchmark methodology and reproduction](bench/README.md) covers package-manager
+  comparisons, solver research and their result archives.
 - [ARCHITECTURE.md](ARCHITECTURE.md) owns contracts and accepted decisions.
   [ROADMAP.md](ROADMAP.md) owns work items and prerequisites. CI lives in
   `.github/workflows/ci.yml`.

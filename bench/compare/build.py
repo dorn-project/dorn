@@ -12,7 +12,7 @@ import shutil
 import tarfile
 from urllib.request import urlopen
 
-import universe
+from bench.solver import universe
 
 
 def bytes_in(root, *, prefix=False):

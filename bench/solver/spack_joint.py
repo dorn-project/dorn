@@ -7,10 +7,14 @@ import platform
 from pathlib import Path
 import re
 import subprocess
+import sys
 
-from joint import generate_costs, objective, variant_cost
-from run import HERE, PINS, Failed, Session
-import universe
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from bench.compare.run import PINS, Failed, Session
+from bench.solver import universe
+from bench.solver.joint import generate_costs, objective, variant_cost
 
 
 SOLVER = "spack"
@@ -87,7 +91,8 @@ def trials(command, work, size, bounded, seed, repeat, timeout):
     hits = work / "cache-entries.json"
     entries = cache_entries(costs)
     universe.save(hits, entries)
-    registered = set(json.loads(session.call([*args, "python", HERE / "spack_cache_db.py", template, hits])))
+    helper = Path(__file__).resolve().with_name("spack_cache_db.py")
+    registered = set(json.loads(session.call([*args, "python", helper, template, hits])))
     if len(registered) != len(entries):
         raise ValueError("failed to register all cache markers")
     args = [*args, "-c", "concretizer:reuse:true", "solve", "--timers", "--show=solutions",

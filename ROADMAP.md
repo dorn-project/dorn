@@ -80,7 +80,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 
 #### Adaptive solver and research
 
-The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)
+The [solver-baselines report](bench/results/solver/research/2026-12-05-linux-x86_64-solver-baselines.md)
 records MILP, Clingo/ASP, RC2/weighted MaxSAT, Exact/pseudo-Boolean, Z3/SMT, and
 CP-SAT under a shared objective. It also records PubGrub and Resolvo feasibility
 baselines and Spack's native concretizer with synthetic reuse. The stratified
@@ -106,19 +106,19 @@ Auto reuses the reduced exact model instead of rebuilding it after dispatch.
 Adaptive locks reuse a build-order- and backend-validated Resolvo seed
 as the fallback when it can honor the request; PubGrub still handles
 feature, multi-target, and prior-version cases for the fallback.
-The [dense-conflicts rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-dense.md)
+The [dense-conflicts rerun](bench/results/solver/research/2026-12-05-linux-x86_64-solver-dense.md)
 measures indexed required-domain propagation and skipping the integer solver
 when all reduced domains are singletons.
-The [short-budget rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-short-budget.md)
+The [short-budget rerun](bench/results/solver/research/2026-12-05-linux-x86_64-solver-short-budget.md)
 measures hybrid work limits and fallback delivery at 1 and 5 s.
-The [hybrid decomposition rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md)
+The [hybrid decomposition rerun](bench/results/solver/research/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md)
 measures partial exact solving and a larger static blocker allowance at 5 and 30 s.
-The [exact refinement rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
+The [exact refinement rerun](bench/results/solver/research/2026-12-05-linux-x86_64-solver-exact-refinement.md)
 measures exact after blocker exhaustion, with the validated blocker lock
 retained if the proof misses the safety cap.
-The [chain rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md)
+The [chain rerun](bench/results/solver/research/2026-12-05-linux-x86_64-solver-path.md)
 proves the 4,000-package optimum at 5 s via exact path dynamic programming.
-The [exact-estimate rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-root-lp-estimate.md)
+The [exact-estimate rerun](bench/results/solver/research/2026-12-05-linux-x86_64-solver-root-lp-estimate.md)
 closes the 5 s hubs gap using a reduced-model size proxy for root-LP work,
 without changing the deterministic routing budget.
 Wider separator DP remains experimental; the prototype did not show a win

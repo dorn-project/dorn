@@ -10,11 +10,15 @@ from pathlib import Path
 import random
 import statistics
 import subprocess
+import sys
 import tomllib
 
-import check
-from run import ARCH, HERE, PINS, REPO, SYSTEM, TARGETS, Failed, Session, describe
-import universe
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from bench.compare import check
+from bench.compare.run import ARCH, PINS, REPO, SYSTEM, TARGETS, Failed, Session, describe
+from bench.solver import universe
 
 
 def variant_cost(variant):
@@ -75,7 +79,7 @@ def main():
     parser.add_argument("--exe", type=Path, default=REPO / "target/release/examples" /
                         ("joint_bench.exe" if SYSTEM == "windows" else "joint_bench"))
     parser.add_argument("--scratch", type=Path, default=Path.home() / "dorn-compare-runs")
-    parser.add_argument("--results", type=Path, default=HERE / "results")
+    parser.add_argument("--results", type=Path, default=REPO / "bench/results/solver")
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be positive")

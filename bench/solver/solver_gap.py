@@ -9,12 +9,15 @@ from statistics import median, median_low
 import sys
 import tomllib
 
-from exact_adapters import Problem
-from joint import generate_costs, objective
-from real_universe import checksum, extract
-from run import ARCH, PINS, REPO, TARGETS
-from solver_baselines import measure, measure_process
-import universe
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from bench.solver.exact_adapters import Problem
+from bench.solver.joint import generate_costs, objective
+from bench.solver.real_universe import checksum, extract
+from bench.compare.run import ARCH, PINS, REPO, TARGETS
+from bench.solver.solver_baselines import measure, measure_process
+from bench.solver import universe
 
 SOLVERS = ("pubgrub", "resolvo", "exact", "hybrid", "auto", "clingo", "rc2")
 EXPERIMENTAL = ("core", "lp", "guided", "auto-guided")

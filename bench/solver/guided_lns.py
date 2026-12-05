@@ -5,12 +5,16 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import platform
+import sys
 import tomllib
 
-from joint import generate_costs, objective
-from run import ARCH, PINS, REPO, SYSTEM, TARGETS, Session
-from solver_baselines import measure
-import universe
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from bench.solver.joint import generate_costs, objective
+from bench.compare.run import ARCH, PINS, REPO, SYSTEM, TARGETS, Session
+from bench.solver.solver_baselines import measure
+from bench.solver import universe
 
 
 LNS = ("lns-1s", "guided-lns-1s", "lns-5s", "guided-lns-5s")

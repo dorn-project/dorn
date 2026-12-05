@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from calibrate_auto import estimate
+from bench.solver.calibrate_auto import estimate
 
 
 class CalibrateAutoTest(unittest.TestCase):
