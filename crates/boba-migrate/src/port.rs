@@ -509,7 +509,7 @@ fn without_cmake_comments(text: &str) -> String {
 }
 
 fn commands(text: &str) -> Vec<(String, Vec<String>)> {
-    let text = without_cmake_comments(text);
+    let text = without_cmake_comments(&text.replace("\r\n", "\n"));
     let mut commands = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
@@ -625,6 +625,17 @@ mod tests {
             ),
             vec![("real".into(), vec!["#literal".into(), "-Dlive=ON".into()])]
         );
+    }
+
+    #[test]
+    fn parses_portfile_commands_with_either_line_ending() {
+        let text = "vcpkg_from_github(\n    REPO madler/zlib\n)";
+        let expected = vec![(
+            "vcpkg_from_github".into(),
+            vec!["REPO".into(), "madler/zlib".into()],
+        )];
+        assert_eq!(commands(text), expected);
+        assert_eq!(commands(&text.replace('\n', "\r\n")), expected);
     }
 
     #[test]

@@ -89,6 +89,33 @@ fn command_output(command: &mut Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+fn run_consumer(command: &mut Command, prefix: &Path) -> String {
+    if cfg!(windows) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        command.env(
+            "PATH",
+            std::env::join_paths(
+                std::iter::once(prefix.join("bin")).chain(std::env::split_paths(&path)),
+            )
+            .unwrap(),
+        );
+    }
+    command_output(command)
+}
+
+fn native_consumer_compiler() -> (boba_toolchain::Toolchain, boba_toolchain::ProbeEnv) {
+    let env = boba_toolchain::ProbeEnv::from_process();
+    let target = boba_core::Target::host();
+    let toolchain = boba_toolchain::detect(&env)
+        .0
+        .into_iter()
+        .filter(|tc| tc.target == target)
+        .min_by_key(|tc| cfg!(windows) && tc.runtime.is_none())
+        .expect("native compiler");
+    let env = boba_toolchain::msvc_build_env(env, &toolchain).unwrap();
+    (toolchain, env)
+}
+
 #[cfg(target_os = "macos")]
 fn assert_dylib_paths(prefix: &Path, name: &str) {
     let library = prefix.join("lib").join(name);
@@ -147,7 +174,7 @@ fn assert_macho_paths(image: &Path) {
     println!("codesign -v {name}: OK");
 }
 
-fn compile_consumer(root: &Path, prefix: &Path, shared: bool) {
+fn compile_consumer(root: &Path, prefix: &Path, shared: bool, dll_dir: Option<&Path>) {
     fs::write(root.join("CMakeLists.txt"), r#"
 cmake_minimum_required(VERSION 3.24)
 project(zlib_consumer C)
@@ -155,6 +182,9 @@ find_package(ZLIB REQUIRED)
 cmake_path(IS_PREFIX CMAKE_PREFIX_PATH "${ZLIB_LIBRARY_RELEASE}" NORMALIZE installed_zlib)
 if(NOT installed_zlib)
   message(FATAL_ERROR "ZLIB must be linked from the Boba prefix: ${ZLIB_LIBRARY_RELEASE}")
+endif()
+if(WIN32 AND NOT ZLIB_USE_STATIC_LIBS AND NOT ZLIB_LIBRARY_RELEASE MATCHES "/zlib[.]lib$")
+  message(FATAL_ERROR "Expected the zlib import library: ${ZLIB_LIBRARY_RELEASE}")
 endif()
 add_executable(consumer main.c)
 target_link_libraries(consumer PRIVATE ZLIB::ZLIB)
@@ -210,12 +240,16 @@ int main(void) {
         "consumer-build/bin/consumer{}",
         std::env::consts::EXE_SUFFIX
     );
-    let version = command_output(
-        Command::new(root.join(program))
-            .env_remove("LD_LIBRARY_PATH")
-            .env_remove("DYLD_LIBRARY_PATH")
-            .env_remove("DYLD_FALLBACK_LIBRARY_PATH"),
-    );
+    let mut consumer = Command::new(root.join(program));
+    consumer
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("DYLD_LIBRARY_PATH")
+        .env_remove("DYLD_FALLBACK_LIBRARY_PATH");
+    let version = if let Some(dir) = dll_dir {
+        command_output(consumer.env("PATH", dir))
+    } else {
+        run_consumer(&mut consumer, prefix)
+    };
     assert!(
         version.contains("1.3.1"),
         "unexpected zlib version: {version}"
@@ -268,7 +302,7 @@ fn zlib_build_reuses_the_binary_cache() {
             .join(".boba/receipts/madler__zlib-1.3.1.toml")
             .is_file()
     );
-    compile_consumer(temp.path(), &prefix, false);
+    compile_consumer(temp.path(), &prefix, false, None);
     run(&["install", "--verify"]);
     assert_eq!(cas_objects(&cas), before);
     for digest in before {
@@ -281,6 +315,60 @@ fn zlib_build_reuses_the_binary_cache() {
         );
     }
     println!("verified installed files and original read-only CAS objects");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires network access, curl, CMake, and a native C compiler"]
+fn zlib_shared_windows_installs_and_loads_dll() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(root);
+    let index = root.join("registry/index/madler/zlib.toml");
+    let metadata = fs::read_to_string(&index).unwrap();
+    fs::write(
+        &index,
+        metadata.replace("options = {", "options = { shared = \"ON\","),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let stdout = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .args(["--cache-dir", "cache"])
+                .args(args),
+        );
+        print!("{stdout}");
+        stdout
+    };
+    run(&["lock"]);
+    let first = run(&["build"]);
+    let key = first.strip_prefix("built madler/zlib 1.3.1 ").unwrap();
+    assert_eq!(run(&["build"]), format!("cached madler/zlib 1.3.1 {key}"));
+    let installed = run(&["install"]);
+    let prefix = root.join(".boba/prefix");
+    assert!(prefix.join("bin/zlib1.dll").is_file());
+    assert!(prefix.join("lib/zlib.lib").is_file());
+    let installed_prefix = installed
+        .lines()
+        .find_map(|line| line.strip_prefix("installed madler/zlib 1.3.1 -> "))
+        .unwrap();
+    let dll_dir = installed
+        .lines()
+        .find_map(|line| line.strip_prefix("Add to PATH to run programs using these DLLs: "))
+        .unwrap();
+    assert!(!installed_prefix.starts_with(r"\\?\"));
+    assert!(!dll_dir.starts_with(r"\\?\"));
+    assert_eq!(
+        Path::new(installed_prefix).canonicalize().unwrap(),
+        prefix.canonicalize().unwrap()
+    );
+    assert_eq!(
+        Path::new(dll_dir).canonicalize().unwrap(),
+        prefix.join("bin").canonicalize().unwrap()
+    );
+    compile_consumer(root, &prefix, true, Some(Path::new(dll_dir)));
+    run(&["install", "--verify"]);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -329,7 +417,7 @@ fn zlib_shared_library_is_relocatable() {
     }
     #[cfg(target_os = "macos")]
     assert_dylib_paths(&prefix, "libz.dylib");
-    compile_consumer(root, &prefix, true);
+    compile_consumer(root, &prefix, true, None);
     run(&["install", "--verify"]);
 }
 
@@ -401,6 +489,7 @@ fn zlib_macos_targets_build_distinct_architectures() {
 #[test]
 #[ignore = "requires network access, curl, Meson, Ninja, and a native C compiler"]
 fn inih_meson_installs_and_links_a_consumer() {
+    #[cfg(not(windows))]
     if Command::new("meson").arg("--version").output().is_err() {
         eprintln!("skipping inih: Meson is not installed");
         return;
@@ -459,20 +548,17 @@ fixture = { url = "registry" }
 "#,
     )
     .unwrap();
-    let mut env = boba_toolchain::ProbeEnv::from_process();
-    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
-        env.vars.insert("CC".into(), "/usr/bin/clang".into());
-    }
-    let toolchain = boba_toolchain::detect(&env)
-        .0
-        .into_iter()
-        .find(|tc| tc.target == boba_core::Target::host())
-        .expect("native compiler");
+    let (toolchain, env) = native_consumer_compiler();
+    let compiler = if cfg!(target_os = "macos") && toolchain.apple_sdk.is_some() {
+        Path::new("/usr/bin/clang")
+    } else {
+        &toolchain.cc
+    };
     let run = |args: &[&str]| {
         let output = command_output(
             Command::new(env!("CARGO_BIN_EXE_boba"))
                 .current_dir(root)
-                .env("CC", &toolchain.cc)
+                .env("CC", compiler)
                 .args(["--cache-dir", "cache"])
                 .args(args),
         );
@@ -504,14 +590,19 @@ int main(void) {
     .unwrap();
     let prefix = root.join(".boba/prefix");
     let out = root.join(format!("consumer{}", std::env::consts::EXE_SUFFIX));
-    let mut cc = Command::new(&toolchain.cc);
+    let mut cc = Command::new(compiler);
     cc.current_dir(root);
+    if cfg!(windows) {
+        cc.envs(&env.vars)
+            .env("PATH", std::env::join_paths(&env.path_dirs).unwrap());
+    }
     if toolchain.target.env == boba_core::Env::Msvc {
-        cc.args(["/nologo", "/I"])
+        cc.args(["/nologo", "/MD", "/I"])
             .arg(prefix.join("include"))
             .arg("consumer.c")
-            .arg(prefix.join("lib/inih.lib"))
-            .arg(format!("/Fe{}", out.display()));
+            .arg(format!("/Fe{}", out.display()))
+            .arg("/link")
+            .arg(prefix.join("lib/libinih.a"));
     } else {
         cc.arg("-I")
             .arg(prefix.join("include"))
@@ -521,7 +612,7 @@ int main(void) {
             .arg(&out);
     }
     command_output(&mut cc);
-    let result = command_output(&mut Command::new(out));
+    let result = run_consumer(&mut Command::new(out), &prefix);
     assert_eq!(result.trim(), "inih parsed test.answer=42");
     print!("{result}");
 }
@@ -1186,18 +1277,24 @@ fn lz4_recipe_builds_and_links_without_cmake() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     lz4_fixture(root);
-    let mut env = boba_toolchain::ProbeEnv::from_process();
-    if cfg!(target_os = "macos") {
-        env.vars.remove("CC");
-        env.vars.remove("CXX");
-        env.vars
-            .insert("MACOSX_DEPLOYMENT_TARGET".into(), "12.3".into());
-    }
-    let toolchain = boba_toolchain::detect(&env)
-        .0
-        .into_iter()
-        .find(|tc| tc.target == boba_core::Target::host())
-        .expect("native compiler");
+    #[cfg(not(target_os = "macos"))]
+    let (toolchain, env) = native_consumer_compiler();
+    #[cfg(target_os = "macos")]
+    let (toolchain, env) = {
+        let mut env = boba_toolchain::ProbeEnv::from_process();
+        if cfg!(target_os = "macos") {
+            env.vars.remove("CC");
+            env.vars.remove("CXX");
+            env.vars
+                .insert("MACOSX_DEPLOYMENT_TARGET".into(), "12.3".into());
+        }
+        let toolchain = boba_toolchain::detect(&env)
+            .0
+            .into_iter()
+            .find(|tc| tc.target == boba_core::Target::host())
+            .expect("native compiler");
+        (toolchain, env)
+    };
     let run = |args: &[&str]| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_boba"));
         cmd.current_dir(root);
@@ -1230,8 +1327,12 @@ fn lz4_recipe_builds_and_links_without_cmake() {
     let out = root.join(format!("consumer{}", std::env::consts::EXE_SUFFIX));
     let mut cc = Command::new(&toolchain.cc);
     cc.current_dir(root);
+    if cfg!(windows) {
+        cc.envs(&env.vars)
+            .env("PATH", std::env::join_paths(&env.path_dirs).unwrap());
+    }
     if toolchain.target.env == boba_core::Env::Msvc {
-        cc.args(["/nologo", "/I"])
+        cc.args(["/nologo", "/MD", "/I"])
             .arg(prefix.join("include"))
             .arg("consumer.c")
             .arg(prefix.join("lib/lz4.lib"))
@@ -1330,7 +1431,7 @@ fn lz4_recipe_builds_and_links_without_cmake() {
         assert_eq!(installed.trim(), "1.10.0");
         print!("installed lz4-consumer: {installed}");
     }
-    let version = command_output(&mut Command::new(out));
+    let version = run_consumer(&mut Command::new(out), &prefix);
     assert_eq!(version.trim(), "1.10.0");
     print!("consumer LZ4_versionString(): {version}");
 }

@@ -110,7 +110,9 @@ fn prefer_cached_lock(
     if cached == newest {
         return Ok(newest);
     }
-    let toolchain = toolchain(&boba_toolchain::ProbeEnv::from_process(), target)?;
+    let env = boba_toolchain::ProbeEnv::from_process();
+    let toolchain = toolchain(&env, target)?;
+    let (_, msvc_toolset) = boba_toolchain::msvc_build_env_with_identity(env, &toolchain)?;
     let abi = toolchain.abi_profile("release", None)?;
     let candidates = [&newest, &cached]
         .into_iter()
@@ -140,7 +142,12 @@ fn prefer_cached_lock(
                 }
                 configs.insert(
                     package.key(),
-                    vec![build_config(summary, &toolchain, "release")],
+                    vec![build_config(
+                        summary,
+                        &toolchain,
+                        "release",
+                        msvc_toolset.as_deref(),
+                    )],
                 );
             }
             Ok(PlanRequest {

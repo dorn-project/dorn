@@ -805,7 +805,15 @@ mod tests {
         let cross = darwin_machine_file(&ctx, "x86_64", &min_os, true).unwrap();
         assert!(cross.contains("[host_machine]\nsystem = 'darwin'\ncpu_family = 'x86_64'\ncpu = 'x86_64'\nendian = 'little'"));
         assert!(cross.contains("needs_exe_wrapper = true"));
-        assert!(cross.contains("pkg_config_libdir = ['prefix a/lib/pkgconfig', 'prefix a/share/pkgconfig', 'prefix b/lib/pkgconfig', 'prefix b/share/pkgconfig']"));
+        let pkg_dirs = [
+            ("prefix a", "lib/pkgconfig"),
+            ("prefix a", "share/pkgconfig"),
+            ("prefix b", "lib/pkgconfig"),
+            ("prefix b", "share/pkgconfig"),
+        ]
+        .map(|(prefix, dir)| format!("'{}'", Path::new(prefix).join(dir).display()))
+        .join(", ");
+        assert!(cross.contains(&format!("pkg_config_libdir = [{pkg_dirs}]")));
         let flags = "'-arch', 'x86_64', '-mmacosx-version-min=13.2.0', '-isysroot', '''/SDKs/It's''' + ' macOS.sdk'";
         for (language, compiler) in DARWIN_LANGUAGES.into_iter().zip([
             "'''/sdk path/it's''' + ' clang'",
