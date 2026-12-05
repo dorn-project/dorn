@@ -144,7 +144,7 @@ enum Command {
     },
     /// Resolve dependencies if needed and materialize package artifacts.
     Install {
-        /// Absolute destination (default: .boba/prefix in the project).
+        /// Absolute destination (default: .boba/prefix for host, .boba/targets/<target>/prefix otherwise).
         #[arg(long)]
         prefix: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = Profile::Release)]
@@ -156,7 +156,7 @@ enum Command {
     /// Remove unmodified files owned by a package's receipts.
     Uninstall {
         package: boba_core::PackageName,
-        /// Absolute destination (default: .boba/prefix in the project).
+        /// Absolute destination (default: .boba/prefix for host, .boba/targets/<target>/prefix otherwise).
         #[arg(long)]
         prefix: Option<PathBuf>,
     },
@@ -304,7 +304,7 @@ pub fn run() -> ExitCode {
         } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             let manifest = manifest_path();
             let target = cli.target.unwrap_or(host);
-            let prefix = commands::install::prefix(&manifest, prefix, &paths)?;
+            let prefix = commands::install::prefix(&manifest, prefix, &paths, &target)?;
             if !verify {
                 match commands::fetch::read_lock(&manifest) {
                     Err(Error::MissingLock(_)) => commands::lock::run(
@@ -332,7 +332,9 @@ pub fn run() -> ExitCode {
         }),
         Command::Uninstall { package, prefix } => {
             cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
-                commands::install::uninstall(&manifest_path(), prefix, &paths, &package)
+                let target = cli.target.as_ref().unwrap_or(&host);
+                let prefix = commands::install::prefix(&manifest_path(), prefix, &paths, target)?;
+                commands::install::uninstall(&prefix, &paths, &package)
             })
         }
         Command::Toolchain { action } => commands::toolchain::run(action, cli.verbose),

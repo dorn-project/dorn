@@ -1250,8 +1250,14 @@ lz4 = { url = "lz4/registry" }
     }
     let installed = run(&["install", "--target", target]);
     print!("{installed}");
+    let ide = root.join(".boba/targets").join(target);
+    let prefix = ide.join("prefix");
+    let host_prefix = root.join(".boba/prefix");
+    assert!(!host_prefix.exists());
+    print!("{}", run(&["install"]));
     for name in ["libz.a", "liblz4.a"] {
-        let archive = root.join(".boba/prefix/lib").join(name);
+        assert!(host_prefix.join("lib").join(name).is_file());
+        let archive = prefix.join("lib").join(name);
         let members = command_output(Command::new("aarch64-linux-gnu-ar").arg("t").arg(&archive));
         assert!(!members.trim().is_empty());
         for member in members.lines() {
@@ -1271,7 +1277,6 @@ lz4 = { url = "lz4/registry" }
         }
         println!("{name}: all archive members have ELF e_machine AArch64");
     }
-    let ide = root.join(".boba/targets").join(target);
     let db: Vec<serde_json::Value> =
         serde_json::from_slice(&fs::read(ide.join("compile_commands.json")).unwrap()).unwrap();
     assert!(!db.is_empty());
@@ -1279,6 +1284,12 @@ lz4 = { url = "lz4/registry" }
     let flags = fs::read_to_string(ide.join("compile_flags.txt")).unwrap();
     assert!(flags.starts_with("--target=aarch64-linux-gnu\n"), "{flags}");
     assert!(flags.contains("-isystem\n"), "{flags}");
+    assert!(flags.ends_with(&format!("-I\n{}\n", prefix.join("include").display())));
+    let toolchain = fs::read_to_string(ide.join("toolchain.cmake")).unwrap();
+    assert!(toolchain.contains(&format!(
+        "set(CMAKE_FIND_ROOT_PATH [[{}]])",
+        prefix.display()
+    )));
     fs::write(root.join("consumer.c"), LZ4_CONSUMER).unwrap();
     fs::write(
         root.join("CMakeLists.txt"),
@@ -1308,7 +1319,15 @@ lz4 = { url = "lz4/registry" }
         consumer_db.contains("aarch64-linux-gnu-gcc"),
         "{consumer_db}"
     );
+    assert!(
+        consumer_db.contains(prefix.join("include").to_str().unwrap()),
+        "{consumer_db}"
+    );
     println!("consumer configured from {preset} links AArch64 zlib and LZ4");
+    run(&["install", "--verify", "--target", target]);
+    run(&["uninstall", "--target", target, "madler/zlib"]);
+    assert!(!prefix.join("lib/libz.a").exists());
+    assert!(host_prefix.join("lib/libz.a").is_file());
 }
 
 #[test]

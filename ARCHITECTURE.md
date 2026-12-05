@@ -519,7 +519,7 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Lockfile | `Lockfile::from_str` parses v3 TOML; `to_string` validates and sorts targets, roots, feature coverage, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Path-source entries omit checksums; other sources require one. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
 | Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; publishing maps `recipe` and `boba-native` to the recipe backend. |
 | Install | `boba_install::install` takes a `LocalCas` and `InstallRequest` with an absolute prefix, protected cache root, package-owned artifacts, and preferred strategies. | Preflight rejects conflicting ownership and links within the prefix. Reflinks use FICLONE on Linux, fclonefileat on macOS, and ReFS block cloning on Windows; unsupported volumes fall back to verified copies. Unix hardlinks are opt-in and require suitable CAS permissions. Only flagged pkg-config and CMake text is patched during installation. |
-| CLI | `boba_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build requires a lock; install creates one if absent. Both accept a release or debug profile. Install defaults to the project's `.boba/prefix`; an explicit prefix must be absolute. Verify and uninstall read receipts instead of building. |
+| CLI | `boba_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build requires a lock; install creates one if absent. Both accept a release or debug profile. Install defaults to the project's `.boba/prefix` for the host and `.boba/targets/<triple>/prefix` for other targets. Verify and uninstall use the same defaults and read receipts instead of building. An explicit prefix must be absolute. |
 
 ### CLI commands
 
@@ -746,16 +746,17 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   legacy `.boba/compile_commands.json` and `.boba/compile_flags.txt`. Legacy cache
   hits and artifacts imported from a remote may not have machine-local command data.
   CMake export requires a generator that supports it (Makefiles or Ninja). Boba does
-  not fabricate commands for the consumer. Each target directory also gets:
+  not fabricate commands for the consumer. Each target directory also gets
+  consumer settings for its default install prefix:
   - `compile_flags.txt` for consumer sources: for GCC-compatible compilers,
     `--target=<-dumpmachine>`, `--sysroot` when `-print-sysroot` reports one (or the
     selected Apple SDK), and `-isystem` entries from the compiler's `-E -v` search
-    list, then `-I` for the default `.boba/prefix/include`. Only the selected host
+    list, then `-I` for that prefix's `include` directory. Only the selected host
     compiler is queried; target binaries never run. MSVC-style compilers get only `-I`.
   - `toolchain.cmake` with the selected compilers. Cross targets set the CMake system
     name and processor, an explicit compiler sysroot other than `/`, roots package,
-    library and header lookup in `.boba/prefix`, and clear the emulator; native targets
-    append the prefix to `CMAKE_PREFIX_PATH`.
+    library and header lookup in that target's prefix, and clear the emulator;
+    the host toolchain appends `.boba/prefix` to `CMAKE_PREFIX_PATH`.
   - `CMakePresets.json` (version 4, CMake 3.23+) with configure preset
     `boba-<triple>`, `toolchainFile` `${fileDir}/toolchain.cmake`, binary dir
     `${sourceDir}/build/boba-<triple>`, and the build profile.
@@ -763,9 +764,11 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   `.boba/CMakePresets.json` includes every exported target; consumers include it from
   their own `CMakeUserPresets.json`. Dependency compiler commands remain the
   real commands; clangd needs `--query-driver` to read cross GCC system headers from
-  them. The install prefix is shared, so install the matching `--target` (or use a
-  separate prefix) before configuring a consumer preset. Meson/Autotools command
-  export is not provided.
+  them. A consumer configured with a Boba preset gets its own compilation database
+  from CMake, using dependencies found through the selected toolchain file. Install
+  dependencies for that target before configuring the preset; installing another
+  target does not replace them. An explicit `install --prefix` does not change the
+  generated files. Meson/Autotools command export is not provided.
 - `boba publish --registry <local-path> [--signing-key <32-byte-seed>]` packs one
   project. `[package].include` and `exclude` are slash-relative globs; exclude
   wins. By default all regular files are included except the top-level `.boba/`,

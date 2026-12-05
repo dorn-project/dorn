@@ -70,7 +70,7 @@ pub(crate) fn export(
     database.push(b'\n');
     let root = super::lock::project_dir(manifest).join(".boba");
     let root = std::path::absolute(&root).map_err(|error| io_error("resolve", &root, error))?;
-    let prefix = root.join("prefix");
+    let prefix = super::install::default_prefix(&root, target);
     let include = prefix.join("include");
     let host = Target::host();
     if *target == host {
