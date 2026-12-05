@@ -690,3 +690,35 @@ overlay = "reviewed"
         .code(1)
         .stderr(predicate::str::contains("would change"));
 }
+
+#[test]
+fn workspace_root_and_member_share_a_vcpkg_registry() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    for name in ["member/ports/versions", "member/reviewed/index"] {
+        fs::create_dir_all(path.join(name)).unwrap();
+    }
+    fs::write(
+        path.join("member/reviewed/config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://reviewed.example/'\n",
+    )
+    .unwrap();
+    let manifest = |name: &str, under: &str, workspace: &str| {
+        format!(
+            "{workspace}[package]\nname = \"{name}\"\nversion = \"1.0.0\"\ntargets = [\"x86_64-linux-gnu\"]\n[registries.ports]\nprotocol = \"vcpkg\"\nurl = \"https://ports.example/\"\nindex = \"{under}ports\"\noverlay = \"{under}reviewed\"\n"
+        )
+    };
+    fs::write(
+        path.join("boba.toml"),
+        manifest("root", "member/", "[workspace]\nmembers = [\"member\"]\n"),
+    )
+    .unwrap();
+    fs::write(path.join("member/boba.toml"), manifest("member", "", "")).unwrap();
+    Command::new(assert_cmd::cargo::cargo_bin!("boba"))
+        .current_dir(path)
+        .args(["--offline", "--cache-dir", "cache", "lock"])
+        .assert()
+        .success();
+}

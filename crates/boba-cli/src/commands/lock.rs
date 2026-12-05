@@ -825,15 +825,23 @@ fn registries(
                     .registry_indexes
                     .get(alias)
                     .map_or(url.as_str(), String::as_str);
+                // Canonical paths, so workspace members naming one directory differently agree.
+                let canonical = |path: &str| {
+                    dir.join(path)
+                        .canonicalize()
+                        .map_err(boba_registry::Error::from)
+                };
                 let location = if index.contains("://") {
                     index.to_owned()
                 } else {
-                    dir.join(index).to_string_lossy().into_owned()
+                    canonical(index)?.to_string_lossy().into_owned()
                 };
-                let overlay = manifest.registry_overlays.get(alias);
-                let reviewed = overlay
-                    .map(|overlay| LocalRegistry::open(dir.join(overlay)))
+                let overlay = manifest
+                    .registry_overlays
+                    .get(alias)
+                    .map(|overlay| canonical(overlay))
                     .transpose()?;
+                let reviewed = overlay.as_ref().map(LocalRegistry::open).transpose()?;
                 let adapter: Box<dyn boba_registry::ForeignIndex> =
                     if *protocol == RegistryProtocol::Conan {
                         Box::new(boba_migrate::ConanCenter)
@@ -851,7 +859,7 @@ fn registries(
                 let definition = (
                     OsString::from(location),
                     overlay
-                        .map(|overlay| dir.join(overlay).to_string_lossy().into_owned())
+                        .map(|overlay| overlay.to_string_lossy().into_owned())
                         .into_iter()
                         .collect(),
                 );
