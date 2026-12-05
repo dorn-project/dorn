@@ -131,7 +131,7 @@ impl SparseHttpRegistry {
                         if relative.ends_with(".sig") {
                             Error::Signature(format!("invalid signature for {relative}"))
                         } else {
-                            http_error(&url, e)
+                            Error::Index(format!("{relative} is not UTF-8: {e}"))
                         }
                     })?,
                 ),

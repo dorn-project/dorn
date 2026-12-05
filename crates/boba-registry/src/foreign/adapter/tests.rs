@@ -322,3 +322,24 @@ fn overlays_replace_upstream_versions_and_serve_their_archives() {
         .is_err()
     );
 }
+
+#[test]
+fn non_utf8_http_metadata_is_an_index_error() {
+    let (base, _) = serve(BTreeMap::from([("ports/binary".into(), vec![0xff, 0xfe])]));
+    let cache = tempfile::tempdir().unwrap();
+    let registry = ForeignRegistry::new(
+        conan(),
+        &base,
+        cache.path(),
+        false,
+        None,
+        Box::new(Lines),
+        false,
+    )
+    .unwrap();
+    // An index error only makes that folder or port unusable, unlike a request failure.
+    assert!(matches!(
+        registry.read("ports/binary"),
+        Err(Error::Index(message)) if message.contains("not UTF-8")
+    ));
+}
