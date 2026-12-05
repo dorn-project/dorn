@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -14,7 +14,8 @@ use boba_recipe::{Library, LibraryKind, Recipe, ResolvedRecipe, Step};
 
 use crate::{BuildBackend, BuildContext, Error};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg_attr(target_os = "macos", path = "recipe/macos_sandbox.rs")]
 mod sandbox;
 
 pub struct RecipeBackend;
@@ -286,13 +287,17 @@ fn process(
         direct_command(ctx, program, vars)
     };
     let path = ctx.build_dir.join("boba-recipe.log");
-    let mut log = OpenOptions::new().create(true).append(true).open(&path)?;
+    let mut log = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&path)?;
     writeln!(log, "{program:?} {args:?}")?;
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
-        .stderr(Stdio::from(log));
+        .stderr(Stdio::from(log.try_clone()?));
     match command.status() {
         Ok(status) if status.success() => {
             if step.is_some() {
@@ -303,7 +308,9 @@ fn process(
             Ok(())
         }
         result => {
-            let bytes = fs::read(&path)?;
+            log.rewind()?;
+            let mut bytes = Vec::new();
+            log.read_to_end(&mut bytes)?;
             let text = String::from_utf8_lossy(&bytes);
             let tail = text.lines().rev().take(8).collect::<Vec<_>>();
             let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
@@ -349,6 +356,10 @@ fn step_command(
     #[cfg(target_os = "linux")]
     if let Some(bwrap) = ctx.env.find_program(Path::new("bwrap")) {
         return sandbox::command(ctx, &bwrap, program, vars);
+    }
+    #[cfg(target_os = "macos")]
+    if Path::new(sandbox::LAUNCHER).try_exists()? {
+        return sandbox::command(ctx, program, vars);
     }
     if !ctx.allow_unsandboxed {
         return Err(Error::SandboxUnavailable);
@@ -837,6 +848,7 @@ mod tests {
         assert_eq!(darwin_args(None, None).count(), 0);
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn step_without_sandbox_requires_opt_in() {
         let temp = tempfile::tempdir().unwrap();
@@ -853,6 +865,102 @@ mod tests {
                 .get_program(),
             program.as_os_str()
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_recipe_sandbox_compiles_and_denies_host_access_without_fallback() {
+        use std::net::{TcpListener, TcpStream};
+
+        let temp = tempfile::Builder::new()
+            .prefix("boba sandbox \"quoted\"\\")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mut ctx = crate::cmake::tests::context(temp.path());
+        ctx.env = boba_toolchain::ProbeEnv::from_process();
+        ctx.env
+            .vars
+            .insert("BOBA_TEST_AMBIENT".into(), "not-declared".into());
+        ctx.dependency_prefixes = vec![temp.path().join("dependency")];
+        ctx.toolchain.cc = "/usr/bin/cc".into();
+        ctx.toolchain.cxx = None;
+        for dir in [
+            &ctx.source_dir,
+            &ctx.build_dir,
+            &ctx.install_dir,
+            &ctx.dependency_prefixes[0],
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            ctx.source_dir.join("main.c"),
+            "#include <stdio.h>\nint main(void) { puts(\"sandboxed\"); }",
+        )
+        .unwrap();
+        let private = temp.path().join("host-data");
+        fs::write(&private, "outside").unwrap();
+        let step = |program: &str, args: &[&str]| Step {
+            program: program.into(),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
+            env: [("DECLARED".into(), "allowed".into())].into(),
+            cfg: None,
+        };
+        run_step(
+            &ctx,
+            &step(
+                "/bin/sh",
+                &[
+                    "-ec",
+                    r#"
+            test "$DECLARED" = allowed
+            test -z "${BOBA_TEST_AMBIENT+x}"
+            if /bin/cat "$1" || /usr/bin/touch "$2" || /usr/bin/touch readonly; then exit 1; fi
+            /usr/bin/cc main.c -o "$BOBA_BUILD_DIR/hello"
+            "$BOBA_BUILD_DIR/hello" > "$BOBA_INSTALL_DIR/result"
+            /usr/bin/touch "$TMPDIR/temp-output"
+        "#,
+                    "recipe-step",
+                    private.to_str().unwrap(),
+                    ctx.dependency_prefixes[0]
+                        .join("readonly")
+                        .to_str()
+                        .unwrap(),
+                ],
+            ),
+        )
+        .unwrap();
+        assert!(!ctx.source_dir.join("readonly").exists());
+        assert!(!ctx.dependency_prefixes[0].join("readonly").exists());
+        assert!(ctx.build_dir.join("temp-output").is_file());
+        assert_eq!(
+            fs::read_to_string(ctx.install_dir.join("result")).unwrap(),
+            "sandboxed\n"
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let _client = TcpStream::connect(address).unwrap();
+        assert!(
+            run_step(
+                &ctx,
+                &step(
+                    "/usr/bin/nc",
+                    &["-vz", "-w", "1", "127.0.0.1", &address.port().to_string()],
+                ),
+            )
+            .is_err()
+        );
+        let log = fs::read_to_string(ctx.build_dir.join("boba-recipe.log")).unwrap();
+        assert!(
+            log.lines()
+                .any(|line| line.starts_with("nc:") && line.contains("Operation not permitted")),
+            "{log}"
+        );
+
+        let outside = temp.path().join("no-fallback");
+        ctx.allow_unsandboxed = true;
+        assert!(run_step(&ctx, &step("/usr/bin/touch", &[outside.to_str().unwrap()]),).is_err());
+        assert!(!outside.exists());
     }
 
     #[cfg(target_os = "linux")]
