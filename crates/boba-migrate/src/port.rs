@@ -13,20 +13,20 @@ use url::Url;
 
 use crate::{Ecosystem, Error, Import, Output, conan, project::Dependency, string, table, vcpkg};
 
-struct Port {
-    name: PackageName,
-    versions: Vec<Release>,
-    deps: Vec<Dependency>,
-    backend: Option<&'static str>,
-    options: Table,
+pub(crate) struct Port {
+    pub name: PackageName,
+    pub versions: Vec<Release>,
+    pub deps: Vec<Dependency>,
+    pub backend: Option<&'static str>,
+    pub options: Table,
 }
 
-struct Release {
-    version: semver::Version,
-    url: String,
-    checksum: String,
-    sha512: bool,
-    filename: Option<String>,
+pub(crate) struct Release {
+    pub version: semver::Version,
+    pub url: String,
+    pub checksum: String,
+    pub sha512: bool,
+    pub filename: Option<String>,
 }
 
 pub(crate) fn convert(
@@ -37,7 +37,11 @@ pub(crate) fn convert(
 ) -> Result<Vec<(String, Output)>, Error> {
     let port = match import.ecosystem {
         Ecosystem::Conan => conan_port(import, path)?,
-        Ecosystem::Vcpkg => vcpkg_port(import, path)?,
+        Ecosystem::Vcpkg => vcpkg_port(
+            import,
+            &fs::read_to_string(path)?,
+            &fs::read_to_string(path.with_file_name("portfile.cmake"))?,
+        )?,
     };
     let mut files = Vec::new();
     let mut entries = Vec::new();
@@ -167,7 +171,7 @@ pub(crate) fn convert(
     Ok(files)
 }
 
-fn https(value: &str) -> Result<Url, Error> {
+pub(crate) fn https(value: &str) -> Result<Url, Error> {
     let url = Url::parse(value).ok().filter(|u| {
         u.scheme() == "https"
             && u.host().is_some()
@@ -227,21 +231,21 @@ fn checked_copy(
 }
 
 #[derive(Deserialize)]
-struct ConanData {
-    sources: BTreeMap<String, ConanSource>,
+pub(crate) struct ConanData {
+    pub sources: BTreeMap<String, ConanSource>,
     #[serde(default)]
-    patches: BTreeMap<String, serde_yaml_ng::Value>,
+    pub patches: BTreeMap<String, serde_yaml_ng::Value>,
 }
 
 #[derive(Deserialize)]
-struct ConanSource {
-    url: ConanUrls,
-    sha256: String,
+pub(crate) struct ConanSource {
+    pub url: ConanUrls,
+    pub sha256: String,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum ConanUrls {
+pub(crate) enum ConanUrls {
     Single(String),
     Mirrors(Vec<String>),
 }
@@ -318,8 +322,12 @@ fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
     })
 }
 
-fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
-    let meta = vcpkg::Metadata::read(path)?;
+pub(crate) fn vcpkg_port(
+    import: &mut Import,
+    manifest: &str,
+    portfile: &str,
+) -> Result<Port, Error> {
+    let meta: vcpkg::Metadata = serde_json::from_str(manifest)?;
     let old_name = meta
         .name
         .as_deref()
@@ -334,20 +342,20 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
             "normalized vcpkg version {raw_version} to {version}"
         ));
     }
-    if meta.port_version > 0 {
+    if meta.port_version > 0 && !import.upstream {
         import.warn(format!(
             "port-version {} was not folded into the native version",
             meta.port_version
         ));
     }
-    let text = fs::read_to_string(path.with_file_name("portfile.cmake"))?;
+    let text = portfile;
     let mut upstream = None;
     let mut distfile = None;
     let mut backend = None;
     let mut options = Table::new();
     let mut conditions = 0usize;
     let mut source_root = None;
-    let commands = commands(&text);
+    let commands = commands(text);
     let patches: std::collections::BTreeSet<_> = commands
         .iter()
         .filter_map(|(_, args)| {
@@ -508,6 +516,28 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                     import.warn(format!("review profile-specific options in {command}"));
                 }
             }
+            // Upstream config stays discoverable only where `find_package` already searches.
+            "vcpkg_cmake_config_fixup"
+                if import.upstream
+                    && conditions == 0
+                    && args
+                        .iter()
+                        .position(|arg| arg == "CONFIG_PATH")
+                        .is_none_or(|at| args.get(at + 1).is_some_and(|path| searched(path))) => {}
+            // Layout-only steps the native backend's install already covers.
+            "vcpkg_cmake_install"
+            | "vcpkg_install_meson"
+            | "vcpkg_fixup_pkgconfig"
+            | "vcpkg_copy_pdbs"
+            | "vcpkg_install_copyright"
+                if import.upstream && conditions == 0 => {}
+            "file"
+                if import.upstream
+                    && conditions == 0
+                    && args.first().is_some_and(|op| op == "REMOVE_RECURSE")
+                    && args[1..]
+                        .iter()
+                        .all(|path| path.starts_with("${CURRENT_PACKAGES_DIR}/debug/")) => {}
             _ => import.warn(format!("review untranslated portfile command {command}")),
         }
     }
@@ -569,11 +599,11 @@ fn cmake_args(raw: &str, split_options: bool) -> Vec<String> {
     args
 }
 
-fn hex(text: &str, length: usize) -> bool {
+pub(crate) fn hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn archive_extension(path: &str) -> Option<&'static str> {
+pub(crate) fn archive_extension(path: &str) -> Option<&'static str> {
     ["zip", "tar.gz", "tgz"].into_iter().find(|ext| {
         path.strip_suffix(ext)
             .is_some_and(|stem| stem.ends_with('.'))
@@ -674,6 +704,21 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
     commands
 }
 
+/// Whether `find_package` searches `path` under a prefix on every platform:
+/// `(lib|share)/cmake/<name>`, `(lib|share)/<name>` or `(lib|share)/<name>/cmake`.
+fn searched(path: &str) -> bool {
+    let parts: Vec<_> = path
+        .trim_matches('"')
+        .trim_end_matches('/')
+        .split('/')
+        .collect();
+    matches!(
+        parts.as_slice(),
+        ["lib" | "share", name] | ["lib" | "share", "cmake", name] | ["lib" | "share", name, "cmake" | "CMake"]
+            if !name.is_empty()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -719,9 +764,14 @@ vcpkg_cmake_configure(OPTIONS -DA=ON;-DB=OFF -DC=left\;right "-DBACKENDS=cpu;gpu
             ecosystem: Ecosystem::Vcpkg,
             registry: "vcpkg".into(),
             mappings: BTreeMap::new(),
+            upstream: false,
             warnings: Vec::new(),
         };
-        let port = vcpkg_port(&mut import, &input);
+        let port = vcpkg_port(
+            &mut import,
+            &fs::read_to_string(&input).unwrap(),
+            &fs::read_to_string(input.with_file_name("portfile.cmake")).unwrap(),
+        );
         (port, import.warnings)
     }
 

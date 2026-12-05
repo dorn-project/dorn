@@ -52,7 +52,7 @@ impl SparseHttpRegistry {
         Ok(registry)
     }
 
-    fn new(
+    pub(crate) fn new(
         base: &str,
         source: SourceId,
         cache: &Path,
@@ -91,7 +91,7 @@ impl SparseHttpRegistry {
         request.call().map_err(|e| http_error(url, e))
     }
 
-    fn metadata(&self, relative: &str) -> Result<Option<String>, Error> {
+    pub(crate) fn metadata(&self, relative: &str) -> Result<Option<String>, Error> {
         let path = self.cache.join(relative);
         let previous: Option<Cached> = match fs::read_to_string(&path) {
             Ok(text) => Some(toml::from_str(&text)?),
@@ -131,7 +131,7 @@ impl SparseHttpRegistry {
                         if relative.ends_with(".sig") {
                             Error::Signature(format!("invalid signature for {relative}"))
                         } else {
-                            http_error(&url, e)
+                            Error::Index(format!("{relative} is not UTF-8: {e}"))
                         }
                     })?,
                 ),
@@ -245,14 +245,14 @@ impl SparseHttpRegistry {
     }
 }
 
-fn is_http_url(url: &Url, https_only: bool) -> bool {
+pub(crate) fn is_http_url(url: &Url, https_only: bool) -> bool {
     (url.scheme() == "https" || (!https_only && url.scheme() == "http"))
         && url.host().is_some()
         && url.username().is_empty()
         && url.password().is_none()
 }
 
-fn http_error(url: &Url, error: impl std::fmt::Display) -> Error {
+pub(crate) fn http_error(url: &Url, error: impl std::fmt::Display) -> Error {
     Error::Http {
         url: url.to_string(),
         message: error.to_string(),

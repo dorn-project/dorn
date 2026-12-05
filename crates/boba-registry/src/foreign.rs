@@ -1,6 +1,8 @@
-//! Ordering helpers for future foreign registry adapters.
+//! Foreign version ordering helpers and the static Conan/vcpkg registry adapter.
 
-pub mod vcpkg;
+mod adapter;
+
+pub use adapter::{ForeignIndex, ForeignPin, ForeignRegistry, ForeignRelease, ReadFile};
 
 use boba_core::{SourceId, Version};
 

@@ -159,6 +159,123 @@ pub(crate) fn backend(text: &str) -> Option<&'static str> {
     meson.then_some("meson")
 }
 
+/// Describes the first statement in a `source`, `generate`, `build`, `configure` or `layout`
+/// hook that the static translation cannot reproduce.
+pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
+    let mut triple = None;
+    let mut hook: Option<(&str, usize)> = None;
+    let mut statement = String::new();
+    for line in text
+        .lines()
+        .filter_map(|line| python_line(line, &mut triple))
+    {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if statement.is_empty() {
+            let indent = line.len() - line.trim_start().len();
+            if hook.is_some_and(|(_, def)| indent <= def) {
+                hook = None;
+            }
+            if hook.is_none() {
+                hook = method_name(trimmed)
+                    .filter(|name| {
+                        matches!(
+                            *name,
+                            "source" | "generate" | "build" | "configure" | "layout"
+                        )
+                    })
+                    .map(|name| (name, indent));
+                continue;
+            }
+        }
+        let Some((name, _)) = hook else { continue };
+        // Whitespace-free, so `def source (self)` and `variables = {...}` match like their compact forms.
+        statement.extend(trimmed.chars().filter(|c| !c.is_whitespace()));
+        let depth = statement.chars().fold(0i32, |depth, c| match c {
+            '(' | '[' | '{' => depth + 1,
+            ')' | ']' | '}' => depth - 1,
+            _ => depth,
+        });
+        if depth > 0 {
+            continue;
+        }
+        if !translatable(name, &statement) {
+            return Some(format!("{name}() uses untranslated `{statement}`"));
+        }
+        statement.clear();
+    }
+    None
+}
+
+fn method_name(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("def")?;
+    let rest = rest.strip_prefix(char::is_whitespace)?.trim_start();
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    rest[end..]
+        .trim_start()
+        .starts_with('(')
+        .then_some(&rest[..end])
+}
+
+fn translatable(hook: &str, statement: &str) -> bool {
+    let ident = |name: &str| {
+        name != "self"
+            && !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let constructed = |value: &str, types: &[&str]| {
+        value
+            .strip_suffix("(self)")
+            .is_some_and(|name| types.contains(&name))
+    };
+    let assigned = |types: &[&str]| {
+        statement
+            .split_once('=')
+            .is_some_and(|(name, value)| ident(name) && constructed(value, types))
+    };
+    let called = |types: &[&str], methods: &[&str]| {
+        statement
+            .strip_suffix("()")
+            .and_then(|call| call.rsplit_once('.'))
+            .is_some_and(|(object, method)| {
+                methods.contains(&method) && (ident(object) || constructed(object, types))
+            })
+    };
+    let removed = |prefix: &str| {
+        statement
+            .strip_prefix(prefix)
+            .and_then(|arg| arg.strip_suffix(')'))
+            .is_some_and(|arg| literal(arg).is_some())
+    };
+    statement == "pass"
+        || match hook {
+            "generate" => {
+                let types = [
+                    "CMakeToolchain",
+                    "CMakeDeps",
+                    "MesonToolchain",
+                    "PkgConfigDeps",
+                ];
+                assigned(&types) || called(&types, &["generate"])
+            }
+            "build" => {
+                assigned(&["CMake", "Meson"])
+                    || called(&["CMake", "Meson"], &["configure", "build"])
+            }
+            "configure" => {
+                statement == "ifself.options.shared:"
+                    || removed("self.options.rm_safe(")
+                    || removed("self.settings.rm_safe(")
+            }
+            "layout" => matches!(statement, "cmake_layout(self)" | "basic_layout(self)"),
+            _ => false,
+        }
+}
+
 fn assignment<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let (name, value) = line.split_once('=')?;
     (name.trim() == key).then(|| value.trim())
@@ -453,6 +570,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hooks_accept_only_translatable_statements() {
+        let recipe = r#"
+class Recipe(ConanFile):
+    def configure(self):
+        if self.options.shared:
+            self.options.rm_safe("fPIC")  # not needed
+        self.settings.rm_safe("compiler.cppstd")
+
+    def layout(self):
+        cmake_layout(self)
+
+    def generate(self):
+        tc = CMakeToolchain(self)
+        tc.generate()
+        CMakeDeps(self).generate()
+
+    def build(self):
+        cmake = CMake(self)
+        cmake.configure()
+        cmake.build()
+
+    def package(self):
+        cmake = CMake(self)
+        cmake.install()
+"#;
+        assert_eq!(untranslated_hook(recipe), None);
+        for (hook, expected) in [
+            (
+                "def source (self):\n        get(self)",
+                "source() uses untranslated `get(self)`",
+            ),
+            (
+                "def generate(self):\n        tc.preprocessor_definitions['X'] = 1",
+                "generate() uses untranslated `tc.preprocessor_definitions['X']=1`",
+            ),
+            (
+                "def build(self):\n        CMake(self).configure(\n            variables = {'X': 1})",
+                "build() uses untranslated `CMake(self).configure(variables={'X':1})`",
+            ),
+            (
+                "def build(self):\n        def helper():\n            pass",
+                "build() uses untranslated `defhelper():`",
+            ),
+        ] {
+            assert_eq!(
+                untranslated_hook(&format!("class Recipe(ConanFile):\n    {hook}\n")).as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
     fn reads_annotated_requirements_method() {
         let (deps, warnings) = parse(
             "class Recipe(ConanFile):\n    def requirements(self) -> None:\n        self.requires('fmt/1.0')",
@@ -474,6 +643,7 @@ mod tests {
             ecosystem: crate::Ecosystem::Conan,
             registry: "conan".into(),
             mappings: Default::default(),
+            upstream: false,
             warnings: Vec::new(),
         };
         let deps = dependencies(&mut import, "[requires]\nfmt/1.2#rev # pin", false);
@@ -531,6 +701,7 @@ mod tests {
             ecosystem: crate::Ecosystem::Conan,
             registry: "conan".into(),
             mappings: Default::default(),
+            upstream: false,
             warnings: Vec::new(),
         };
         let text = "[requires] # main\nfmt/1.0 # pinned\n[options] # settings\nfmt/*:header_only=True # note";
@@ -598,6 +769,7 @@ mod tests {
             ecosystem: crate::Ecosystem::Conan,
             registry: "conan".into(),
             mappings: Default::default(),
+            upstream: false,
             warnings: Vec::new(),
         };
         let deps = dependencies(&mut import, text, true);
@@ -645,6 +817,7 @@ mod tests {
             ecosystem: crate::Ecosystem::Conan,
             registry: "conan".into(),
             mappings: Default::default(),
+            upstream: false,
             warnings: Vec::new(),
         };
         let text = "class Recipe(ConanFile):\n    name = 'demo'\n    if flag:\n        requires = 'bad/1.0'\n    requires = 'good/2.0'\n";

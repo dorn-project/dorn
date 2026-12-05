@@ -166,6 +166,14 @@ pub(crate) fn run(
             let (objects, bytes) = cas.sweep(&marked, dry_run)?;
             let action = if dry_run { "would free" } else { "freed" };
             println!("{action} {bytes} bytes ({objects} CAS objects)");
+            let (archives, bytes) = boba_registry::ForeignRegistry::sweep_archives(
+                &paths.root.join("registry"),
+                &marked,
+                dry_run,
+            )?;
+            if archives > 0 {
+                println!("{action} {bytes} bytes ({archives} foreign archives)");
+            }
         }
     }
     Ok(())

@@ -17,6 +17,7 @@ boba-cas.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 toml.workspace = true
 tempfile.workspace = true
 fs2.workspace = true
