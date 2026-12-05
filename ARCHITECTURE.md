@@ -269,7 +269,10 @@ Variable counts and components use the same required-domain reduction as the
 exact solver. The size and density terms are calibrated on the Linux gap
 benchmarks, with leave-one-family-out validation.
 Within 60% of the requested budget it uses exact per independent component;
-otherwise it chooses hybrid. The CLI reports the choice and reason.
+otherwise it chooses hybrid with miss-cost blocker neighborhoods. Explicit
+`hybrid` still uses cost-guided neighborhoods. Auto reuses its reduced candidate
+model, component partition and catalog for exact solving and lock assembly.
+The CLI reports the choice and reason.
 
 The optimization budget defaults to five seconds. Guided search visits
 neighborhoods in deterministic order, admits at most 128 release variables and
@@ -303,8 +306,9 @@ An exact-arithmetic lower bound derived from dual multipliers can certify the
 integer miss objective; it does not certify ABI or version tie-breaks.
 The [315-trial follow-up](bench/compare/results/2026-12-05-linux-x86_64-solver-lp.md)
 certified miss-optimal locks on diamonds at 5 s and hubs at 30 s, but fell back
-on hubs and modular at 5 s and on chains even at 30 s. Keep it benchmark-only:
-the measured gains are not consistent enough to replace production hybrid.
+on hubs and modular at 5 s and on chains even at 30 s. A leave-one-family-out
+portfolio using budget and edge density found no held-out quality improvement
+over exact/blocker dispatch. LP therefore remains benchmark-only.
 
 #### Solver research and recommendation
 

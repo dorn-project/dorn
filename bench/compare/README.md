@@ -277,6 +277,14 @@ neighborhoods in its process-wall budget. `miss-optimal` certifies only
 compile-miss cost, not ABI relaxations or version distance. The certificate
 uses integer arithmetic to verify a lower bound from approximate dual prices.
 
+To repeat the setup and auto-policy comparison, use the same seven fixtures
+and `--solver auto --sizes 4000 --repeat 3` (all three budgets are the default).
+Set `BOBA_BENCH_PROFILE=1` to capture phase timings in each trial's `errors`
+file. To reproduce the calibration, pass the historical `*-solver-lp.json`
+and `*-auto-features.json` in that order to `calibrate_portfolio.py`. The
+script holds out the entire graph family when fitting the LP rule; no rerun
+outcomes are needed.
+
 The neighborhood runner reproduces the retained blocker operator but not the
 discarded adaptive prototype. The incremental runner pins selected direct
 dependencies to the prior lock's versions, then compares a cold hybrid seed

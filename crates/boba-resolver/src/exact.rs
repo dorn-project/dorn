@@ -68,6 +68,19 @@ struct CandidateGraph<'a> {
     missing_registries: BTreeSet<SourceId>,
 }
 
+struct PreparedTarget<'a> {
+    target: &'a Target,
+    graph: CandidateGraph<'a>,
+    components: Vec<BTreeSet<PackageKey>>,
+}
+
+pub struct PreparedExact<'a> {
+    request: &'a ResolveRequest,
+    catalog: Catalog<'a>,
+    targets: Vec<PreparedTarget<'a>>,
+    pub features: ModelFeatures,
+}
+
 impl Solver for ExactSolver<'_> {
     fn name(&self) -> &'static str {
         "exact-milp"
@@ -190,22 +203,62 @@ impl ExactSolver<'_> {
             let mut model =
                 CandidateGraph::load(provider.target, &provider.roots, provider.catalog, required)?;
             model.reduce_domains(provider.target)?;
-            if !decompose || !model.unsupported.is_empty() || !model.missing_registries.is_empty() {
-                return self
-                    .select(provider.target, model, &mut variants, None)
-                    .map(Some);
-            }
-            let components = model.components(provider.target);
-            if components.len() <= 1 {
-                return self
-                    .select(provider.target, model, &mut variants, None)
-                    .map(Some);
-            }
-            let mut selected = Selection::new();
-            for component in model.split(components) {
-                selected.extend(self.select(provider.target, component, &mut variants, None)?);
-            }
-            Ok(Some(selected))
+            let components =
+                if decompose && model.unsupported.is_empty() && model.missing_registries.is_empty()
+                {
+                    model.components(provider.target)
+                } else {
+                    Vec::new()
+                };
+            self.select_components(provider.target, model, components, &mut variants)
+                .map(Some)
+        })?;
+        Ok((lock, variants))
+    }
+
+    fn select_components(
+        &self,
+        target: &Target,
+        model: CandidateGraph<'_>,
+        components: Vec<BTreeSet<PackageKey>>,
+        variants: &mut Vec<SelectedVariant>,
+    ) -> Result<Selection, Error> {
+        if components.len() <= 1 {
+            return self.select(target, model, variants, None);
+        }
+        let mut selected = Selection::new();
+        for component in model.split(components) {
+            selected.extend(self.select(target, component, variants, None)?);
+        }
+        Ok(selected)
+    }
+
+    pub fn solve_prepared(
+        &self,
+        prepared: PreparedExact<'_>,
+    ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
+        let PreparedExact {
+            request,
+            catalog,
+            targets,
+            ..
+        } = prepared;
+        let mut targets = targets.into_iter();
+        let mut variants = Vec::new();
+        let lock = solve_catalog(request, &catalog, |provider| {
+            let model = targets
+                .next()
+                .filter(|model| model.target == provider.target)
+                .ok_or(Error::Request("prepared exact model omitted target"))?;
+            let components = if model.graph.unsupported.is_empty()
+                && model.graph.missing_registries.is_empty()
+            {
+                model.components
+            } else {
+                Vec::new()
+            };
+            self.select_components(provider.target, model.graph, components, &mut variants)
+                .map(Some)
         })?;
         Ok((lock, variants))
     }
@@ -216,6 +269,14 @@ impl ExactSolver<'_> {
         req: &ResolveRequest,
         registries: &Registries,
     ) -> Result<ModelFeatures, Error> {
+        Ok(self.prepare(req, registries)?.features)
+    }
+
+    pub fn prepare<'a>(
+        &self,
+        req: &'a ResolveRequest,
+        registries: &'a Registries,
+    ) -> Result<PreparedExact<'a>, Error> {
         let catalog = Catalog {
             registries,
             entries: RefCell::default(),
@@ -229,14 +290,19 @@ impl ExactSolver<'_> {
         let mut result = ModelFeatures::default();
         let mut lowest = u32::MAX;
         let mut highest = 0;
+        let mut prepared = Vec::new();
+        let profile = std::env::var_os("BOBA_BENCH_PROFILE").is_some();
         for target in targets.into_values() {
+            let phase = std::time::Instant::now();
             let roots: Vec<_> = req
                 .roots
                 .iter()
                 .filter(|root| root.targets.contains(target))
                 .collect();
             let mut model = CandidateGraph::load(target, &roots, &catalog, &BTreeSet::new())?;
+            let load = phase.elapsed();
             model.reduce_domains(target)?;
+            let reduce = phase.elapsed() - load;
             result.variables += model.visited.len();
             result.edges += model.roots.len();
             for summary in model.graph.values().flat_map(BTreeMap::values) {
@@ -251,9 +317,10 @@ impl ExactSolver<'_> {
                     }
                 }
             }
+            let components = model.components(target);
             result
                 .component_variables
-                .extend(model.components(target).into_iter().map(|keys| {
+                .extend(components.iter().map(|keys| {
                     keys.iter()
                         .map(|key| {
                             model.graph[key]
@@ -263,10 +330,28 @@ impl ExactSolver<'_> {
                         })
                         .sum::<usize>()
                 }));
+            if profile {
+                eprintln!(
+                    "candidate model {:.6}s, reduction {:.6}s, feature summary {:.6}s",
+                    load.as_secs_f64(),
+                    reduce.as_secs_f64(),
+                    (phase.elapsed() - load - reduce).as_secs_f64()
+                );
+            }
+            prepared.push(PreparedTarget {
+                target,
+                graph: model,
+                components,
+            });
         }
         result.cost_spread = highest.saturating_sub(lowest);
         result.component_variables.sort_unstable();
-        Ok(result)
+        Ok(PreparedExact {
+            request: req,
+            catalog,
+            targets: prepared,
+            features: result,
+        })
     }
 
     fn select(

@@ -65,9 +65,15 @@ pub(crate) fn run(
         Err(boba_lockfile::Error::UnsupportedVersion(2)) => None,
         result => result?,
     };
+    let profile = !matches!(solver.mode, SolverMode::Pubgrub)
+        && std::env::var_os("BOBA_BENCH_PROFILE").is_some();
+    let phase = Instant::now();
     let Project {
         registries, roots, ..
     } = load_project(manifest_path, paths, offline, false)?;
+    if profile {
+        eprintln!("project inputs {:.6}s", phase.elapsed().as_secs_f64());
+    }
     let policy = if old_lock.is_some() {
         VersionPolicy::PreferLocked
     } else {
@@ -78,6 +84,7 @@ pub(crate) fn run(
         locked: old_lock,
         policy,
     };
+    let phase = Instant::now();
     let baseline = if let Some(target) = prefer_cached {
         request.policy = VersionPolicy::Newest;
         prefer_cached_lock(
@@ -89,6 +96,9 @@ pub(crate) fn run(
     } else {
         PubGrubSolver.solve(&request, &registries)?
     };
+    if profile {
+        eprintln!("baseline {:.6}s", phase.elapsed().as_secs_f64());
+    }
     let updated = match solver.mode {
         SolverMode::Pubgrub => baseline,
         _ => optimize_or_fallback(manifest_path, paths, offline, request, baseline, solver),
@@ -131,6 +141,12 @@ fn optimize_or_fallback(
         std::thread::spawn(move || {
             let result = (|| {
                 let project = load_project(&manifest, paths.as_ref(), offline, true)?;
+                if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
+                    eprintln!(
+                        "optimizer project inputs {:.6}s",
+                        started.elapsed().as_secs_f64()
+                    );
+                }
                 optimize(
                     &request,
                     &project.registries,
@@ -217,12 +233,11 @@ fn optimize(
         abis: &[],
         variants: &variants,
     };
-    let decompose = matches!(options.mode, SolverMode::Auto);
-    let (mode, reason) = if decompose {
-        let (exact, reason) = crate::joint_search::auto_choice(
-            &exact.model_features(request, registries)?,
-            options.seconds,
-        );
+    let prepared = matches!(options.mode, SolverMode::Auto)
+        .then(|| exact.prepare(request, registries))
+        .transpose()?;
+    let (mode, reason) = if let Some(model) = &prepared {
+        let (exact, reason) = crate::joint_search::auto_choice(&model.features, options.seconds);
         (
             if exact {
                 SolverMode::Exact
@@ -244,14 +259,20 @@ fn optimize(
     }
     let (lock, mode) = match mode {
         SolverMode::Exact => {
-            let (lock, _) = if decompose {
-                exact.solve_decomposed(request, registries)?
+            let (lock, _) = if let Some(model) = prepared {
+                exact.solve_prepared(model)?
             } else {
                 exact.solve_with_variants(request, registries)?
             };
             (lock, "exact")
         }
         SolverMode::Hybrid => {
+            let strategy = if prepared.is_some() {
+                crate::joint_search::Strategy::Core
+            } else {
+                crate::joint_search::Strategy::CostGuided
+            };
+            drop(prepared);
             let [root] = request.roots.as_slice() else {
                 return Err("hybrid requires one root".into());
             };
@@ -265,6 +286,7 @@ fn optimize(
                 None,
                 started,
                 options.seconds,
+                strategy,
             )?;
             (lock, "hybrid")
         }
@@ -272,6 +294,7 @@ fn optimize(
             return Err("expected a selected optimizer".into());
         }
     };
+    let validation = Instant::now();
     for target in targets.values() {
         GreedyPlanner.validate_build_order(&lock, target)?;
         if versions.is_empty() && source_count(&lock, target)? > source_count(fallback, target)? {
@@ -325,6 +348,12 @@ fn optimize(
                 .into());
             }
         }
+    }
+    if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
+        eprintln!(
+            "optimizer validation {:.6}s",
+            validation.elapsed().as_secs_f64()
+        );
     }
     Ok((lock, mode, reason))
 }

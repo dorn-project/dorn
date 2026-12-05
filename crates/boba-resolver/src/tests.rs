@@ -298,6 +298,33 @@ fn exact_features_exclude_releases_ruled_out_by_combined_bounds() {
         solver.solve_decomposed(&req, &registries).unwrap().0,
         solver.solve(&req, &registries).unwrap(),
     );
+    let prepared = solver.prepare(&req, &registries).unwrap();
+    assert_eq!(
+        solver.solve_prepared(prepared).unwrap(),
+        solver.solve_decomposed(&req, &registries).unwrap(),
+    );
+}
+
+#[test]
+fn prepared_exact_preserves_empty_and_invalid_requests() {
+    let registries = Registries::new();
+    let mut req = request(Vec::new());
+    let solver = ExactSolver {
+        abis: &[],
+        variants: &|_, _| Vec::new(),
+    };
+    assert_eq!(
+        solver
+            .solve_prepared(solver.prepare(&req, &registries).unwrap())
+            .unwrap(),
+        solver.solve_decomposed(&req, &registries).unwrap(),
+    );
+    req.roots.clear();
+    let prepared = solver.prepare(&req, &registries).unwrap();
+    assert!(matches!(
+        solver.solve_prepared(prepared),
+        Err(Error::Request(_))
+    ));
 }
 
 #[test]

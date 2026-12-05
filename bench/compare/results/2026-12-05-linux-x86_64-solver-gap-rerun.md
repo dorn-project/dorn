@@ -1,5 +1,9 @@
 # Hybrid and auto: equal-budget rerun
 
+See the [setup and portfolio rerun](2026-12-05-linux-x86_64-solver-setup.md)
+for the subsequent same-budget comparison; the historical results below
+are unchanged.
+
 See the [LP-guided follow-up](2026-12-05-linux-x86_64-solver-lp.md) for the
 1, 5 and 30 s comparison with blocker hybrid, auto, Clingo and RC2.
 

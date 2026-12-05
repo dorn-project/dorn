@@ -100,14 +100,15 @@ before considering a default change.
 
 The 4,000-package, 5 s follow-up found tight component LP bounds, but no
 comparable incumbent quality from local search. Keep the bounds as a benchmark
-diagnostic and prioritize miss-cost blocker neighborhoods over adaptive
-operator mixing on the measured families; validate on real graphs before
-changing the production policy.
+diagnostic. Auto now uses miss-cost blockers instead of cost-guided neighborhoods
+when its exact estimate exceeds the allowance; explicit hybrid is unchanged.
+Auto reuses the reduced exact model instead of rebuilding it after dispatch.
 Test warm starts with invalidated incumbents and real manifest edits; the
 lock-compatible prototype improved quality but not re-lock latency or RSS.
 Evaluate reducing or deferring the separate LP certification solve before
-using LP-guided hybrid in production. A floating-point primal objective alone
-is not a proof of optimality.
+retesting LP-guided auto. The held-out portfolio trial found no quality gain
+over exact/blocker dispatch, so it did not qualify for production.
+A floating-point primal objective alone is not a proof of optimality.
 
 ### Phase 3 — Cross-platform workflows and ecosystem
 

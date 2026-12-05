@@ -146,6 +146,7 @@ impl CostModel for Model {
 fn main() -> Result<(), Box<dyn Error>> {
     const MODES: &str = "expected pubgrub, exact, lns, guided-lns, hybrid, auto, resolvo, bounds, core, warm, or lp";
     let started = Instant::now();
+    let profile = env::var_os("BOBA_BENCH_PROFILE").is_some();
     let mut args = env::args().skip(1);
     let mode = args.next().ok_or(MODES)?;
     let manifest = Manifest::from_path("boba.toml")?;
@@ -170,6 +171,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         policy: VersionPolicy::Newest,
     };
     let model = Model(serde_json::from_slice(&fs::read("costs.json")?)?);
+    if profile {
+        eprintln!("project inputs {:.6}s", started.elapsed().as_secs_f64());
+    }
     let abi = AbiProfile {
         target: target.clone(),
         compiler: CompilerId {
@@ -291,6 +295,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             },
         )?,
         "pubgrub" | "lns" | "hybrid" | "auto" | "core" | "warm" | "lp" => {
+            let baseline = Instant::now();
             let newest = PubGrubSolver.solve(&request, &registries)?;
             let mut preferences = BTreeMap::new();
             let mut configs = BTreeMap::new();
@@ -347,18 +352,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let seconds = args.next().ok_or("expected optimization budget")?.parse()?;
                 println!("fallback {}", serde_json::to_string(&lock.to_string()?)?);
                 io::stdout().flush()?;
-                let profile = env::var_os("BOBA_BENCH_PROFILE").is_some();
                 if profile {
-                    eprintln!("baseline {:.6}s", started.elapsed().as_secs_f64());
+                    eprintln!("baseline {:.6}s", baseline.elapsed().as_secs_f64());
                 }
                 let exact = ExactSolver {
                     abis: std::slice::from_ref(&abi),
                     variants: &|_, id| variants_for(id),
                 };
-                let use_exact = if mode == "auto" {
+                let prepared = if mode == "auto" {
                     let extract = Instant::now();
-                    let (choice, reason) =
-                        lns::auto_choice(&exact.model_features(&request, &registries)?, seconds);
+                    let model = exact.prepare(&request, &registries)?;
+                    let (choice, reason) = lns::auto_choice(&model.features, seconds);
                     if profile {
                         eprintln!("features {:.6}s", extract.elapsed().as_secs_f64());
                     }
@@ -367,14 +371,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                         if choice { "exact" } else { "hybrid" }
                     );
                     io::stdout().flush()?;
-                    choice
+                    choice.then_some(model)
                 } else {
-                    false
+                    None
                 };
-                let result = if use_exact {
-                    exact
-                        .solve_decomposed(&request, &registries)
-                        .map_err(Into::into)
+                let result = if let Some(model) = prepared {
+                    let solve = Instant::now();
+                    let result = exact.solve_prepared(model).map_err(Into::into);
+                    if profile {
+                        eprintln!("prepared exact {:.6}s", solve.elapsed().as_secs_f64());
+                    }
+                    result
                 } else if mode == "lp" {
                     lns::lp_seed(&request, &registries, &variants_for, &abi).and_then(
                         |(seed, lp)| {
@@ -430,6 +437,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         Some(&abi),
                         started,
                         seconds,
+                        if mode == "auto" {
+                            lns::Strategy::Core
+                        } else {
+                            lns::Strategy::CostGuided
+                        },
                     )
                 };
                 match result {

@@ -45,11 +45,13 @@ pub fn lp_seed(
     if root.targets.as_slice() != [abi.target.clone()] {
         return Err("LP hybrid requires one target".into());
     }
+    let started = Instant::now();
     let lp = ExactSolver {
         abis: std::slice::from_ref(abi),
         variants: &|_, id| variants_for(id),
     }
     .miss_relaxation(request, registries)?;
+    let relaxation = started.elapsed();
     let mut preferred = BTreeMap::<_, (&Version, f64)>::new();
     for (id, &weight) in &lp.weights {
         if weight <= 0.0 {
@@ -64,7 +66,16 @@ pub fn lp_seed(
         .into_iter()
         .map(|(key, (v, _))| (key, v.clone()))
         .collect();
-    let (lock, _) = ResolvoSolver.solve_preferring(request, registries, &preferred)?;
+    let (lock, stats) = ResolvoSolver.solve_preferring(request, registries, &preferred)?;
+    if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
+        eprintln!(
+            "LP setup and solve {:.6}s; repair {:.6}s (encoding {:.6}s, solving {:.6}s)",
+            relaxation.as_secs_f64(),
+            (started.elapsed() - relaxation).as_secs_f64(),
+            stats.encoding.as_secs_f64(),
+            stats.solving.as_secs_f64(),
+        );
+    }
     Ok((lock, lp))
 }
 
@@ -107,6 +118,7 @@ pub fn hybrid(
     abi: Option<&AbiProfile>,
     started: Instant,
     seconds: u64,
+    strategy: Strategy,
 ) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
     let [root] = request.roots.as_slice() else {
         return Err("hybrid requires one root".into());
@@ -130,7 +142,7 @@ pub fn hybrid(
         Budget {
             started,
             seconds,
-            strategy: Strategy::CostGuided,
+            strategy,
             deterministic: true,
         },
     )

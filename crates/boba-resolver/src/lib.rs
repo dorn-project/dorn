@@ -5,7 +5,9 @@ mod resolvo;
 #[cfg(test)]
 mod tests;
 
-pub use exact::{BuildVariant, ExactSolver, MissRelaxation, ModelFeatures, SelectedVariant};
+pub use exact::{
+    BuildVariant, ExactSolver, MissRelaxation, ModelFeatures, PreparedExact, SelectedVariant,
+};
 pub use resolvo::{ResolvoSolver, ResolvoStats};
 
 use std::{
@@ -376,6 +378,21 @@ impl Solver for PubGrubSolver {
 fn solve(
     req: &ResolveRequest,
     registries: &Registries,
+    optimize: impl FnMut(&Provider<'_>) -> Result<Option<Selection>, Error>,
+) -> Result<Lockfile, Error> {
+    solve_catalog(
+        req,
+        &Catalog {
+            registries,
+            entries: RefCell::default(),
+        },
+        optimize,
+    )
+}
+
+fn solve_catalog(
+    req: &ResolveRequest,
+    catalog: &Catalog<'_>,
     mut optimize: impl FnMut(&Provider<'_>) -> Result<Option<Selection>, Error>,
 ) -> Result<Lockfile, Error> {
     if req
@@ -397,10 +414,6 @@ fn solve(
         .collect();
     targets.sort_by_cached_key(ToString::to_string);
     targets.dedup();
-    let catalog = Catalog {
-        registries,
-        entries: RefCell::default(),
-    };
     let mut reused = BTreeMap::<_, BTreeSet<_>>::new();
     let mut packages: BTreeMap<_, _> = req
         .roots
@@ -431,7 +444,7 @@ fn solve(
         }
         let provider = Provider {
             req,
-            catalog: &catalog,
+            catalog,
             target,
             reused: &reused,
             locked,
