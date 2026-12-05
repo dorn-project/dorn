@@ -203,6 +203,29 @@ fn fixture_build_sign_verify_and_tamper_detection() {
     ];
     ok(cli(root, &verify));
 
+    let base = PackageIndex::parse(&fs::read(root.join("packages/demo/base/index.json")).unwrap())
+        .unwrap();
+    let dir = root.join(dorn_index::release_dir(
+        &base.name,
+        &base.versions[0].version,
+    ));
+    for (original, miscapitalized) in [
+        ("recipe.toml", "Recipe.toml"),
+        ("patches/0001.patch", "patches/0001.PATCH"),
+    ] {
+        let exact_path = dir.join(original);
+        let wrong_path = dir.join(miscapitalized);
+        let spare_path = dir.join("renaming");
+        fs::rename(&exact_path, &spare_path).unwrap();
+        fs::rename(&spare_path, &wrong_path).unwrap();
+        bad(
+            cli(root, &verify),
+            "missing sidecar with exact path spelling",
+        );
+        fs::rename(&wrong_path, &spare_path).unwrap();
+        fs::rename(&spare_path, &exact_path).unwrap();
+    }
+
     let shard = root.join(package_index_path(manifest.packages.keys().next().unwrap()));
     fs::remove_file(&shard).unwrap();
     bad(cli(root, &verify), "base.json");

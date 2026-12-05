@@ -86,6 +86,22 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>> {
     Ok(files)
 }
 
+fn read_sidecar(
+    path: &Path,
+    author_files: &BTreeSet<PathBuf>,
+    sidecars: &mut BTreeSet<PathBuf>,
+) -> Result<Vec<u8>> {
+    if !author_files.contains(path) {
+        return Err(format!(
+            "{}: missing sidecar with exact path spelling",
+            path.display()
+        )
+        .into());
+    }
+    sidecars.insert(path.to_owned());
+    read(path)
+}
+
 pub struct Checkout {
     root: PathBuf,
     shards: BTreeMap<PackageName, Vec<u8>>,
@@ -124,14 +140,13 @@ impl Checkout {
                 let dir = root.join(release_dir(&shard.name, &release.version));
                 if release.build.recipe.is_some() {
                     let path = dir.join("recipe.toml");
-                    sidecars.insert(path.clone());
-                    let bytes = read(&path)?;
+                    let bytes = read_sidecar(&path, &author_files, &mut sidecars)?;
                     at(&path, release.verify_recipe(&shard.name, &bytes))?;
                 }
                 for (i, digest) in release.build.patches.iter().enumerate() {
                     let path = dir.join(format!("patches/{:04}.patch", i + 1));
-                    sidecars.insert(path.clone());
-                    at(&path, verify_blob(&read(&path)?, digest))?;
+                    let bytes = read_sidecar(&path, &author_files, &mut sidecars)?;
+                    at(&path, verify_blob(&bytes, digest))?;
                 }
             }
             shards.insert(shard.name, bytes);
