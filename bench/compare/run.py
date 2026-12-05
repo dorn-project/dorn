@@ -8,7 +8,9 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -64,8 +66,23 @@ class Session:
         started = time.perf_counter()
         try:
             with prefix.with_suffix(".stdout").open("wb") as out, prefix.with_suffix(".stderr").open("wb") as err:
-                proc = subprocess.run(argv, cwd=cwd or self.work, env=self.env, stdout=out, stderr=err,
-                                      check=False, timeout=TIMEOUT)
+                with subprocess.Popen(argv, cwd=cwd or self.work, env=self.env, stdout=out, stderr=err,
+                                      start_new_session=os.name == "posix") as proc:
+                    try:
+                        proc.wait(timeout=TIMEOUT)
+                    except subprocess.TimeoutExpired:
+                        if os.name == "nt":
+                            try:
+                                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                                               stdout=out, stderr=err, check=False)
+                            finally:
+                                proc.kill()
+                        else:
+                            try:
+                                os.killpg(proc.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        raise
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Failed(f"{Path(argv[0]).name}: {exc.__class__.__name__} (see scratch logs)") from exc
         wall = time.perf_counter() - started
@@ -133,7 +150,7 @@ def quote(value):
 
 def triplet():
     machine = {"x86_64": "x64", "aarch64": "arm64"}[ARCH]
-    return f"{machine}-{ {'darwin': 'osx', 'windows': 'windows-static'}.get(SYSTEM, SYSTEM) }"
+    return f"{machine}-{ {'darwin': 'osx', 'windows': 'windows-static-md'}.get(SYSTEM, SYSTEM) }"
 
 
 def command_for(tool, tools_dir):
@@ -154,7 +171,7 @@ def command_for(tool, tools_dir):
         command = [installed]
     if tool == "spack" and len(command) == 2 and not Path(command[1]).is_file():
         return None
-    return command
+    return [os.path.abspath(command[0]), *command[1:]]
 
 
 def normalize(tool, text, model, work):
@@ -187,6 +204,27 @@ def normalize(tool, text, model, work):
     return chosen, implicit
 
 
+def conan_python(executable):
+    entry = Path(executable)
+    if SYSTEM != "windows":
+        with entry.open("rb") as script:
+            header = script.readline(4096)
+        if header.startswith(b"#!"):
+            try:
+                args = shlex.split(header[2:].decode().strip())
+            except ValueError:
+                args = []
+            if args and Path(args[0]).name == "env":
+                args = args[1:]
+                if args and args[0] == "-S":
+                    args = args[1:]
+            if args and re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", Path(args[0]).name):
+                if python := shutil.which(args[0]):
+                    return [os.path.abspath(python), *args[1:]]
+    adjacent = entry.parent / ("python.exe" if SYSTEM == "windows" else "python")
+    return [str(adjacent) if adjacent.is_file() else sys.executable]
+
+
 def resolve(session, model, repeat):
     tool, work = session.tool, session.work
     universe.save(work / "universe.json", model)
@@ -196,10 +234,8 @@ def resolve(session, model, repeat):
     elif tool == "conan":
         universe.conan(work, model)
         session.conan_profile()
-        python = Path(session.command[0]).parent / ("python.exe" if SYSTEM == "windows" else "python")
-        if not python.is_file():
-            python = sys.executable
-        session.call([HERE / "export_conan.py", work / "recipes"], external=[str(python)])
+        session.call([HERE / "export_conan.py", work / "recipes"],
+                     external=conan_python(session.command[0]))
         args = ["graph", "info", ".", "--no-remote", "--format=json"]
     elif tool == "vcpkg":
         universe.vcpkg(work, model)
