@@ -3,6 +3,10 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 
 use dorn_abi::AbiProfile;
@@ -31,83 +35,161 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
     let build_root = std::path::absolute(ctx.build_root)?;
     let staging = std::path::absolute(ctx.staging_root)?;
     fs::create_dir_all(&staging)?;
+
+    let waves = build_waves(plan)?;
+
+    for wave in waves {
+        let workers = ctx.jobs.max(1).min(wave.len());
+        if workers <= 1 {
+            for index in wave {
+                execute_unit(plan, index, ctx, &host, &build_root, &staging, ctx.jobs)?;
+            }
+            continue;
+        }
+        let unit_jobs = ctx.jobs.max(1).div_ceil(workers);
+        let next = AtomicUsize::new(0);
+        let failed = AtomicBool::new(false);
+        let first_error: Mutex<Option<Error>> = Mutex::new(None);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    while !failed.load(Ordering::Relaxed) {
+                        let slot = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&index) = wave.get(slot) else {
+                            break;
+                        };
+                        if let Err(err) =
+                            execute_unit(plan, index, ctx, &host, &build_root, &staging, unit_jobs)
+                        {
+                            failed.store(true, Ordering::Relaxed);
+                            let mut err_slot =
+                                first_error.lock().unwrap_or_else(|e| e.into_inner());
+                            if err_slot.is_none() {
+                                *err_slot = Some(err);
+                            }
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(err) = first_error.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
+fn build_waves(plan: &Plan) -> Result<Vec<Vec<usize>>, Error> {
+    let mut depth = vec![0usize; plan.units.len()];
+    let mut waves: Vec<Vec<usize>> = Vec::new();
     for (index, unit) in plan.units.iter().enumerate() {
         if matches!(unit.action, Action::FetchBinary { .. }) {
             continue;
         }
-        let backend = ctx
-            .backends
-            .get(&unit.package)
-            .ok_or_else(|| Error::Recipe(format!("missing backend for {:?}", unit.package)))?;
-        backend.validate_target(&host, &ctx.toolchain.target)?;
-        let mut visited = BTreeSet::new();
-        let mut deps = unit.deps.clone();
-        let mut prefixes = Vec::new();
-        let mut cursor = 0;
-        while let Some(&dep) = deps.get(cursor) {
-            cursor += 1;
+        let mut level = 0usize;
+        for &dep in &unit.deps {
             if dep >= index {
                 return Err(Error::InvalidDependency {
                     unit: index,
                     dependency: dep,
                 });
             }
-            if visited.insert(dep) {
-                let dependency = &plan.units[dep];
-                prefixes.push(materialize_prefix(
-                    ctx.cache,
-                    &build_root,
-                    &dependency.package,
-                    &dependency.key,
-                )?);
-                deps.extend(&dependency.deps);
+            if !matches!(plan.units[dep].action, Action::FetchBinary { .. }) {
+                level = level.max(depth[dep] + 1);
             }
         }
-        let archive = ctx
-            .source_checksums
-            .get(&unit.package)
-            .ok_or_else(|| Error::MissingSource(unit.package.clone()))?;
-        let key = unit.key.hex();
-        let source = staging.join(&key);
-        let build = build_root.join(&key);
-        let build_dir = build.join("build");
-        let install_dir = build.join("install");
-        for dir in [&source, &build_dir, &install_dir] {
-            match fs::remove_dir_all(dir) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
+        depth[index] = level;
+        if waves.len() <= level {
+            waves.resize_with(level + 1, Vec::new);
         }
-        let source_dir = stage_source(ctx.cache.cas, archive, &source)?;
-        fs::create_dir_all(&install_dir)?;
-        let context = BuildContext {
-            package: unit.package.clone(),
-            source_dir,
-            build_dir,
-            install_dir,
-            toolchain: ctx.toolchain.clone(),
-            host: host.clone(),
-            abi: ctx.abi.clone(),
-            profile: unit.config.profile.clone(),
-            options: unit.config.options.clone(),
-            dependency_prefixes: prefixes,
-            env: ctx.env.clone(),
-            jobs: ctx.jobs,
-            allow_unsandboxed: ctx.allow_unsandboxed,
-        };
-        let non_hermetic = backend.non_hermetic(&context)?;
-        backend.configure(&context)?;
-        backend.build(&context)?;
-        backend.install(&context)?;
-        if let Some(option) = context.options.get("dorn.vcpkg-copyright") {
-            install_copyright(&context.source_dir, &context.install_dir, option)?;
-        }
-        let mut manifest = ArtifactManifest::capture(ctx.cache.cas, &context.install_dir)?;
-        manifest.non_hermetic = non_hermetic;
-        ctx.cache.store(&unit.key, &manifest)?;
-        ctx.cache.record_abi(&unit.key_input, ctx.abi)?;
+        waves[level].push(index);
     }
+    Ok(waves)
+}
+
+fn execute_unit(
+    plan: &Plan,
+    index: usize,
+    ctx: &ExecutionContext<'_>,
+    host: &Target,
+    build_root: &Path,
+    staging: &Path,
+    jobs: usize,
+) -> Result<(), Error> {
+    let unit = &plan.units[index];
+    let backend = ctx
+        .backends
+        .get(&unit.package)
+        .ok_or_else(|| Error::Recipe(format!("missing backend for {:?}", unit.package)))?;
+    backend.validate_target(host, &ctx.toolchain.target)?;
+    let mut visited = BTreeSet::new();
+    let mut deps = unit.deps.clone();
+    let mut prefixes = Vec::new();
+    let mut cursor = 0;
+    while let Some(&dep) = deps.get(cursor) {
+        cursor += 1;
+        if dep >= index {
+            return Err(Error::InvalidDependency {
+                unit: index,
+                dependency: dep,
+            });
+        }
+        if visited.insert(dep) {
+            let dependency = &plan.units[dep];
+            prefixes.push(materialize_prefix(
+                ctx.cache,
+                build_root,
+                &dependency.package,
+                &dependency.key,
+            )?);
+            deps.extend(&dependency.deps);
+        }
+    }
+    let archive = ctx
+        .source_checksums
+        .get(&unit.package)
+        .ok_or_else(|| Error::MissingSource(unit.package.clone()))?;
+    let key = unit.key.hex();
+    let source = staging.join(&key);
+    let build = build_root.join(&key);
+    let build_dir = build.join("build");
+    let install_dir = build.join("install");
+    for dir in [&source, &build_dir, &install_dir] {
+        match fs::remove_dir_all(dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let source_dir = stage_source(ctx.cache.cas, archive, &source)?;
+    fs::create_dir_all(&install_dir)?;
+    let context = BuildContext {
+        package: unit.package.clone(),
+        source_dir,
+        build_dir,
+        install_dir,
+        toolchain: ctx.toolchain.clone(),
+        host: host.clone(),
+        abi: ctx.abi.clone(),
+        profile: unit.config.profile.clone(),
+        options: unit.config.options.clone(),
+        dependency_prefixes: prefixes,
+        env: ctx.env.clone(),
+        jobs,
+        allow_unsandboxed: ctx.allow_unsandboxed,
+    };
+    let non_hermetic = backend.non_hermetic(&context)?;
+    backend.configure(&context)?;
+    backend.build(&context)?;
+    backend.install(&context)?;
+    if let Some(option) = context.options.get("dorn.vcpkg-copyright") {
+        install_copyright(&context.source_dir, &context.install_dir, option)?;
+    }
+    let mut manifest = ArtifactManifest::capture(ctx.cache.cas, &context.install_dir)?;
+    manifest.non_hermetic = non_hermetic;
+    ctx.cache.store(&unit.key, &manifest)?;
+    ctx.cache.record_abi(&unit.key_input, ctx.abi)?;
     Ok(())
 }
 
@@ -347,5 +429,64 @@ mod tests {
             fs::read(prefix.join("lib/test.a")).unwrap(),
             b"private copy"
         );
+    }
+
+    #[test]
+    fn groups_independent_build_units_into_parallel_waves() {
+        use dorn_planner::{BuildConfig, PlannedUnit};
+
+        let unit = |name: &str, deps: Vec<usize>, fetch: bool| {
+            let package = PackageId {
+                name: name.parse().unwrap(),
+                version: Version::new(1, 0, 0),
+                source: SourceId::default_registry(),
+            };
+            let key_input = BuildKeyInput {
+                package: package.clone(),
+                source_checksum: Digest::of(name.as_bytes()),
+                abi_fingerprint: Digest::of(b"abi"),
+                options: BTreeMap::new(),
+                dependency_keys: vec![],
+            };
+            let key = BuildKey::compute(&key_input);
+            PlannedUnit {
+                package,
+                key,
+                key_input,
+                config: BuildConfig {
+                    profile: "release".into(),
+                    options: BTreeMap::new(),
+                },
+                deps,
+                action: if fetch {
+                    Action::FetchBinary { key }
+                } else {
+                    Action::BuildFromSource { key }
+                },
+            }
+        };
+
+        let plan = Plan {
+            target: Target::host(),
+            units: vec![
+                unit("cached", vec![], true),
+                unit("zlib", vec![0], false),
+                unit("lz4", vec![], false),
+                unit("app", vec![1, 2], false),
+            ],
+        };
+        assert_eq!(build_waves(&plan).unwrap(), vec![vec![1, 2], vec![3]]);
+
+        let bad = Plan {
+            target: Target::host(),
+            units: vec![unit("bad", vec![0], false)],
+        };
+        assert!(matches!(
+            build_waves(&bad),
+            Err(Error::InvalidDependency {
+                unit: 0,
+                dependency: 0
+            })
+        ));
     }
 }

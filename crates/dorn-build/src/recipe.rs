@@ -6,6 +6,10 @@ use std::{
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 
 use dorn_abi::CompilerFamily;
@@ -227,6 +231,51 @@ fn prefixed(flag: &str, value: impl AsRef<OsStr>) -> OsString {
     let mut arg = OsString::from(flag);
     arg.push(value);
     arg
+}
+
+fn compile_process(
+    ctx: &BuildContext,
+    program: &Path,
+    args: &[OsString],
+    log_lock: &Mutex<()>,
+) -> Result<(), Error> {
+    let mut vars = BTreeMap::new();
+    for (key, value) in &ctx.env.vars {
+        vars.insert(OsString::from(key), OsString::from(value));
+    }
+    vars.insert(
+        "PATH".into(),
+        std::env::join_paths(&ctx.env.path_dirs).map_err(|e| invalid(e.to_string()))?,
+    );
+    let mut command = direct_command(ctx, program, vars);
+    let output = command.args(args).stdin(Stdio::null()).output();
+    let path = ctx.build_dir.join("dorn-recipe.log");
+    let _guard = log_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut log = OpenOptions::new().create(true).append(true).open(&path)?;
+    writeln!(log, "{program:?} {args:?}")?;
+    match output {
+        Ok(output) => {
+            log.write_all(&output.stdout)?;
+            log.write_all(&output.stderr)?;
+            if output.status.success() {
+                return Ok(());
+            }
+            let combined = [output.stdout, output.stderr].concat();
+            let text = String::from_utf8_lossy(&combined);
+            let tail = text.lines().rev().take(8).collect::<Vec<_>>();
+            let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+            Err(invalid(format!(
+                "{program:?} failed ({:?}); log: {}\n{tail}",
+                Ok::<_, io::Error>(output.status),
+                path.display()
+            )))
+        }
+        Err(err) => Err(invalid(format!(
+            "{program:?} failed ({:?}); log: {}\n",
+            Err::<std::process::ExitStatus, _>(err),
+            path.display()
+        ))),
+    }
 }
 
 fn process(
@@ -536,7 +585,7 @@ impl Driver<'_> {
             )
             .collect::<Result<Vec<_>, _>>()?;
         let debug = self.ctx.profile.eq_ignore_ascii_case("debug");
-        let mut objects = Vec::new();
+        let mut tasks = Vec::new();
         let mut any_cxx = false;
         for (i, source) in expand(&root, patterns)?.into_iter().enumerate() {
             let cxx = match source.extension().and_then(OsStr::to_str) {
@@ -586,8 +635,48 @@ impl Driver<'_> {
                 args
             };
             args.push(tool_path(source.clone())?.into_os_string());
-            let compiler = self.compiler(cxx)?;
-            process(self.ctx, compiler, &args, None)?;
+            let compiler = self.compiler(cxx)?.to_path_buf();
+            tasks.push((source, object, compiler, args));
+        }
+
+        let workers = self.ctx.jobs.max(1).min(tasks.len());
+        if workers <= 1 {
+            for (_, _, compiler, args) in &tasks {
+                process(self.ctx, compiler, args, None)?;
+            }
+        } else {
+            let next = AtomicUsize::new(0);
+            let failed = AtomicBool::new(false);
+            let first_error: Mutex<Option<Error>> = Mutex::new(None);
+            let log_lock = Mutex::new(());
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| {
+                        while !failed.load(Ordering::Relaxed) {
+                            let idx = next.fetch_add(1, Ordering::Relaxed);
+                            let Some((_, _, compiler, args)) = tasks.get(idx) else {
+                                break;
+                            };
+                            if let Err(err) = compile_process(self.ctx, compiler, args, &log_lock) {
+                                failed.store(true, Ordering::Relaxed);
+                                let mut slot =
+                                    first_error.lock().unwrap_or_else(|e| e.into_inner());
+                                if slot.is_none() {
+                                    *slot = Some(err);
+                                }
+                                break;
+                            }
+                        }
+                    });
+                }
+            });
+            if let Some(err) = first_error.into_inner().unwrap_or_else(|e| e.into_inner()) {
+                return Err(err);
+            }
+        }
+
+        let mut objects = Vec::with_capacity(tasks.len());
+        for (source, object, compiler, args) in tasks {
             let arguments = std::iter::once(compiler.as_os_str())
                 .chain(args.iter().map(OsString::as_os_str))
                 .map(|arg| {

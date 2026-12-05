@@ -196,7 +196,7 @@ impl BuildContext {
     }
 }
 
-pub trait BuildBackend {
+pub trait BuildBackend: Sync {
     fn name(&self) -> &'static str;
     fn validate_target(&self, host: &Target, target: &Target) -> Result<(), Error> {
         cross_arch(host, target).map(|_| ())
