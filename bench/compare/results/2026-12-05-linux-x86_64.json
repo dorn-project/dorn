@@ -1067,11 +1067,11 @@
         "tool": "boba",
         "samples": [
           {
-            "cold_seconds": 9.4333225090013,
-            "cold_rss_bytes": 215597056,
-            "reuse_seconds": 0.0276864640036365,
-            "reuse_rss_bytes": 19529728,
-            "install_seconds": 0.02981287099828478,
+            "cold_seconds": 9.383623667999927,
+            "cold_rss_bytes": 215699456,
+            "reuse_seconds": 0.028318313998170197,
+            "reuse_rss_bytes": 19660800,
+            "install_seconds": 0.029620240995427594,
             "install_rss_bytes": 19660800,
             "storage_bytes": 19088701,
             "storage_breakdown": {
@@ -1079,14 +1079,14 @@
             },
             "prefix_bytes": 1299102,
             "consumer_passed": true,
-            "consumer_seconds": 0.9255059130009613
+            "consumer_seconds": 0.918992258993967
           },
           {
-            "cold_seconds": 9.676677543997357,
-            "cold_rss_bytes": 215601152,
-            "reuse_seconds": 0.028507834002084564,
+            "cold_seconds": 9.24702845000138,
+            "cold_rss_bytes": 215814144,
+            "reuse_seconds": 0.02981702699617017,
             "reuse_rss_bytes": 19529728,
-            "install_seconds": 0.031218817006447352,
+            "install_seconds": 0.03256459200201789,
             "install_rss_bytes": 19660800,
             "storage_bytes": 19088701,
             "storage_breakdown": {
@@ -1094,29 +1094,29 @@
             },
             "prefix_bytes": 1299102,
             "consumer_passed": true,
-            "consumer_seconds": 1.054883086006157
+            "consumer_seconds": 0.9378915470006177
           },
           {
-            "cold_seconds": 12.234014577996277,
-            "cold_rss_bytes": 215298048,
-            "reuse_seconds": 0.06508930699783377,
-            "reuse_rss_bytes": 19660800,
-            "install_seconds": 0.06628638800611952,
+            "cold_seconds": 9.351319048997539,
+            "cold_rss_bytes": 215638016,
+            "reuse_seconds": 0.027791739004896954,
+            "reuse_rss_bytes": 19529728,
+            "install_seconds": 0.029627015996084083,
             "install_rss_bytes": 19660800,
-            "storage_bytes": 19088700,
+            "storage_bytes": 19088701,
             "storage_breakdown": {
-              "boba-cache": 19088700
+              "boba-cache": 19088701
             },
             "prefix_bytes": 1299102,
             "consumer_passed": true,
-            "consumer_seconds": 1.3764887260040268
+            "consumer_seconds": 0.9146443890058435
           },
           {
-            "cold_seconds": 11.62615926899889,
-            "cold_rss_bytes": 215302144,
-            "reuse_seconds": 0.06524093700136291,
-            "reuse_rss_bytes": 19660800,
-            "install_seconds": 0.06646451599954162,
+            "cold_seconds": 9.798092744000314,
+            "cold_rss_bytes": 215687168,
+            "reuse_seconds": 0.03740947399637662,
+            "reuse_rss_bytes": 19529728,
+            "install_seconds": 0.030488557000353467,
             "install_rss_bytes": 19529728,
             "storage_bytes": 19088701,
             "storage_breakdown": {
@@ -1124,14 +1124,14 @@
             },
             "prefix_bytes": 1299102,
             "consumer_passed": true,
-            "consumer_seconds": 1.4898542489972897
+            "consumer_seconds": 0.9249572800035821
           },
           {
-            "cold_seconds": 13.049515225000505,
-            "cold_rss_bytes": 214716416,
-            "reuse_seconds": 0.06672916100069415,
+            "cold_seconds": 9.848928551000427,
+            "cold_rss_bytes": 215748608,
+            "reuse_seconds": 0.027690331000485457,
             "reuse_rss_bytes": 19660800,
-            "install_seconds": 0.07772136599669466,
+            "install_seconds": 0.029862987001251895,
             "install_rss_bytes": 19660800,
             "storage_bytes": 19088701,
             "storage_breakdown": {
@@ -1139,7 +1139,7 @@
             },
             "prefix_bytes": 1299102,
             "consumer_passed": true,
-            "consumer_seconds": 2.0705738169999677
+            "consumer_seconds": 0.916111970997008
           }
         ]
       },
@@ -1147,56 +1147,71 @@
         "tool": "conan",
         "samples": [
           {
-            "cold_seconds": 25.791783471002418,
-            "cold_rss_bytes": 214949888,
-            "reuse_seconds": 0.43118391199823236,
-            "reuse_rss_bytes": 44871680,
-            "install_seconds": 0.5066924229977303,
-            "install_rss_bytes": 44871680,
+            "cold_seconds": 11.81084663799993,
+            "cold_rss_bytes": 215773184,
+            "reuse_seconds": 0.3400009190008859,
+            "reuse_rss_bytes": 45010944,
+            "install_seconds": 0.35367445000156295,
+            "install_rss_bytes": 45010944,
             "storage_bytes": 27286876,
             "storage_breakdown": {
               "conan-home": 27286876
             },
             "prefix_bytes": 1455407,
             "consumer_passed": true,
-            "consumer_seconds": 1.644428412997513
+            "consumer_seconds": 0.9253119390050415
           },
           {
-            "cold_seconds": 17.535954182996647,
-            "cold_rss_bytes": 215363584,
-            "reuse_seconds": 0.5404212129942607,
-            "reuse_rss_bytes": 44666880,
-            "install_seconds": 0.6534099960044841,
-            "install_rss_bytes": 44179456,
+            "cold_seconds": 13.131032921999577,
+            "cold_rss_bytes": 215744512,
+            "reuse_seconds": 0.33014678100153105,
+            "reuse_rss_bytes": 44744704,
+            "install_seconds": 0.3445450500003062,
+            "install_rss_bytes": 44883968,
             "storage_bytes": 27286876,
             "storage_breakdown": {
               "conan-home": 27286876
             },
             "prefix_bytes": 1455407,
             "consumer_passed": true,
-            "consumer_seconds": 1.8373205470052199
+            "consumer_seconds": 0.9197999470052309
           },
           {
-            "cold_seconds": 16.99236213000404,
-            "cold_rss_bytes": 215109632,
-            "reuse_seconds": 0.439089833998878,
-            "reuse_rss_bytes": 45015040,
-            "install_seconds": 0.545126507000532,
-            "install_rss_bytes": 44654592,
+            "cold_seconds": 10.846240473001671,
+            "cold_rss_bytes": 215498752,
+            "reuse_seconds": 0.3513347980042454,
+            "reuse_rss_bytes": 44875776,
+            "install_seconds": 0.4349528770035249,
+            "install_rss_bytes": 44744704,
             "storage_bytes": 27286876,
             "storage_breakdown": {
               "conan-home": 27286876
             },
             "prefix_bytes": 1455407,
             "consumer_passed": true,
-            "consumer_seconds": 1.9840991950040916
+            "consumer_seconds": 1.1473878549950314
           },
           {
-            "cold_seconds": 16.264934288003133,
-            "cold_rss_bytes": 215121920,
-            "reuse_seconds": 0.3932269270007964,
-            "reuse_rss_bytes": 45002752,
-            "install_seconds": 0.4904539310009568,
+            "cold_seconds": 12.829656337002234,
+            "cold_rss_bytes": 215490560,
+            "reuse_seconds": 0.4416157219966408,
+            "reuse_rss_bytes": 44875776,
+            "install_seconds": 0.42686888800380984,
+            "install_rss_bytes": 45010944,
+            "storage_bytes": 27286876,
+            "storage_breakdown": {
+              "conan-home": 27286876
+            },
+            "prefix_bytes": 1455407,
+            "consumer_passed": true,
+            "consumer_seconds": 1.0212417160073528
+          },
+          {
+            "cold_seconds": 11.449622065003496,
+            "cold_rss_bytes": 215605248,
+            "reuse_seconds": 0.3396014859972638,
+            "reuse_rss_bytes": 44875776,
+            "install_seconds": 0.3477416110035847,
             "install_rss_bytes": 44875776,
             "storage_bytes": 27286876,
             "storage_breakdown": {
@@ -1204,22 +1219,7 @@
             },
             "prefix_bytes": 1455407,
             "consumer_passed": true,
-            "consumer_seconds": 1.380028201994719
-          },
-          {
-            "cold_seconds": 16.484441628999775,
-            "cold_rss_bytes": 215433216,
-            "reuse_seconds": 0.47727898599987384,
-            "reuse_rss_bytes": 45010944,
-            "install_seconds": 0.6073385159979807,
-            "install_rss_bytes": 44425216,
-            "storage_bytes": 27286876,
-            "storage_breakdown": {
-              "conan-home": 27286876
-            },
-            "prefix_bytes": 1455407,
-            "consumer_passed": true,
-            "consumer_seconds": 1.4998142999975244
+            "consumer_seconds": 0.9218781589952414
           }
         ]
       },
@@ -1227,99 +1227,99 @@
         "tool": "vcpkg",
         "samples": [
           {
-            "cold_seconds": 21.70021912499942,
-            "cold_rss_bytes": 214994944,
-            "reuse_seconds": 2.6197579860017868,
-            "reuse_rss_bytes": 22355968,
+            "cold_seconds": 14.50582773500355,
+            "cold_rss_bytes": 215875584,
+            "reuse_seconds": 1.7653059379954357,
+            "reuse_rss_bytes": 22241280,
             "install_seconds": null,
             "install_rss_bytes": null,
-            "storage_bytes": 36560783,
+            "storage_bytes": 36560746,
             "storage_breakdown": {
               "installed": 4948408,
-              "buildtrees": 22693351,
+              "buildtrees": 22693318,
               "packages": 4944976,
-              "vcpkg-binaries": 1313234,
+              "vcpkg-binaries": 1313230,
               "vcpkg-downloads": 2660814
             },
             "prefix_bytes": 4943598,
             "consumer_passed": true,
-            "consumer_seconds": 1.6578871400051867
+            "consumer_seconds": 1.0218871860051877
           },
           {
-            "cold_seconds": 22.269904246997612,
-            "cold_rss_bytes": 215810048,
-            "reuse_seconds": 2.550672650002525,
+            "cold_seconds": 14.174669990999973,
+            "cold_rss_bytes": 215920640,
+            "reuse_seconds": 1.6885438850003993,
             "reuse_rss_bytes": 22355968,
             "install_seconds": null,
             "install_rss_bytes": null,
-            "storage_bytes": 36560780,
+            "storage_bytes": 36560737,
             "storage_breakdown": {
               "installed": 4948408,
-              "buildtrees": 22693349,
-              "packages": 4944976,
-              "vcpkg-binaries": 1313233,
-              "vcpkg-downloads": 2660814
-            },
-            "prefix_bytes": 4943598,
-            "consumer_passed": true,
-            "consumer_seconds": 1.5056756850026431
-          },
-          {
-            "cold_seconds": 26.633484748999763,
-            "cold_rss_bytes": 215379968,
-            "reuse_seconds": 5.061119112004235,
-            "reuse_rss_bytes": 22355968,
-            "install_seconds": null,
-            "install_rss_bytes": null,
-            "storage_bytes": 36560793,
-            "storage_breakdown": {
-              "installed": 4948408,
-              "buildtrees": 22693369,
-              "packages": 4944976,
-              "vcpkg-binaries": 1313226,
-              "vcpkg-downloads": 2660814
-            },
-            "prefix_bytes": 4943598,
-            "consumer_passed": true,
-            "consumer_seconds": 1.6920509960036725
-          },
-          {
-            "cold_seconds": 28.069920246998663,
-            "cold_rss_bytes": 215097344,
-            "reuse_seconds": 2.694648435994168,
-            "reuse_rss_bytes": 22355968,
-            "install_seconds": null,
-            "install_rss_bytes": null,
-            "storage_bytes": 36560772,
-            "storage_breakdown": {
-              "installed": 4948408,
-              "buildtrees": 22693361,
-              "packages": 4944976,
-              "vcpkg-binaries": 1313213,
-              "vcpkg-downloads": 2660814
-            },
-            "prefix_bytes": 4943598,
-            "consumer_passed": true,
-            "consumer_seconds": 1.5257191199925728
-          },
-          {
-            "cold_seconds": 21.842808248999063,
-            "cold_rss_bytes": 215457792,
-            "reuse_seconds": 2.9154547000071034,
-            "reuse_rss_bytes": 22364160,
-            "install_seconds": null,
-            "install_rss_bytes": null,
-            "storage_bytes": 36560778,
-            "storage_breakdown": {
-              "installed": 4948408,
-              "buildtrees": 22693356,
+              "buildtrees": 22693315,
               "packages": 4944976,
               "vcpkg-binaries": 1313224,
               "vcpkg-downloads": 2660814
             },
             "prefix_bytes": 4943598,
             "consumer_passed": true,
-            "consumer_seconds": 1.642437782997149
+            "consumer_seconds": 0.922241968997696
+          },
+          {
+            "cold_seconds": 14.208652281995455,
+            "cold_rss_bytes": 215912448,
+            "reuse_seconds": 1.6901689810038079,
+            "reuse_rss_bytes": 22339584,
+            "install_seconds": null,
+            "install_rss_bytes": null,
+            "storage_bytes": 36560749,
+            "storage_breakdown": {
+              "installed": 4948408,
+              "buildtrees": 22693314,
+              "packages": 4944976,
+              "vcpkg-binaries": 1313237,
+              "vcpkg-downloads": 2660814
+            },
+            "prefix_bytes": 4943598,
+            "consumer_passed": true,
+            "consumer_seconds": 0.9294696419965476
+          },
+          {
+            "cold_seconds": 13.942223174999526,
+            "cold_rss_bytes": 215912448,
+            "reuse_seconds": 1.6784201109985588,
+            "reuse_rss_bytes": 22355968,
+            "install_seconds": null,
+            "install_rss_bytes": null,
+            "storage_bytes": 36560756,
+            "storage_breakdown": {
+              "installed": 4948408,
+              "buildtrees": 22693315,
+              "packages": 4944976,
+              "vcpkg-binaries": 1313243,
+              "vcpkg-downloads": 2660814
+            },
+            "prefix_bytes": 4943598,
+            "consumer_passed": true,
+            "consumer_seconds": 0.9288174960020115
+          },
+          {
+            "cold_seconds": 14.05885439299891,
+            "cold_rss_bytes": 215920640,
+            "reuse_seconds": 1.7395794930052944,
+            "reuse_rss_bytes": 22241280,
+            "install_seconds": null,
+            "install_rss_bytes": null,
+            "storage_bytes": 36560754,
+            "storage_breakdown": {
+              "installed": 4948408,
+              "buildtrees": 22693320,
+              "packages": 4944976,
+              "vcpkg-binaries": 1313236,
+              "vcpkg-downloads": 2660814
+            },
+            "prefix_bytes": 4943598,
+            "consumer_passed": true,
+            "consumer_seconds": 0.9161315629971796
           }
         ]
       },
@@ -1327,101 +1327,17 @@
         "tool": "spack",
         "samples": [
           {
-            "cold_seconds": 42.06786641499639,
-            "cold_rss_bytes": 797442048,
-            "reuse_seconds": 1.927472041999863,
-            "reuse_rss_bytes": 69820416,
-            "install_seconds": 1.2273899840001832,
-            "install_rss_bytes": 45891584,
-            "storage_bytes": 65527966,
-            "storage_breakdown": {
-              "spack-opt": 25870953,
-              "spack-restored": 25879728,
-              "spack-binaries": 9859407,
-              "spack-sources": 3322509,
-              "spack-stage": 0,
-              "spack-bootstrap": 0,
-              "spack-misc": 595369
-            },
-            "prefix_bytes": 2042541,
-            "consumer_passed": true,
-            "consumer_seconds": 1.8949090450041695
-          },
-          {
-            "cold_seconds": 41.13279574400076,
-            "cold_rss_bytes": 797249536,
-            "reuse_seconds": 1.952791846000764,
-            "reuse_rss_bytes": 69926912,
-            "install_seconds": 1.2869229359930614,
-            "install_rss_bytes": 45395968,
-            "storage_bytes": 65528077,
-            "storage_breakdown": {
-              "spack-opt": 25870976,
-              "spack-restored": 25879754,
-              "spack-binaries": 9859469,
-              "spack-sources": 3322509,
-              "spack-stage": 0,
-              "spack-bootstrap": 0,
-              "spack-misc": 595369
-            },
-            "prefix_bytes": 2042555,
-            "consumer_passed": true,
-            "consumer_seconds": 1.4929827629894135
-          },
-          {
-            "cold_seconds": 44.4477445280063,
-            "cold_rss_bytes": 797052928,
-            "reuse_seconds": 2.1046333100021,
-            "reuse_rss_bytes": 69767168,
-            "install_seconds": 1.1561323499990976,
-            "install_rss_bytes": 45760512,
-            "storage_bytes": 65528143,
-            "storage_breakdown": {
-              "spack-opt": 25870991,
-              "spack-restored": 25879774,
-              "spack-binaries": 9859500,
-              "spack-sources": 3322509,
-              "spack-stage": 0,
-              "spack-bootstrap": 0,
-              "spack-misc": 595369
-            },
-            "prefix_bytes": 2042564,
-            "consumer_passed": true,
-            "consumer_seconds": 1.567805648999638
-          },
-          {
-            "cold_seconds": 53.791078191999986,
-            "cold_rss_bytes": 797110272,
-            "reuse_seconds": 2.3860685850013397,
-            "reuse_rss_bytes": 69660672,
-            "install_seconds": 1.3151786489979713,
-            "install_rss_bytes": 45629440,
-            "storage_bytes": 65528192,
-            "storage_breakdown": {
-              "spack-opt": 25871001,
-              "spack-restored": 25879788,
-              "spack-binaries": 9859525,
-              "spack-sources": 3322509,
-              "spack-stage": 0,
-              "spack-bootstrap": 0,
-              "spack-misc": 595369
-            },
-            "prefix_bytes": 2042570,
-            "consumer_passed": true,
-            "consumer_seconds": 1.8032562249936746
-          },
-          {
-            "cold_seconds": 31.02326282600552,
-            "cold_rss_bytes": 797696000,
-            "reuse_seconds": 1.4028897889947984,
-            "reuse_rss_bytes": 69959680,
-            "install_seconds": 0.7001981590001378,
-            "install_rss_bytes": 45760512,
-            "storage_bytes": 65528097,
+            "cold_seconds": 30.529511054999602,
+            "cold_rss_bytes": 797401088,
+            "reuse_seconds": 1.3987272990052588,
+            "reuse_rss_bytes": 70168576,
+            "install_seconds": 0.7222999709993019,
+            "install_rss_bytes": 45498368,
+            "storage_bytes": 65528096,
             "storage_breakdown": {
               "spack-opt": 25870989,
-              "spack-restored": 25879776,
-              "spack-binaries": 9859454,
+              "spack-restored": 25879770,
+              "spack-binaries": 9859459,
               "spack-sources": 3322509,
               "spack-stage": 0,
               "spack-bootstrap": 0,
@@ -1429,7 +1345,91 @@
             },
             "prefix_bytes": 2042572,
             "consumer_passed": true,
-            "consumer_seconds": 0.9156303199997637
+            "consumer_seconds": 0.9179156489990419
+          },
+          {
+            "cold_seconds": 29.700680693000322,
+            "cold_rss_bytes": 797589504,
+            "reuse_seconds": 1.405707303994859,
+            "reuse_rss_bytes": 69844992,
+            "install_seconds": 0.706274364994897,
+            "install_rss_bytes": 45633536,
+            "storage_bytes": 65528108,
+            "storage_breakdown": {
+              "spack-opt": 25870989,
+              "spack-restored": 25879772,
+              "spack-binaries": 9859469,
+              "spack-sources": 3322509,
+              "spack-stage": 0,
+              "spack-bootstrap": 0,
+              "spack-misc": 595369
+            },
+            "prefix_bytes": 2042572,
+            "consumer_passed": true,
+            "consumer_seconds": 0.9151447549957084
+          },
+          {
+            "cold_seconds": 29.790194847002567,
+            "cold_rss_bytes": 797519872,
+            "reuse_seconds": 1.383069303999946,
+            "reuse_rss_bytes": 70078464,
+            "install_seconds": 0.6869622300000628,
+            "install_rss_bytes": 45629440,
+            "storage_bytes": 65528075,
+            "storage_breakdown": {
+              "spack-opt": 25870971,
+              "spack-restored": 25879747,
+              "spack-binaries": 9859479,
+              "spack-sources": 3322509,
+              "spack-stage": 0,
+              "spack-bootstrap": 0,
+              "spack-misc": 595369
+            },
+            "prefix_bytes": 2042550,
+            "consumer_passed": true,
+            "consumer_seconds": 0.9243273709944333
+          },
+          {
+            "cold_seconds": 35.21095686999615,
+            "cold_rss_bytes": 798117888,
+            "reuse_seconds": 1.4167204389959807,
+            "reuse_rss_bytes": 70172672,
+            "install_seconds": 0.6858477089990629,
+            "install_rss_bytes": 45629440,
+            "storage_bytes": 65528095,
+            "storage_breakdown": {
+              "spack-opt": 25870982,
+              "spack-restored": 25879756,
+              "spack-binaries": 9859479,
+              "spack-sources": 3322509,
+              "spack-stage": 0,
+              "spack-bootstrap": 0,
+              "spack-misc": 595369
+            },
+            "prefix_bytes": 2042561,
+            "consumer_passed": true,
+            "consumer_seconds": 0.9242722720009624
+          },
+          {
+            "cold_seconds": 30.631760450996808,
+            "cold_rss_bytes": 797573120,
+            "reuse_seconds": 1.4656325119940448,
+            "reuse_rss_bytes": 69828608,
+            "install_seconds": 0.6916249069981859,
+            "install_rss_bytes": 45629440,
+            "storage_bytes": 65528111,
+            "storage_breakdown": {
+              "spack-opt": 25870982,
+              "spack-restored": 25879759,
+              "spack-binaries": 9859492,
+              "spack-sources": 3322509,
+              "spack-stage": 0,
+              "spack-bootstrap": 0,
+              "spack-misc": 595369
+            },
+            "prefix_bytes": 2042564,
+            "consumer_passed": true,
+            "consumer_seconds": 1.0488919719937257
           }
         ]
       }
