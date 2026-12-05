@@ -474,10 +474,7 @@ fn convert_port(
                         ));
                     }
                 }
-                if args
-                    .iter()
-                    .any(|a| matches!(a.as_str(), "OPTIONS_DEBUG" | "OPTIONS_RELEASE"))
-                {
+                if has_nontrivial_profile_options(args) {
                     return Err((
                         Some(raw_version.to_owned()),
                         "profile_options".into(),
@@ -828,6 +825,32 @@ fn parse_vcpkg_check_features(
             }
         }
     }
+}
+
+fn has_nontrivial_profile_options(args: &[String]) -> bool {
+    let stop = [
+        "OPTIONS",
+        "MAYBE_UNUSED_VARIABLES",
+        "SOURCE_PATH",
+        "GENERATOR",
+        "WINDOWS_USE_MSBUILD",
+        "DISABLE_PARALLEL_CONFIGURE",
+    ];
+    let mut in_profile = false;
+    for a in args {
+        if matches!(a.as_str(), "OPTIONS_DEBUG" | "OPTIONS_RELEASE") {
+            in_profile = true;
+            continue;
+        }
+        if stop.contains(&a.as_str()) {
+            in_profile = false;
+            continue;
+        }
+        if in_profile && !a.contains("${CURRENT_PACKAGES_DIR}") {
+            return true;
+        }
+    }
+    false
 }
 
 fn extract_cmake_options(
