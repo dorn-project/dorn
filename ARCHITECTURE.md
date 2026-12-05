@@ -197,8 +197,11 @@ reads metadata only and returns a stand-in checksum derived from the upstream pi
 `package` downloads the selected archive once, verifies its SHA-256/SHA-512 pin, caches
 it by pin, and returns its BLAKE3 digest, which the lock must record. `fetch_source`
 re-verifies both, so a lock holding the stand-in fails. A release is listed only when
-static conversion yields an existing backend with no migration warning. Unusable releases
-include patches, `def source`, toolchain `variables`, non-SemVer schemes, vcpkg
+static conversion yields an existing backend with no migration warning. Conan
+`source`/`generate`/`build`/`configure`/`layout` hooks may contain only allowlisted
+statements (plain toolchain/deps generation, argument-free `configure()`/`build()`,
+`rm_safe` option pruning, `cmake_layout(self)`); any other statement names its hook in
+the report. Unusable releases include patches, non-SemVer schemes, vcpkg
 `git-tree` entries, conditional or untranslated portfile commands, host dependencies,
 and features; `unsupported` reports them. Only the newest port revision of each upstream
 version is listed, as `<version>+port.<N>`; the lock pins N, so a new port revision
@@ -623,7 +626,9 @@ leaves modified files and their remaining receipt entries in place.
 `boba cache gc [--dry-run]` marks indexed artifact manifests and their file digests,
 plus lockfile archive digests recorded in `roots/<project-id>.toml` by fetch, build,
 and install. Receipts are not roots. It reports reclaimable or freed bytes and
-leaves objects less than one hour old alone. GC takes the exclusive CAS lock;
+leaves objects less than one hour old alone. It also removes cached Conan/vcpkg archives
+under `registry/foreign-archives` whose BLAKE3 digest is not a root, with the same age
+rule. GC takes the exclusive CAS lock;
 fetch, build, and install hold a shared lock while using CAS. To unpin a deleted
 project, remove its roots file. `boba cache verify` rehashes the CAS and reports corruption.
 

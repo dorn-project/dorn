@@ -343,3 +343,42 @@ fn non_utf8_http_metadata_is_an_index_error() {
         Err(Error::Index(message)) if message.contains("not UTF-8")
     ));
 }
+
+#[test]
+fn sweep_removes_only_old_unreferenced_archives() {
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path().join("foreign-archives");
+    fs::create_dir_all(&dir).unwrap();
+    let old = SystemTime::now() - Duration::from_secs(7200);
+    for (name, body, modified) in [
+        ("kept", b"locked".as_slice(), old),
+        ("stale", b"obsolete".as_slice(), old),
+        ("fresh", b"in flight".as_slice(), SystemTime::now()),
+    ] {
+        fs::File::create(dir.join(name))
+            .and_then(|mut file| file.write_all(body).and(Ok(file)))
+            .and_then(|file| file.set_modified(modified))
+            .unwrap();
+    }
+    let marked = BTreeSet::from([Digest::of(b"locked")]);
+    assert_eq!(
+        ForeignRegistry::sweep_archives(cache.path(), &marked, true).unwrap(),
+        (1, 8)
+    );
+    assert!(dir.join("stale").exists());
+    assert_eq!(
+        ForeignRegistry::sweep_archives(cache.path(), &marked, false).unwrap(),
+        (1, 8)
+    );
+    let mut left: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["fresh", "kept"]);
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(
+        ForeignRegistry::sweep_archives(empty.path(), &marked, false).unwrap(),
+        (0, 0)
+    );
+}

@@ -2,10 +2,10 @@
 
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use boba_cas::LocalCas;
@@ -228,6 +228,39 @@ impl ForeignRegistry {
             }
         }
         summary
+    }
+
+    /// Removes archives cached under `cache` that are over an hour old and whose BLAKE3 digest
+    /// is not `marked`; returns their count and size. Call with the exclusive CAS GC lock held.
+    pub fn sweep_archives(
+        cache: &Path,
+        marked: &BTreeSet<Digest>,
+        dry_run: bool,
+    ) -> Result<(usize, u64), Error> {
+        let entries = match fs::read_dir(cache.join("foreign-archives")) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((0, 0)),
+            Err(error) => return Err(error.into()),
+        };
+        let now = SystemTime::now();
+        let (mut count, mut bytes) = (0, 0);
+        for entry in entries {
+            let entry = entry?;
+            let metadata = entry.metadata()?;
+            if !metadata.is_file()
+                || now.duration_since(metadata.modified()?).unwrap_or_default()
+                    < Duration::from_secs(3600)
+                || marked.contains(&Digest::copy(fs::File::open(entry.path())?, io::sink())?)
+            {
+                continue;
+            }
+            if !dry_run {
+                fs::remove_file(entry.path())?;
+            }
+            count += 1;
+            bytes += metadata.len();
+        }
+        Ok((count, bytes))
     }
 
     /// Verifies the foreign pin and returns the cached archive path and its BLAKE3 digest.
