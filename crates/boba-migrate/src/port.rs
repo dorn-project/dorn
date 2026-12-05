@@ -524,12 +524,23 @@ pub(crate) fn vcpkg_port(
                         .iter()
                         .position(|arg| arg == "CONFIG_PATH")
                         .is_none_or(|at| args.get(at + 1).is_some_and(|path| searched(path))) => {}
+            "vcpkg_install_copyright" if conditions == 0 => {
+                let key = "boba.vcpkg-copyright";
+                match source_root.as_deref().and_then(|root| copyright(args, root)) {
+                    Some((files, comment)) if !options.contains_key(key) => {
+                        options.insert(
+                            key.into(),
+                            string(serde_json::to_string(&(old_name, files, comment))?),
+                        );
+                    }
+                    _ => import.warn("unsupported vcpkg_install_copyright; expected one static FILE_LIST under the archive source root and an optional literal COMMENT"),
+                }
+            }
             // Layout-only steps the native backend's install already covers.
             "vcpkg_cmake_install"
             | "vcpkg_install_meson"
             | "vcpkg_fixup_pkgconfig"
             | "vcpkg_copy_pdbs"
-            | "vcpkg_install_copyright"
                 if import.upstream && conditions == 0 => {}
             "file"
                 if import.upstream
@@ -551,6 +562,41 @@ pub(crate) fn vcpkg_port(
         backend,
         options,
     })
+}
+
+fn copyright<'a>(args: &'a [String], root: &str) -> Option<(Vec<&'a str>, Option<&'a str>)> {
+    let mut args = args.iter().map(String::as_str).peekable();
+    let prefix = format!("{root}/");
+    let (mut files, mut comment) = (Vec::new(), None);
+    while let Some(arg) = args.next() {
+        match arg {
+            "COMMENT" if comment.is_none() => {
+                let text = args.next()?;
+                if text.contains('$') || matches!(text, "COMMENT" | "FILE_LIST") {
+                    return None;
+                }
+                comment = Some(text);
+            }
+            "FILE_LIST" if files.is_empty() => {
+                while let Some(path) = args.next_if(|arg| !matches!(*arg, "COMMENT" | "FILE_LIST"))
+                {
+                    let path = path.strip_prefix(&prefix)?;
+                    if path == "."
+                        || path.contains(['*', '?', '[', ']', '$', ';'])
+                        || boba_core::SourceId::path(path).is_err()
+                    {
+                        return None;
+                    }
+                    files.push(path);
+                }
+                if files.is_empty() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    (!files.is_empty()).then_some((files, comment))
 }
 
 fn cmake_args(raw: &str, split_options: bool) -> Vec<String> {
@@ -790,6 +836,48 @@ vcpkg_cmake_configure(OPTIONS -DA=ON;-DB=OFF -DC=left\;right "-DBACKENDS=cpu;gpu
             "{root}\nvcpkg_cmake_configure(SOURCE_PATH \"${{SRC}}\")"
         ));
         assert!(warnings.iter().all(|w| !w.contains("SOURCE_PATH")));
+    }
+
+    #[test]
+    fn translates_static_vcpkg_copyright() {
+        let root =
+            "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO test/project REF v1 SHA512 @SHA@)";
+        let (port, warnings) = parse_vcpkg(&format!(
+            r#"{root}
+vcpkg_install_copyright(COMMENT "License notes" FILE_LIST "${{SOURCE_PATH}}/LICENSE" "${{SOURCE_PATH}}/docs/Third Party.txt")"#
+        ));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let port = port.unwrap();
+        let option: serde_json::Value =
+            serde_json::from_str(port.options["boba.vcpkg-copyright"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            option,
+            serde_json::json!(["demo", ["LICENSE", "docs/Third Party.txt"], "License notes"])
+        );
+    }
+
+    #[test]
+    fn warns_about_unsupported_vcpkg_copyright_arguments() {
+        for args in [
+            "FILE_LIST",
+            "FILE_LIST ${SOURCE_PATH}/*.txt",
+            "FILE_LIST ${SOURCE_PATH}/license[ab]",
+            "FILE_LIST ${SOURCE_PATH}/$<CONFIG>",
+            "FILE_LIST ${SOURCE_PATH}/../LICENSE",
+            "FILE_LIST ${CURRENT_PORT_DIR}/LICENSE",
+            "FILE_LIST ${SOURCE_PATH}/LICENSE COMMENT ${COPYRIGHT}",
+        ] {
+            let (port, warnings) = parse_vcpkg(&format!(
+                "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO test/project REF v1 SHA512 @SHA@)\nvcpkg_install_copyright({args})"
+            ));
+            assert!(!port.unwrap().options.contains_key("boba.vcpkg-copyright"));
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains("unsupported vcpkg_install_copyright")),
+                "{args}: {warnings:?}"
+            );
+        }
     }
 
     #[test]

@@ -1917,6 +1917,8 @@ fn vcpkg_port_installs_from_an_install_created_lock() {
         ),
         ("demo-1.0.0/demo.c", "int demo(void) { return 42; }\n"),
         ("demo-1.0.0/demo.h", "int demo(void);\n"),
+        ("demo-1.0.0/LICENSE", "Demo license"),
+        ("demo-1.0.0/docs/COPYING", "Third-party license"),
     ] {
         let mut header = tar::Header::new_gnu();
         header.set_size(contents.len() as u64);
@@ -1939,7 +1941,7 @@ fn vcpkg_port_installs_from_an_install_created_lock() {
     write(
         "ports/ports/demo/portfile.cmake",
         format!(
-            "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO owner/demo REF v1.0.0 SHA512 {sha512})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\n"
+            "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO owner/demo REF v1.0.0 SHA512 {sha512})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\nvcpkg_install_copyright(FILE_LIST \"${{SOURCE_PATH}}/LICENSE\" \"${{SOURCE_PATH}}/docs/COPYING\" COMMENT \"License notices\")\n"
         )
         .as_bytes(),
     );
@@ -1982,6 +1984,10 @@ index = "ports"
         "{installed}"
     );
     assert!(prefix.join("include/demo.h").is_file());
+    assert_eq!(
+        fs::read_to_string(prefix.join("share/demo/copyright")).unwrap(),
+        "License notices\n\nLICENSE:\n\nDemo license\n\nCOPYING:\n\nThird-party license\n\n"
+    );
     let lock =
         boba_lockfile::Lockfile::from_str(&fs::read_to_string(root.join("boba.lock")).unwrap())
             .unwrap();

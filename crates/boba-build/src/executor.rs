@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -100,11 +100,84 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
         backend.configure(&context)?;
         backend.build(&context)?;
         backend.install(&context)?;
+        if let Some(option) = context.options.get("boba.vcpkg-copyright") {
+            install_copyright(&context.source_dir, &context.install_dir, option)?;
+        }
         let mut manifest = ArtifactManifest::capture(ctx.cache.cas, &context.install_dir)?;
         manifest.non_hermetic = non_hermetic;
         ctx.cache.store(&unit.key, &manifest)?;
         ctx.cache.record_abi(&unit.key_input, ctx.abi)?;
     }
+    Ok(())
+}
+
+fn install_copyright(source: &Path, install: &Path, option: &str) -> Result<(), Error> {
+    let invalid = |message: &str| Error::Recipe(format!("vcpkg copyright: {message}"));
+    let (port, files, comment): (String, Vec<String>, Option<String>) =
+        serde_json::from_str(option).map_err(|err| invalid(&err.to_string()))?;
+    boba_cache::validate_path(&port).map_err(|err| invalid(&err.to_string()))?;
+    if port.contains('/') || files.is_empty() {
+        return Err(invalid("expected a single port name and at least one file"));
+    }
+    let root = source.canonicalize()?;
+    let mut output = Vec::new();
+    let comment = comment.filter(|text| !text.is_empty());
+    if let Some(comment) = &comment {
+        writeln!(output, "{comment}\n")?;
+    }
+    for path in &files {
+        boba_cache::validate_path(path).map_err(|err| invalid(&err.to_string()))?;
+        let input = root.join(path).canonicalize()?;
+        if !input.starts_with(&root) || !input.is_file() {
+            return Err(invalid(&format!("expected an archive file: {path}")));
+        }
+        let bytes = fs::read(input)?;
+        if files.len() > 1 {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            writeln!(output, "{name}:\n")?;
+        }
+        if files.len() == 1 && comment.is_none() {
+            output.extend(bytes);
+        } else {
+            for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+                if let Some(line) = line.strip_suffix(b"\r\n") {
+                    output.extend_from_slice(line);
+                    output.push(b'\n');
+                } else {
+                    output.extend_from_slice(line);
+                }
+            }
+        }
+        if files.len() > 1 {
+            output.extend_from_slice(b"\n\n");
+        }
+    }
+    let mut dest = install.to_path_buf();
+    if !fs::symlink_metadata(&dest)?.is_dir() {
+        return Err(invalid(&format!(
+            "expected an install directory: {}",
+            dest.display()
+        )));
+    }
+    for part in ["share", &port] {
+        dest.push(part);
+        match fs::create_dir(&dest) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                if !fs::symlink_metadata(&dest)?.is_dir() {
+                    return Err(invalid(&format!(
+                        "expected an install directory: {}",
+                        dest.display()
+                    )));
+                }
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    let mut file = tempfile::NamedTempFile::new_in(&dest)?;
+    file.write_all(&output)?;
+    file.persist(dest.join("copyright"))
+        .map_err(|err| err.error)?;
     Ok(())
 }
 
@@ -159,6 +232,67 @@ mod tests {
     use boba_core::{SourceId, Version};
 
     use super::*;
+
+    #[test]
+    fn installs_vcpkg_copyright_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("src");
+        let install = temp.path().join("install");
+        fs::create_dir_all(source.join("docs")).unwrap();
+        fs::create_dir(&install).unwrap();
+        fs::write(source.join("LICENSE"), b"first\r\n").unwrap();
+        fs::write(source.join("docs/COPYING"), b"second").unwrap();
+        let output = install.join("share/demo/copyright");
+        for (files, comment, expected) in [
+            (&["LICENSE"][..], None, "first\r\n"),
+            (&["LICENSE"][..], Some("Notes"), "Notes\n\nfirst\n"),
+            (
+                &["LICENSE", "docs/COPYING"][..],
+                Some("Notes"),
+                "Notes\n\nLICENSE:\n\nfirst\n\n\nCOPYING:\n\nsecond\n\n",
+            ),
+        ] {
+            let option = serde_json::to_string(&("demo", files, comment)).unwrap();
+            install_copyright(&source, &install, &option).unwrap();
+            assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_vcpkg_copyright_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        for (port, files) in [
+            ("demo", &[][..]),
+            ("../outside", &["LICENSE"][..]),
+            ("demo", &["../LICENSE"][..]),
+            ("demo", &["missing"][..]),
+        ] {
+            let option = serde_json::to_string(&(port, files, None::<&str>)).unwrap();
+            assert!(install_copyright(temp.path(), temp.path(), &option).is_err());
+            assert!(!temp.path().join("share").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_vcpkg_copyright_symlink_escapes() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("src");
+        let install = temp.path().join("install");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&install).unwrap();
+        let external = temp.path().join("external");
+        fs::write(&external, "private").unwrap();
+        let license = source.join("LICENSE");
+        std::os::unix::fs::symlink(&external, &license).unwrap();
+        let option = r#"["demo",["LICENSE"],null]"#;
+        assert!(install_copyright(&source, &install, option).is_err());
+        fs::remove_file(&license).unwrap();
+        fs::write(&license, "public").unwrap();
+        std::os::unix::fs::symlink(temp.path(), install.join("share")).unwrap();
+        assert!(install_copyright(&source, &install, option).is_err());
+        assert!(!temp.path().join("demo").exists());
+    }
 
     #[test]
     fn copies_verified_dependency_files_and_reuses_the_prefix() {
