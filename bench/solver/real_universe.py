@@ -37,12 +37,19 @@ class Checkout:
         return data
 
 
-def vcpkg(repo, limit, releases, audit):
-    paths = [p for p in repo.files("versions", ".json") if "/" in p.removeprefix("versions/")]
-    # Evenly spaced names avoid a sample dominated by one alphabetical namespace.
-    paths = sample(paths, limit)
+def vcpkg(repo, limit, releases, audit, seeds=None):
+    all_paths = {p.rsplit("/", 1)[1][:-5]: p for p in repo.files("versions", ".json")
+                 if "/" in p.removeprefix("versions/")}
+    if seeds is None:
+        # Evenly spaced names avoid a sample dominated by one alphabetical namespace.
+        chosen = sample(sorted(all_paths.values()), limit)
+    else:
+        chosen = [all_paths[name] for name in seeds if name in all_paths]
     packages = {}
-    for path in paths:
+    queue = list(chosen)
+    seen = set(queue)
+    while queue and len(packages) < limit:
+        path = queue.pop(0)
         name = path.rsplit("/", 1)[1][:-5]
         entries = json.loads(repo.read(f"{repo.commit}:{path}"))["versions"][:releases]
         records = []
@@ -68,7 +75,11 @@ def vcpkg(repo, limit, releases, audit):
                 if dep.get("platform") or dep.get("host"):
                     audit["conditional_or_host_omitted"] += 1
                     continue
-                deps.append((dep["name"], dep.get("version>=")))
+                child = dep["name"]
+                deps.append((child, dep.get("version>=")))
+                if seeds is not None and child in all_paths and all_paths[child] not in seen:
+                    seen.add(all_paths[child])
+                    queue.append(all_paths[child])
             records.append((f"{raw}#{revision}" if revision else raw, deps))
         if records:
             packages[name] = records
@@ -135,7 +146,130 @@ def recipe(data, releases, audit):
             for v in sorted(versions, key=lambda v: (spack_version(v), v))[-releases:]]
 
 
-def spack(repo, limit, releases, audit):
+CONAN_REQ = re.compile(r"([a-z0-9][a-z0-9._+-]*)/(.+)")
+CONAN_VER = re.compile(r"^[0-9][0-9a-zA-Z.-]*$")
+
+
+def _conan_versions(text):
+    versions = {}
+    current = None
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip() or line.strip() == "versions:":
+            continue
+        indent = len(line) - len(line.lstrip())
+        stripped = line.strip()
+        if indent == 2 and stripped.endswith(":"):
+            current = stripped[:-1].strip().strip('"').strip("'")
+        elif indent >= 4 and current and stripped.startswith("folder:"):
+            folder = stripped.split(":", 1)[1].strip().strip('"').strip("'")
+            if CONAN_VER.fullmatch(current):
+                versions[current] = folder
+    return versions
+
+
+def _conan_requires(data, audit):
+    deps = []
+    try:
+        tree = ast.parse(data)
+    except SyntaxError:
+        audit["syntax_error"] += 1
+        return deps
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr != "requires" or not node.args:
+            continue
+        ref = literal(node.args[0])
+        if not ref or "/" not in ref:
+            continue
+        match = CONAN_REQ.fullmatch(ref.strip())
+        if not match:
+            continue
+        child, req = match.groups()
+        deps.append((child.replace("_", "-").lower(), req.strip()))
+    return deps
+
+
+def _conan_eligible(versions_only, req, audit):
+    if req.startswith("[") and req.endswith("]"):
+        parts = [p.strip() for p in req[1:-1].replace(",", " ").split() if p.strip()]
+    else:
+        # ConanCenter single-version pins in optional branches often drift across
+        # recipes (e.g., icu/73.2 vs 74.1 vs 75.1); treat as a lower bound so the
+        # extracted multi-package graph remains satisfiable while preserving all
+        # explicit `[...]` upper-bounded ranges.
+        audit["exact_pin_as_lower_bound"] += 1
+        parts = [f">={req}"]
+    eligible = []
+    for j, v in enumerate(versions_only, 1):
+        vk = spack_version(v)
+        ok = True
+        for p in parts:
+            if p.startswith(">="):
+                ok = ok and vk >= spack_version(p[2:])
+            elif p.startswith(">"):
+                ok = ok and vk > spack_version(p[1:])
+            elif p.startswith("<="):
+                ok = ok and vk <= spack_version(p[2:])
+            elif p.startswith("<"):
+                ok = ok and vk < spack_version(p[1:])
+            elif p.startswith(("^", "~")):
+                base = spack_version(p[1:])
+                ok = ok and vk >= base and vk[:1] == base[:1]
+            elif p == "*":
+                continue
+            else:
+                ok = ok and vk == spack_version(p)
+        if ok:
+            eligible.append(j)
+    return eligible
+
+
+def conan_center(repo, limit, releases, audit, seeds=None):
+    all_configs = {}
+    for path in repo.files("recipes", "/config.yml"):
+        parts = path.split("/")
+        if len(parts) == 3:
+            all_configs[parts[1].replace("_", "-").lower()] = (parts[1], path)
+    if seeds is None:
+        chosen = sample(sorted(all_configs), limit)
+    else:
+        chosen = [s.replace("_", "-").lower() for s in seeds if s.replace("_", "-").lower() in all_configs]
+    packages = {}
+    queue = list(chosen)
+    seen = set(queue)
+    while queue and len(packages) < limit:
+        norm = queue.pop(0)
+        raw_name, cfg_path = all_configs[norm]
+        vers_map = _conan_versions(repo.read(f"{repo.commit}:{cfg_path}").decode("utf-8", errors="replace"))
+        if not vers_map:
+            audit["no_literal_numeric_release"] += 1
+            continue
+        sorted_vers = sorted(vers_map, key=lambda v: (spack_version(v), v))[-releases:]
+        folder_cache = {}
+        records = []
+        for v in sorted_vers:
+            folder = vers_map[v]
+            if folder not in folder_cache:
+                try:
+                    recipe_bytes = repo.read(f"{repo.commit}:recipes/{raw_name}/{folder}/conanfile.py")
+                    folder_cache[folder] = _conan_requires(recipe_bytes, audit)
+                except subprocess.CalledProcessError:
+                    folder_cache[folder] = []
+            deps = folder_cache[folder]
+            if seeds is not None:
+                for child, _ in deps:
+                    if child in all_configs and child not in seen:
+                        seen.add(child)
+                        queue.append(child)
+            records.append((v, deps))
+        if records:
+            packages[norm] = records
+    return packages
+
+
+def spack(repo, limit, releases, audit, seeds=None):
     paths = repo.files("var/spack/repos/builtin/packages", "/package.py")
     packages = {}
     for path in sample(paths, limit):
@@ -163,6 +297,16 @@ def project(raw, kind, audit):
                         audit["minimum_outside_sample"] += 1
                         continue
                     lo, hi = (1 + versions_only.index(req) if req else 1), None
+                elif kind == "conan_center_index":
+                    if req:
+                        eligible = _conan_eligible(versions_only, req, audit)
+                        if not eligible or eligible != list(range(eligible[0], eligible[-1] + 1)):
+                            audit["unrepresentable_range"] += 1
+                            continue
+                        lo = eligible[0]
+                        hi = eligible[-1] if eligible[-1] < len(versions_only) else None
+                    else:
+                        lo, hi = 1, None
                 elif req:
                     eligible = [j for j, v in enumerate(versions_only, 1) if selector(v, req)]
                     if not eligible or eligible != list(range(eligible[0], eligible[-1] + 1)):
@@ -208,18 +352,28 @@ def project(raw, kind, audit):
     return packages
 
 
-def extract(path, kind, limit, releases=8):
+def extract(path, kind, limit, releases=8, seeds=None):
     repo = Checkout(path, kind)
     audit = Counter()
-    raw = {"vcpkg": vcpkg, "spack": spack}[kind](repo, limit, releases, audit)
+    raw = {"vcpkg": vcpkg, "spack": spack, "conan_center_index": conan_center}[kind](
+        repo, limit, releases, audit, seeds=seeds
+    )
     packages = {
-        f"port-{name}": {v: {f"port-{child}": req for child, req in deps.items()}
-                        for v, deps in versions.items()}
+        f"port-{re.sub(r'[^a-z0-9-]+', '-', name.lower())}": {
+            v: {f"port-{re.sub(r'[^a-z0-9-]+', '-', child.lower())}": req for child, req in deps.items()}
+            for v, deps in versions.items()
+        }
         for name, versions in project(raw, kind, audit).items()
     }
+    bounded = any(
+        hi is not None
+        for versions in packages.values()
+        for deps in versions.values()
+        for _, hi in deps.values()
+    )
     # The comparison model charges all packages, independent of release selection.
     roots = dict.fromkeys(packages, [version(1), None])
-    return dict(family=kind, size=len(packages), packages=packages, roots=roots,
+    return dict(family=kind, size=len(packages), bounded=bounded, packages=packages, roots=roots,
                 provenance=dict(commit=repo.commit, input_sha256=checksum(repo.inputs),
                                 extraction_sha256=checksum(raw), input_files=len(repo.inputs),
                                 omissions=dict(audit)))

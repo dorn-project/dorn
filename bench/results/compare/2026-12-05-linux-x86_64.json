@@ -1304,5 +1304,482 @@
         ]
       }
     ]
+  },
+  "ecosystem": {
+    "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.35",
+    "python": "3.12.16",
+    "pins": {
+      "tools": {
+        "conan": "2.17.1",
+        "python": "3.12.16",
+        "blake3": "1.0.8",
+        "clingo": "5.7.1",
+        "ortools": "9.12.4544",
+        "python_sat": "1.8.dev24",
+        "exact": "2.2.1",
+        "z3_solver": "4.15.4.0",
+        "resolvo": "0.12.2"
+      },
+      "vcpkg": {
+        "tag": "2025.04.09",
+        "commit": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+        "tool": "2025-04-07-b8b513ba8778c918cff49c3e837aae5999d5d2aa"
+      },
+      "spack": {
+        "tag": "v0.23.1",
+        "commit": "2bfcc69fa870d3c6919be87593f22647981b648a"
+      },
+      "conan_center_index": {
+        "commit": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
+      },
+      "baseline": {
+        "dorn_commit": "2a27764074109e8ae296362e3e4b9eb6c9203f1e8ae6cd638df226238ffff1ce",
+        "seed": 20261204
+      },
+      "libraries": {
+        "zlib": {
+          "version": "1.3.1",
+          "url": "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
+          "sha256": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+        },
+        "fmt": {
+          "version": "11.0.2",
+          "url": "https://github.com/fmtlib/fmt/releases/download/11.0.2/fmt-11.0.2.zip",
+          "sha256": "40fc58bebcf38c759e11a7bd8fdc163507d2423ef5058bba7f26280c5b9c5465"
+        },
+        "lz4": {
+          "version": "1.10.0",
+          "url": "https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz",
+          "sha256": "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b"
+        }
+      }
+    },
+    "actual_tools": {
+      "cpus": 8,
+      "dorn": "dorn 0.1.0",
+      "conan": "Conan version 2.17.1",
+      "vcpkg": "vcpkg package management program version 2025-04-07-b8b513ba8778c918cff49c3e837aae5999d5d2aa",
+      "spack": "0.23.1 (2bfcc69fa870d3c6919be87593f22647981b648a)",
+      "cmake": "cmake version 4.5.1",
+      "ninja": "1.13.2.git.kitware.jobserver-pipe-1",
+      "cc": "cc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "c++": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "vcpkg_checkout": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+      "spack_checkout": "2bfcc69fa870d3c6919be87593f22647981b648a",
+      "cci_checkout": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
+    },
+    "repeat": 5,
+    "jobs": 8,
+    "entries": [
+      {
+        "workload": "vcpkg (40 pkgs, lower-only)",
+        "tool": "dorn",
+        "provenance": {
+          "commit": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+          "input_sha256": "b96f9bcbb99d098ae171f2987411db557e5934f856d10c32bd12b7978e032351",
+          "extraction_sha256": "53983b5af98a4c13b89c4e7a84f98b755f28c7b17281b2234df51f2d6a877242",
+          "input_files": 80,
+          "omissions": {
+            "missing_historical_tree": 273,
+            "optional_features_omitted": 107,
+            "conditional_or_host_omitted": 64,
+            "minimum_outside_sample": 1,
+            "outside_sample_or_virtual": 32
+          }
+        },
+        "samples": [
+          {
+            "seconds": 0.007265461999850231,
+            "peak_rss_bytes": 10485760,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.0073378139995838865,
+            "peak_rss_bytes": 10485760,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.0070567440002378135,
+            "peak_rss_bytes": 10878976,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.006664930999704666,
+            "peak_rss_bytes": 10616832,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.006608256000163237,
+            "peak_rss_bytes": 10747904,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          }
+        ]
+      },
+      {
+        "workload": "vcpkg (40 pkgs, lower-only)",
+        "tool": "conan",
+        "provenance": {
+          "commit": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+          "input_sha256": "b96f9bcbb99d098ae171f2987411db557e5934f856d10c32bd12b7978e032351",
+          "extraction_sha256": "53983b5af98a4c13b89c4e7a84f98b755f28c7b17281b2234df51f2d6a877242",
+          "input_files": 80,
+          "omissions": {
+            "missing_historical_tree": 273,
+            "optional_features_omitted": 107,
+            "conditional_or_host_omitted": 64,
+            "minimum_outside_sample": 1,
+            "outside_sample_or_virtual": 32
+          }
+        },
+        "samples": [
+          {
+            "seconds": 0.44859507199998916,
+            "peak_rss_bytes": 47398912,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.43540627699985635,
+            "peak_rss_bytes": 46968832,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.373926105999999,
+            "peak_rss_bytes": 47235072,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.4004732579996926,
+            "peak_rss_bytes": 47366144,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.5239962750001723,
+            "peak_rss_bytes": 47108096,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          }
+        ]
+      },
+      {
+        "workload": "vcpkg (40 pkgs, lower-only)",
+        "tool": "vcpkg",
+        "provenance": {
+          "commit": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+          "input_sha256": "b96f9bcbb99d098ae171f2987411db557e5934f856d10c32bd12b7978e032351",
+          "extraction_sha256": "53983b5af98a4c13b89c4e7a84f98b755f28c7b17281b2234df51f2d6a877242",
+          "input_files": 80,
+          "omissions": {
+            "missing_historical_tree": 273,
+            "optional_features_omitted": 107,
+            "conditional_or_host_omitted": 64,
+            "minimum_outside_sample": 1,
+            "outside_sample_or_virtual": 32
+          }
+        },
+        "samples": [
+          {
+            "seconds": 7.8835160959997665,
+            "peak_rss_bytes": 22355968,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 7.072073457999977,
+            "peak_rss_bytes": 22355968,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 6.955095377999896,
+            "peak_rss_bytes": 22360064,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 7.112620889000027,
+            "peak_rss_bytes": 22360064,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 7.016064790999735,
+            "peak_rss_bytes": 22360064,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {}
+          }
+        ]
+      },
+      {
+        "workload": "vcpkg (40 pkgs, lower-only)",
+        "tool": "spack",
+        "provenance": {
+          "commit": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+          "input_sha256": "b96f9bcbb99d098ae171f2987411db557e5934f856d10c32bd12b7978e032351",
+          "extraction_sha256": "53983b5af98a4c13b89c4e7a84f98b755f28c7b17281b2234df51f2d6a877242",
+          "input_files": 80,
+          "omissions": {
+            "missing_historical_tree": 273,
+            "optional_features_omitted": 107,
+            "conditional_or_host_omitted": 64,
+            "minimum_outside_sample": 1,
+            "outside_sample_or_virtual": 32
+          }
+        },
+        "samples": [
+          {
+            "seconds": 16.04176675100007,
+            "peak_rss_bytes": 870293504,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 15.990287795000313,
+            "peak_rss_bytes": 870379520,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 15.68616360399983,
+            "peak_rss_bytes": 870133760,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 15.853493636000167,
+            "peak_rss_bytes": 870477824,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 16.43075008599999,
+            "peak_rss_bytes": 870191104,
+            "packages": 40,
+            "version_distance": 0,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          }
+        ]
+      },
+      {
+        "workload": "conan_center_index (40 pkgs, bounded)",
+        "tool": "dorn",
+        "provenance": {
+          "commit": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9",
+          "input_sha256": "441d11dc7fb1a2542f846647166debe6f752d9b6101570211ff28d4eba7f1efb",
+          "extraction_sha256": "a1deb750993e783b75322038f866d5ae91bd9571c1a335db0b2a093069f9d120",
+          "input_files": 84,
+          "omissions": {
+            "exact_pin_as_lower_bound": 146,
+            "outside_sample_or_virtual": 140,
+            "empty_intersection_omitted": 8
+          }
+        },
+        "samples": [
+          {
+            "seconds": 0.02046873900007995,
+            "peak_rss_bytes": 11927552,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.011442810000062309,
+            "peak_rss_bytes": 11796480,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.011528877000273496,
+            "peak_rss_bytes": 11534336,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.027490112999657867,
+            "peak_rss_bytes": 11272192,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.011017595999874175,
+            "peak_rss_bytes": 11796480,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {}
+          }
+        ]
+      },
+      {
+        "workload": "conan_center_index (40 pkgs, bounded)",
+        "tool": "conan",
+        "provenance": {
+          "commit": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9",
+          "input_sha256": "441d11dc7fb1a2542f846647166debe6f752d9b6101570211ff28d4eba7f1efb",
+          "extraction_sha256": "a1deb750993e783b75322038f866d5ae91bd9571c1a335db0b2a093069f9d120",
+          "input_files": 84,
+          "omissions": {
+            "exact_pin_as_lower_bound": 146,
+            "outside_sample_or_virtual": 140,
+            "empty_intersection_omitted": 8
+          }
+        },
+        "samples": [
+          {
+            "seconds": 0.5196979669999564,
+            "peak_rss_bytes": 47230976,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between port-abseil/[>=2.0.0 <=3.0.0] and port-abseil/6.0.0 in the graph."
+          },
+          {
+            "seconds": 0.42656743800034747,
+            "peak_rss_bytes": 47366144,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between port-abseil/[>=2.0.0 <=3.0.0] and port-abseil/6.0.0 in the graph."
+          },
+          {
+            "seconds": 0.479528597999888,
+            "peak_rss_bytes": 47235072,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between port-abseil/[>=2.0.0 <=3.0.0] and port-abseil/6.0.0 in the graph."
+          },
+          {
+            "seconds": 0.423063467999782,
+            "peak_rss_bytes": 47235072,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between port-abseil/[>=2.0.0 <=3.0.0] and port-abseil/6.0.0 in the graph."
+          },
+          {
+            "seconds": 0.45507122599974537,
+            "peak_rss_bytes": 47366144,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between port-abseil/[>=2.0.0 <=3.0.0] and port-abseil/6.0.0 in the graph."
+          }
+        ],
+        "status": "rejected satisfiable graph: version conflict"
+      },
+      {
+        "workload": "conan_center_index (40 pkgs, bounded)",
+        "tool": "vcpkg",
+        "provenance": {
+          "commit": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9",
+          "input_sha256": "441d11dc7fb1a2542f846647166debe6f752d9b6101570211ff28d4eba7f1efb",
+          "extraction_sha256": "a1deb750993e783b75322038f866d5ae91bd9571c1a335db0b2a093069f9d120",
+          "input_files": 84,
+          "omissions": {
+            "exact_pin_as_lower_bound": 146,
+            "outside_sample_or_virtual": 140,
+            "empty_intersection_omitted": 8
+          }
+        },
+        "status": "skipped: no dependency upper bounds"
+      },
+      {
+        "workload": "conan_center_index (40 pkgs, bounded)",
+        "tool": "spack",
+        "provenance": {
+          "commit": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9",
+          "input_sha256": "441d11dc7fb1a2542f846647166debe6f752d9b6101570211ff28d4eba7f1efb",
+          "extraction_sha256": "a1deb750993e783b75322038f866d5ae91bd9571c1a335db0b2a093069f9d120",
+          "input_files": 84,
+          "omissions": {
+            "exact_pin_as_lower_bound": 146,
+            "outside_sample_or_virtual": 140,
+            "empty_intersection_omitted": 8
+          }
+        },
+        "samples": [
+          {
+            "seconds": 20.422477042000537,
+            "peak_rss_bytes": 909946880,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 20.88578238699938,
+            "peak_rss_bytes": 910000128,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 21.25264327699915,
+            "peak_rss_bytes": 909897728,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 19.313864902000205,
+            "peak_rss_bytes": 910098432,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 22.710666525000306,
+            "peak_rss_bytes": 910065664,
+            "packages": 40,
+            "version_distance": 5,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          }
+        ]
+      }
+    ]
   }
 }
