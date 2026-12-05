@@ -4,6 +4,11 @@ See the [setup and portfolio rerun](2026-12-05-linux-x86_64-solver-setup.md)
 for the subsequent same-budget comparison; the historical results below
 are unchanged.
 
+The historical `warm` re-lock rows include two PubGrub solves and planner
+selection to prepare a fallback before the warm search. The current benchmark
+tries the same Resolvo fallback as other optimization modes first; the prior-lock
+seed used by the warm search is unchanged.
+
 See the [LP-guided follow-up](2026-12-05-linux-x86_64-solver-lp.md) for the
 1, 5 and 30 s comparison with blocker hybrid, auto, Clingo and RC2.
 

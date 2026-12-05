@@ -297,7 +297,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         )?,
         "pubgrub" | "lns" | "hybrid" | "auto" | "auto-guided" | "core" | "warm" | "lp" => {
             let baseline = Instant::now();
-            let seed = if matches!(mode.as_str(), "hybrid" | "auto" | "auto-guided") {
+            let optimize = !matches!(mode.as_str(), "pubgrub" | "lns");
+            let seed = if optimize {
                 lns::fallback_seed(&request, &registries).ok()
             } else {
                 None
@@ -362,10 +363,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Some(seed) => seed.clone(),
                 None => pubgrub_baseline()?,
             };
-            if matches!(
-                mode.as_str(),
-                "hybrid" | "auto" | "auto-guided" | "core" | "warm" | "lp"
-            ) {
+            if optimize {
                 let seconds = args.next().ok_or("expected optimization budget")?.parse()?;
                 println!("fallback {}", serde_json::to_string(&lock.to_string()?)?);
                 io::stdout().flush()?;
@@ -458,7 +456,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 } else if matches!(mode.as_str(), "core" | "warm") {
                     let seed: Result<Lockfile, Box<dyn Error>> = (|| {
                         if mode != "warm" {
-                            return Ok(ResolvoSolver.solve(&request, &registries)?);
+                            return Ok(lock.clone());
                         }
                         let previous = Lockfile::from_str(&fs::read_to_string("previous.lock")?)?;
                         request.policy = VersionPolicy::PreferLocked;

@@ -6,6 +6,11 @@ three repeats per cell. All graph and cost hashes match the
 [raw results](2026-12-05-linux-x86_64-solver-lp.json) include every objective,
 timing, peak RSS, proof flag, fallback reason and available bound.
 
+The historical `core` and `lp` rows prepared a PubGrub fallback (two solves
+and planner selection) instead of trying the same Resolvo fallback as `auto`.
+Their reported setup costs, fallback locks and deadline outcomes are not
+directly comparable with results from the corrected runner.
+
 The `lp` mode charges fallback preparation, LP construction and solving,
 dual certification, seed repair and any neighborhood search to the same
 process-wall deadline. Resolvo prefers the largest-positive LP weight per
