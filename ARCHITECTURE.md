@@ -1,13 +1,13 @@
-# Boba architecture
+# Dorn architecture
 
 ## 1. Goals and non-goals
 
-Boba is a Rust package manager for C and C++. Windows, Linux, and macOS are first-class
+Dorn is a Rust package manager for C and C++. Windows, Linux, and macOS are first-class
 targets on x86-64 and ARM64. The goal is reproducible resolution and ABI-aware, binary-first
 installation with a source-build fallback. The pipeline supports local and sparse
 registries, local and signed remote binary caches, and staged installation.
 
-Boba orchestrates existing build systems; it is not a build system, IDE integration, or
+Dorn orchestrates existing build systems; it is not a build system, IDE integration, or
 package hosting service. Cross-compilation is not a requirement for native
 end-to-end operation.
 
@@ -19,7 +19,7 @@ License: MIT OR Apache-2.0.
 | --- | --- | --- |
 | [Cargo](https://doc.rust-lang.org/cargo/reference/) | Declarative manifests, lockfiles, workspaces, and a sparse index. | Rust-specific build conventions or a required central registry. |
 | [Conan 2](https://docs.conan.io/2/reference/binary_model/package_id.html) | Use `package_id` and settings as precedent for explicit ABI identity. | Python-scripted recipes as the default. |
-| [vcpkg](https://learn.microsoft.com/en-us/vcpkg/reference/binarycaching) | ABI hashes for binary caching; triplets inform Boba's `Target`. | A ports tree coupled to the tool repository. |
+| [vcpkg](https://learn.microsoft.com/en-us/vcpkg/reference/binarycaching) | ABI hashes for binary caching; triplets inform Dorn's `Target`. | A ports tree coupled to the tool repository. |
 | [Nix](https://nix.dev/manual/nix/latest/store/) / [Guix](https://guix.gnu.org/manual/en/html_node/The-Store.html) | Content addressing and explicit, hermetic inputs. | Requiring a whole-system store or accepting a platform model that leaves native Windows out. |
 | [Spack](https://spack.io/) | Its compiler/variant concretizer informs adding ABI dimensions to resolution later. | Solving the full compiler and variant space in the first resolver. |
 | [Bazel](https://bazel.build/remote/caching) / [Buck2](https://buck2.build/docs/users/remote_execution/) | Separate the CAS from the action cache; consider remote execution later. | Requiring a remote executor or an action-graph build language. |
@@ -40,7 +40,7 @@ destination is a successful repeat put; no rename-over-existing is required on W
 Publication is atomic for object bytes, not a guarantee of crash durability. Fetches must
 verify the expected digest before publication, and new objects are marked read-only after
 publication. Reads verify content; existence checks and repeat puts do not. Only
-`boba-cas` writes under its root; Windows GC clears read-only before deletion.
+`dorn-cas` writes under its root; Windows GC clears read-only before deletion.
 
 ### ADR-2 — Accepted: explicit ABI fingerprints
 
@@ -58,14 +58,14 @@ Minimum glibc compatibility is deferred.
 ### ADR-3 — Accepted: dependency-aware build keys
 
 **Decision:** `BuildKey::compute` hashes the full package ID, source checksum, ABI fingerprint,
-ordered options, and sorted dependency keys in the `buildkey-v2` encoding.
+ordered options, and sorted dependency keys in the `buildkey-v3` encoding.
 **Rationale:** The Merkle-style dependency keys propagate a changed input to its dependents.
 **Consequences:** Keys are computed dependency-first and ignore dependency enumeration order.
 Source IDs are encoded in canonical text, including portable relative paths for local sources.
 The greedy planner encodes the selected profile as `profile` and namespaces user option
 keys with `option.` in its build-key inputs, so user options cannot shadow the profile.
 MSVC and clang-cl builds key the selected VC tools and Windows SDK versions through
-the reserved `boba.msvc-toolset` build option, without including installation paths.
+the reserved `dorn.msvc-toolset` build option, without including installation paths.
 Darwin build backends record an argument revision in the keyed options so artifacts
 from older backend defaults are cache misses without changing the key encoding.
 For SDK-backed Apple toolchains, the selected SDK path and version are also keyed.
@@ -89,9 +89,9 @@ ABI, configuration, compile cost, and cache reuse. Avoid a resolver dependency o
 
 ### ADR-5 — Accepted: build-system adapters
 
-**Decision:** `boba_build::BuildBackend` adapts configure, build, and staged install for
+**Decision:** `dorn_build::BuildBackend` adapts configure, build, and staged install for
 CMake, Meson, Autotools (Unix only), native recipes, and MSBuild (Windows only).
-**Rationale:** C/C++ packages already ship build definitions Boba can invoke.
+**Rationale:** C/C++ packages already ship build definitions Dorn can invoke.
 **Consequences:** Staged output is distinct from installation into a user prefix.
 Registry metadata selects the backend and participates in the build key.
 Autotools runs the archive's `configure` with `sh` from a separate build directory,
@@ -131,7 +131,7 @@ unimplemented commands, which report `error: <command> is not implemented yet` t
 
 ### ADR-9 — Accepted: crate-per-subsystem DAG
 
-**Decision:** Keep shared identities in `boba-core`, put policy in its owning crate, and
+**Decision:** Keep shared identities in `dorn-core`, put policy in its owning crate, and
 compose subsystems in the CLI.
 **Rationale:** Agents can implement subsystems in parallel against named boundaries.
 **Consequences:** No reverse edges to the CLI, and no dependency cycles. Changes to shared
@@ -149,7 +149,7 @@ policy (Proposed), not encoded in the name.
 
 ### ADR-11 — Accepted: deterministic target conditions
 
-**Decision:** `boba_core::cfg::CfgExpr` parses Rust-style `cfg(...)` with `all`, `any`,
+**Decision:** `dorn_core::cfg::CfgExpr` parses Rust-style `cfg(...)` with `all`, `any`,
 `not`, and a closed key/value table for target architecture, OS, environment, and family.
 Bare `unix` and `windows` are family shorthands; unknown keys or values are errors.
 **Rationale:** Typo detection and pure evaluation against `Target` keep results independent of the host.
@@ -160,23 +160,23 @@ Bare `unix` and `windows` are family shorthands; unknown keys or values are erro
 **Decision:** One lock covers a set of `targets`. Each edge records a full package identity
 and optional cfg. `Lockfile::graph_for` starts at explicit `[[roots]]` entries, each naming
 a path source and the targets it covers; other path-source entries are not implicit roots.
-A manifest with `[workspace] members = ["a", "b"]` loads each member's `boba.toml`.
+A manifest with `[workspace] members = ["a", "b"]` loads each member's `dorn.toml`.
 The root may also declare its own package, represented by `path+.`. A virtual root
 contains the workspace table and may also set `[cache]`. The CLI uses the workspace manifest when invoked
-from the root or when the selected `boba.toml` is a member of an ancestor workspace.
-Members share the root's `boba.lock`;
+from the root or when the selected `dorn.toml` is a member of an ancestor workspace.
+Members share the root's `dorn.lock`;
 root packages are consumers, not build units. Nested workspaces, inherited manifest
 fields, and member-to-member path dependencies are not included.
 **Rationale:** Share one resolution snapshot across platforms while representing target-specific graphs.
 **Consequences:** Different versions or sources may coexist; an uncovered target requires relocking.
-ABI and toolchain data stay outside the lock. Regenerate v2 locks with `boba lock`;
+ABI and toolchain data stay outside the lock. Regenerate v2 locks with `dorn lock`;
 `--locked` will not rewrite them.
 
 ### ADR-13 — Accepted: registry adapters
 
-**Decision:** `Registry` is the adapter boundary. `RegistryProtocol` distinguishes `Boba`,
+**Decision:** `Registry` is the adapter boundary. `RegistryProtocol` distinguishes `Dorn`,
 `Conan`, `Vcpkg`, and `Other(String)`. Adapters translate upstream metadata into
-`PackageSummary` and supply build information for an existing backend or a `boba-recipe`
+`PackageSummary` and supply build information for an existing backend or a `dorn-recipe`
 recipe. Build metadata lives in registry summaries, not lockfiles.
 **Rationale:** Interoperate without making upstream identity or build conventions global.
 **Consequences:** For vcpkg `version-semver`, compare a foreign key
@@ -188,7 +188,7 @@ revision belongs to the lock's source identity (`registry+conan+<url>#<revision>
 not its version. `conanfile.py` and `portfile.cmake` are imperative build programs,
 not declarative metadata. `ForeignRegistry` serves `conan/<name>` or `vcpkg/<port>`
 from a static metadata tree (directory, `file://`, or HTTPS through the sparse metadata
-cache) using a `ForeignIndex` from `boba-migrate`: `ConanCenter` reads
+cache) using a `ForeignIndex` from `dorn-migrate`: `ConanCenter` reads
 `recipes/<name>/config.yml` and each folder's `conanfile.py`/`conandata.yml` text;
 `VcpkgFilesystem` reads a filesystem registry's `versions/<c>-/<port>.json` and
 `$/`-relative port directories. Summaries use the protocol's source ID, upstream
@@ -206,7 +206,7 @@ static conversion yields an existing backend with no migration warning. Conan
 `def <hook>(self):` signature and may contain only allowlisted statements (plain
 toolchain/deps generation, argument-free `configure()`/`build()`, `rm_safe` option
 pruning, `cmake_layout(self)`, `install()`, license copies, and `rm`/`rmdir` under the
-package folder, which Boba skips); any other statement names its hook in the report.
+package folder, which Dorn skips); any other statement names its hook in the report.
 A vcpkg `vcpkg_cmake_config_fixup` `CONFIG_PATH` must be a `find_package` search path
 whose directory name starts with the port's (or `PACKAGE_NAME`'s) name. Unusable releases include patches, non-SemVer schemes, vcpkg
 `git-tree` entries, conditional or untranslated portfile commands, host dependencies,
@@ -218,14 +218,14 @@ before artifact capture, preserving single-file content or formatting multiple
 files in order with vcpkg's basename headings. Only the newest port revision of each upstream
 version is listed, as `<version>+port.<N>`; the lock pins N, so a new port revision
 is a different version and older revisions are not selectable. Conan recipe revisions
-(`#rrev`) are not derived; the locked archive digest is the only Conan pin. A reviewed overlay is a local Boba registry (for example,
-reviewed `boba migrate --fetch` output renamed to the upstream name) whose
+(`#rrev`) are not derived; the locked archive digest is the only Conan pin. A reviewed overlay is a local Dorn registry (for example,
+reviewed `dorn migrate --fetch` output renamed to the upstream name) whose
 `<protocol>/<name>` versions, such as `conan/fmt` rather than the migrated
 `fmtlib/fmt`, replace upstream versions; summaries keep the foreign source ID and archives come from the
 overlay. A manifest alias with `protocol = "conan"` or `"vcpkg"` selects them: `index`
 (default `url`) is a project-relative directory, `file://` or HTTP(S) metadata location,
-and optional `overlay` is a project-relative local Boba registry; `url` stays the source
-identity. After resolution, `boba lock` calls `package` for each selected foreign release
+and optional `overlay` is a project-relative local Dorn registry; `url` stays the source
+identity. After resolution, `dorn lock` calls `package` for each selected foreign release
 so the lock records its BLAKE3 digest. Executing Conan or vcpkg recipes is deferred.
 
 ### ADR-14 — Accepted: pluggable solvers
@@ -243,7 +243,7 @@ dependency via `dep:<name>`; a requested feature missing from a version rules th
 version out. `cfg(feature = "...")` is deferred; conditions remain target-only.
 Locks record the enabled features per package and target. The planner adds
 `feature.<name> = "ON"` to backend options and build keys. CMake passes
-`-DBOBA_FEATURE_<NAME>=ON` (ASCII uppercase, hyphens become underscores).
+`-DDORN_FEATURE_<NAME>=ON` (ASCII uppercase, hyphens become underscores).
 
 ### ADR-15 — Accepted: planning and joint optimization
 
@@ -288,7 +288,7 @@ for active required dependencies. Each version has a set of build-option
 variants with source compile costs and cached producer ABI profiles. Cache
 entries are scoped to package identity (including version) and exact build
 options. Given a target's consumer ABI, the solver prefers an exact ABI hit
-and uses `boba-abi::AbiProfile::compatible_for_language` for relaxed hits,
+and uses `dorn-abi::AbiProfile::compatible_for_language` for relaxed hits,
 including the planner's C-only convention. The objective is lexicographic:
 total compile cost of misses, count of relaxed ABI hits, then ordinal version
 distance. Because variant choices do not affect dependencies or other costs in
@@ -298,7 +298,7 @@ optimization; equal-scoring variants use sorted option maps as a tie-break.
 version lock. Feature selection, cross-package variant constraints, and
 dependency-key-sensitive cache hits remain outside the exact model.
 
-`boba lock` always uses the adaptive engine. `boba install` uses it when
+`dorn lock` always uses the adaptive engine. `dorn install` uses it when
 there is no lockfile and otherwise consumes the existing lock. Algorithm
 selection and the budget are internal. A fresh one-root, one-target lock uses the feature-free
 Resolvo seed as its fallback and reuses it if hybrid is selected. Resolution
@@ -409,22 +409,22 @@ relaxation, so its locks are also scored afterward.
 
 ### ADR-16 — Accepted: declarative-first recipes
 
-**Decision:** `boba-recipe` v1 parses package and checksummed source/patch metadata,
+**Decision:** `dorn-recipe` v2 parses package and checksummed source/patch metadata,
 libraries, executables, install mappings, and additive cfg overrides. The native
 backend consumes `recipe.toml` at the root of the verified package archive.
 **Rationale:** Packages without a supported build system should not require arbitrary scripts by default.
 **Consequences:** Escape-hatch steps take a program and argv array, not a shell command string.
 Steps run from the source directory with PATH, allowed toolchain variables, and explicitly
-declared step variables. On Linux Boba uses bubblewrap when found on PATH: it isolates the
+declared step variables. On Linux Dorn uses bubblewrap when found on PATH: it isolates the
 network, mounts the source, dependencies, and system toolchain read-only, and gives steps
-writable `BOBA_BUILD_DIR` and `BOBA_INSTALL_DIR`. Temporary files go in the build directory.
+writable `DORN_BUILD_DIR` and `DORN_INSTALL_DIR`. Temporary files go in the build directory.
 Custom tools and SDKs outside the mounted system roots are not generally available; selected
-compiler, linker, and archiver executables are mounted individually. On macOS Boba uses
+compiler, linker, and archiver executables are mounted individually. On macOS Dorn uses
 `/usr/bin/sandbox-exec` with a deny-by-default profile: no network, read-only source,
 dependency and toolchain files, and writable build and install directories. Temporary files
 go in the build directory. Step outputs must be regular files or directories. Without a
 platform sandbox (including on Windows), steps require `--allow-unsandboxed` and print a
-warning. If a sandbox fails, Boba fails the step instead of retrying outside the sandbox.
+warning. If a sandbox fails, Dorn fails the step instead of retrying outside the sandbox.
 This policy covers recipe steps, not upstream build scripts
 or cache hits; `--offline` only restricts registry and remote cache requests. Cache metadata
 marks a recipe with declared steps non-hermetic even if none apply to the selected target.
@@ -435,7 +435,7 @@ already be applied and custom strip counts are not supported.
 ### ADR-17 — Accepted: CAS and installation integrity
 
 **Decision:** Fetches use `LocalCas::put_reader_expect` to verify before publishing.
-Only `boba-cas` writes under the CAS root; new objects are read-only and
+Only `dorn-cas` writes under the CAS root; new objects are read-only and
 `LocalCas::verify` rehashes them without returning their bytes.
 **Rationale:** A bad download or prefix mutation must not corrupt shared content.
 **Consequences:** `choose_strategy` defaults to Reflink or Copy and never selects Hardlink
@@ -447,7 +447,7 @@ The installer hashes the staged file before relocation or publication in either 
 Receipts record installed digests for future verification and to limit uninstall to files
 that still match.
 Windows shared builds stage DLLs in `bin/` and import libraries in `lib/`.
-`boba install` prints the prefix's `bin/` directory to add to PATH when it installs DLLs.
+`dorn install` prints the prefix's `bin/` directory to add to PATH when it installs DLLs.
 MSBuild has no standard install target. The `MsBuildBackend` takes explicit string
 options in its build context:
 
@@ -467,7 +467,7 @@ It invokes the MSVC installation's MSBuild (or finds `MSBuild.exe` on PATH) with
 `OutDir` set to the build's `out/`, `Platform` set to `x64` or `ARM64` from
 the selected target, and `Configuration` set to `Debug` or `Release` from the
 profile. The project must provide that configuration and place the declared
-artifacts in `OutDir`. Boba does not run the built binaries. The backend is
+artifacts in `OutDir`. Dorn does not run the built binaries. The backend is
 available through the build crate; registry-to-CLI dispatch is not yet wired.
 
 ### ADR-18 — Accepted: set ELF RUNPATH at build time
@@ -479,7 +479,7 @@ and executables with `$ORIGIN/../lib` RUNPATH. A project using CMake or Meson ca
 still set per-target paths or override build options. Artifact capture
 parses ELF dynamic metadata and clears the relocation flag only for a RUNPATH made
 entirely of origin-relative entries and no absolute or relative path in DT_NEEDED.
-Using the build system instead of `patchelf` keeps published bytes immutable. Boba
+Using the build system instead of `patchelf` keeps published bytes immutable. Dorn
 does not patch that metadata after capture; other ELF layouts may still need work.
 
 On macOS, backends use `@rpath` install names and loader-relative search paths.
@@ -496,58 +496,58 @@ scaffold dependencies not yet called at runtime.
 
 ```mermaid
 flowchart TD
-    boba-cli --> boba-core & boba-manifest & boba-lockfile & boba-abi & boba-toolchain & boba-cas & boba-registry & boba-resolver & boba-cache & boba-planner & boba-build & boba-install
-    boba-manifest --> boba-core
-    boba-lockfile --> boba-core
-    boba-abi --> boba-core
-    boba-toolchain --> boba-core & boba-abi
-    boba-cas --> boba-core
-    boba-registry --> boba-core & boba-cas
-    boba-resolver --> boba-core & boba-registry & boba-lockfile
-    boba-planner --> boba-core & boba-abi & boba-lockfile & boba-cache & boba-toolchain
-    boba-recipe --> boba-core
-    boba-cache --> boba-core & boba-cas & boba-abi & boba-registry
-    boba-build --> boba-core & boba-abi & boba-toolchain & boba-cas & boba-cache & boba-planner & boba-recipe
-    boba-install --> boba-core & boba-cas & boba-cache
-    boba-migrate --> boba-core & boba-registry
+    dorn-cli --> dorn-core & dorn-manifest & dorn-lockfile & dorn-abi & dorn-toolchain & dorn-cas & dorn-registry & dorn-resolver & dorn-cache & dorn-planner & dorn-build & dorn-install
+    dorn-manifest --> dorn-core
+    dorn-lockfile --> dorn-core
+    dorn-abi --> dorn-core
+    dorn-toolchain --> dorn-core & dorn-abi
+    dorn-cas --> dorn-core
+    dorn-registry --> dorn-core & dorn-cas
+    dorn-resolver --> dorn-core & dorn-registry & dorn-lockfile
+    dorn-planner --> dorn-core & dorn-abi & dorn-lockfile & dorn-cache & dorn-toolchain
+    dorn-recipe --> dorn-core
+    dorn-cache --> dorn-core & dorn-cas & dorn-abi & dorn-registry
+    dorn-build --> dorn-core & dorn-abi & dorn-toolchain & dorn-cas & dorn-cache & dorn-planner & dorn-recipe
+    dorn-install --> dorn-core & dorn-cas & dorn-cache
+    dorn-migrate --> dorn-core & dorn-registry
 ```
 
 | Crate | Responsibility | Must not do | Current status |
 | --- | --- | --- | --- |
-| `boba-core` | Shared package identity, target, and digest | Resolve or store packages | Models, validation, hashing, host target |
-| `boba-manifest` | Read project configuration | Select a target or resolve | Strict TOML parsing and dependency conversion with validated conditions |
-| `boba-lockfile` | Read/write resolution snapshots and project target graphs | Choose or fetch versions | Validated, deterministic v3 serialization and target projection |
-| `boba-abi` | Describe and compare binary ABI | Probe or build | Fingerprint, exact and directional comparison |
-| `boba-toolchain` | Discover compiler candidates and derive ABI profiles | Select toolchains or build | CC/CXX, GCC, upstream Clang, Apple clang, MSVC, and clang-cl probes |
-| `boba-cas` | Store, verify, and sweep byte objects | Interpret sources or maintain indexes | Disk CAS, verification, and GC sweep |
-| `boba-registry` | Enumerate package versions and import source | Resolve or unpack sources | Memory, local v1, sparse HTTPS, and static Conan/vcpkg adapters with overlays |
-| `boba-resolver` | Turn dependency requirements into a lock | Plan ABI/build actions or install | Solver contract and universal PubGrub baseline |
-| `boba-planner` | Plan build or fetch actions for a locked target | Execute actions | Deterministic dependency-first greedy planner |
-| `boba-recipe` | Parse declarative build recipes and project target overrides | Run builds or steps | Recipe v1 parser and target projection |
-| `boba-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys, artifact capture, and local CAS-backed index |
-| `boba-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering, source staging, sequential executor, CMake, Meson, and recipe backends |
-| `boba-install` | Materialize artifacts into a prefix | Build or select versions | Verified copies and Linux/macOS/ReFS reflinks, opt-in hardlinks, text relocation, receipts, verify, and uninstall |
-| `boba-migrate` | Translate foreign manifests and recipe metadata | Execute foreign recipes or resolve versions | Static Conan/vcpkg import, migration reports, verified local registry drafts, and ConanCenter/vcpkg filesystem indexes |
-| `boba-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, fetch, build, install, uninstall, toolchain listing, host ABI display, and cache-path configuration |
+| `dorn-core` | Shared package identity, target, and digest | Resolve or store packages | Models, validation, hashing, host target |
+| `dorn-manifest` | Read project configuration | Select a target or resolve | Strict TOML parsing and dependency conversion with validated conditions |
+| `dorn-lockfile` | Read/write resolution snapshots and project target graphs | Choose or fetch versions | Validated, deterministic v3 serialization and target projection |
+| `dorn-abi` | Describe and compare binary ABI | Probe or build | Fingerprint, exact and directional comparison |
+| `dorn-toolchain` | Discover compiler candidates and derive ABI profiles | Select toolchains or build | CC/CXX, GCC, upstream Clang, Apple clang, MSVC, and clang-cl probes |
+| `dorn-cas` | Store, verify, and sweep byte objects | Interpret sources or maintain indexes | Disk CAS, verification, and GC sweep |
+| `dorn-registry` | Enumerate package versions and import source | Resolve or unpack sources | Memory, local v1, sparse HTTPS, and static Conan/vcpkg adapters with overlays |
+| `dorn-resolver` | Turn dependency requirements into a lock | Plan ABI/build actions or install | Solver contract and universal PubGrub baseline |
+| `dorn-planner` | Plan build or fetch actions for a locked target | Execute actions | Deterministic dependency-first greedy planner |
+| `dorn-recipe` | Parse declarative build recipes and project target overrides | Run builds or steps | Recipe v2 parser and target projection |
+| `dorn-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys, artifact capture, and local CAS-backed index |
+| `dorn-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering, source staging, sequential executor, CMake, Meson, and recipe backends |
+| `dorn-install` | Materialize artifacts into a prefix | Build or select versions | Verified copies and Linux/macOS/ReFS reflinks, opt-in hardlinks, text relocation, receipts, verify, and uninstall |
+| `dorn-migrate` | Translate foreign manifests and recipe metadata | Execute foreign recipes or resolve versions | Static Conan/vcpkg import, migration reports, verified local registry drafts, and ConanCenter/vcpkg filesystem indexes |
+| `dorn-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, fetch, build, install, uninstall, toolchain listing, host ABI display, and cache-path configuration |
 
 ## 5. Core data models
 
 | Crate | Main types |
 | --- | --- |
-| `boba-core` | `PackageName`, `Version`/`VersionReq`, `SourceId` (registry, Git, or path), `RegistryProtocol`, `PackageKey`, `PackageId`, `Digest`, `Target` (`Arch`, `Os`, `Env`), `cfg::CfgExpr`, `DependencySpec`, `PackageSummary` |
-| `boba-manifest` | `Manifest`, `Package`, `Dependency`, `DetailedDependency`, `TargetDependencies`, `Build`, `BuildBackend` (the manifest enum) |
-| `boba-lockfile` | `Lockfile`, `LockedPackage`, `LockedDependency`, `TargetGraph` |
-| `boba-abi` | `AbiProfile`, `CompilerId`, `CompilerFamily`, `CxxStdlib`, `CRuntime`, `Compatibility` |
-| `boba-toolchain` | `Toolchain`, `ProbeEnv`, `ToolchainProbe`, `AppleSdk`, `MsvcInstallation`, `MsvcEnvironment` |
-| `boba-cas` | `LocalCas` |
-| `boba-registry` | `Registry`, `MemoryRegistry`, `LocalRegistry`, `SparseHttpRegistry` |
-| `boba-resolver` | `ResolveRequest`, `Registries`, `VersionPolicy`, `Solver`, `PubGrubSolver` |
-| `boba-planner` | `PlanRequest`, `BuildConfig`, `Plan`, `PlannedUnit`, `Action`, `Planner`, `GreedyPlanner`, `JointPlanner`, `CostModel`, `Cost` |
-| `boba-recipe` | `Recipe`, `ResolvedRecipe`, `Library`, `Executable`, `Install`, `Step` |
-| `boba-cache` | `BuildKey`, `BuildKeyInput`, `ArtifactManifest`, `ArtifactFile`, `BinaryCache`, `LocalBinaryCache` |
-| `boba-build` | `BuildUnit`, `BuildGraph`, `BuildContext`, `BuildBackend` (the adapter trait) |
-| `boba-install` | `InstallRequest`, `InstallReceipt`, `InstalledFile`, `LinkStrategy` |
-| `boba-cli` | Private clap `Cli`/`Command`; public `run() -> ExitCode` |
+| `dorn-core` | `PackageName`, `Version`/`VersionReq`, `SourceId` (registry, Git, or path), `RegistryProtocol`, `PackageKey`, `PackageId`, `Digest`, `Target` (`Arch`, `Os`, `Env`), `cfg::CfgExpr`, `DependencySpec`, `PackageSummary` |
+| `dorn-manifest` | `Manifest`, `Package`, `Dependency`, `DetailedDependency`, `TargetDependencies`, `Build`, `BuildBackend` (the manifest enum) |
+| `dorn-lockfile` | `Lockfile`, `LockedPackage`, `LockedDependency`, `TargetGraph` |
+| `dorn-abi` | `AbiProfile`, `CompilerId`, `CompilerFamily`, `CxxStdlib`, `CRuntime`, `Compatibility` |
+| `dorn-toolchain` | `Toolchain`, `ProbeEnv`, `ToolchainProbe`, `AppleSdk`, `MsvcInstallation`, `MsvcEnvironment` |
+| `dorn-cas` | `LocalCas` |
+| `dorn-registry` | `Registry`, `MemoryRegistry`, `LocalRegistry`, `SparseHttpRegistry` |
+| `dorn-resolver` | `ResolveRequest`, `Registries`, `VersionPolicy`, `Solver`, `PubGrubSolver` |
+| `dorn-planner` | `PlanRequest`, `BuildConfig`, `Plan`, `PlannedUnit`, `Action`, `Planner`, `GreedyPlanner`, `JointPlanner`, `CostModel`, `Cost` |
+| `dorn-recipe` | `Recipe`, `ResolvedRecipe`, `Library`, `Executable`, `Install`, `Step` |
+| `dorn-cache` | `BuildKey`, `BuildKeyInput`, `ArtifactManifest`, `ArtifactFile`, `BinaryCache`, `LocalBinaryCache` |
+| `dorn-build` | `BuildUnit`, `BuildGraph`, `BuildContext`, `BuildBackend` (the adapter trait) |
+| `dorn-install` | `InstallRequest`, `InstallReceipt`, `InstalledFile`, `LinkStrategy` |
+| `dorn-cli` | Private clap `Cli`/`Command`; public `run() -> ExitCode` |
 
 A `PackageName` contains one to four slash-separated segments. Each segment has 1–64
 ASCII characters, starts with a lowercase letter, and uses only lowercase letters,
@@ -564,17 +564,17 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Registry | `Registry::versions(&PackageName)` lists summaries; `package(&PackageId)` reads one exact summary including build metadata; `fetch_source(&PackageId, &Digest, &LocalCas)` imports source bytes. | Both v1 adapters hide yanked entries during resolution but allow exact reads. Fetch verifies against the lock with `put_reader_expect`. Unknown names list no versions. Sparse HTTPS caches metadata and ETags; offline reads do not issue requests. |
 | Resolver | `Solver::solve` takes a `ResolveRequest` (root ID, root dependencies, targets, prior lock, version policy) and a source-keyed `Registries` map; returns `Result<Lockfile, Error>`. | Per target, PubGrub constrains indexed versions with semver matching; conflicts include a target and derivation. Reuse earlier choices when possible, then apply version policy. Merged edges preserve matching declared cfgs or synthesize predicates for target subsets. Path and Git dependency adapters are not wired. |
 | Planner | `Planner::plan` takes the lock, target, ABI and allowed configs in `PlanRequest`, plus a `BinaryCache` and `CostModel`; returns a `Plan`. | `GreedyPlanner` projects the target, excludes declared consumer roots, and selects binary fetch on a cache hit or source build on a miss. Configs are keyed by `PackageKey`; use the first variant or `release` with no preset options. Packages without a locked checksum cannot be built. The greedy baseline does not score costs. |
-| Recipe | `Recipe::from_str` parses recipe v1 TOML; `for_target` yields a `ResolvedRecipe` for `RecipeBackend`. | Matching overrides apply before compilation. The backend expands sources in sorted order, compiles GNU- or MSVC-style, archives or links, and stages explicit install mappings. Any declared argv step marks the artifact non-hermetic. Windows MSVC DLLs are staged in `bin` and import libraries in `lib`. |
+| Recipe | `Recipe::from_str` parses recipe v2 TOML; `for_target` yields a `ResolvedRecipe` for `RecipeBackend`. | Matching overrides apply before compilation. The backend expands sources in sorted order, compiles GNU- or MSVC-style, archives or links, and stages explicit install mappings. Any declared argv step marks the artifact non-hermetic. Windows MSVC DLLs are staged in `bin` and import libraries in `lib`. |
 | ABI | `Toolchain::abi_profile` derives an `AbiProfile` for a build profile and optional C++ standard; `fingerprint` hashes it and `check` reports the first mismatch. | Unknown C runtimes are errors. GCC/Linux Clang default to libstdc++, target and compiler family set other defaults, and Clang respects an explicit standard-library override. libstdc++ sets the C++11 ABI flag; an MSVCRT profile uses the selected debug mode and preserves static linkage. |
 | Toolchain | `ProbeEnv::from_process` snapshots PATH directories and Unicode environment pairs. `detect` returns toolchains in probe order, then path order, and collects probe errors. | CC/CXX accept executable paths or names, not shell snippets, and are probed first. The Apple SDK probe precedes PATH-based Clang, which remains a fallback and reads the effective macOS deployment target when reported. The Apple SDK probe uses `xcrun --sdk macosx` and returns no candidates off macOS or when xcrun or Apple clang is unavailable. GCC/Clang report version and target; getconf identifies host glibc, while Linux GNU cross compilers preprocess their target’s libc headers. On Windows, `msvc_installations` uses vswhere to select the latest VC tools for x64 and ARM64 targets available to the requested host and records the compiler banner version separately. `MsvcEnvironment` derives INCLUDE, LIB, and PATH from the VC and SDK layouts without a developer prompt script. SDK discovery uses WindowsSdkDir or the default Windows Kits directory; without an SDK only VC paths are returned. `ClangClProbe` searches PATH and standalone LLVM; building requires the MSVC environment for the same target. Both Windows probes default to the dynamic CRT; ABI derivation selects its debug variant by profile. Both return no candidates when absent or on other OSes. |
-| Build | `execute(&Plan, &ExecutionContext)` walks planned units in order, stages verified sources, and captures backend installs into CAS and the binary cache. | Cached units skip execution. Dependencies are copied into private verified prefixes. CMake, Meson and Autotools log to `boba-<phase>.log`; Meson searches dependency pkg-config directories and passes `meson.*` as project options. On macOS, CMake, Meson, and native recipes use the selected toolchain's architecture and deployment minimum, and set loader-relative rpaths at build time; dylib install names use `@rpath`. Parallelism is within each backend invocation. |
+| Build | `execute(&Plan, &ExecutionContext)` walks planned units in order, stages verified sources, and captures backend installs into CAS and the binary cache. | Cached units skip execution. Dependencies are copied into private verified prefixes. CMake, Meson and Autotools log to `dorn-<phase>.log`; Meson searches dependency pkg-config directories and passes `meson.*` as project options. On macOS, CMake, Meson, and native recipes use the selected toolchain's architecture and deployment minimum, and set loader-relative rpaths at build time; dylib install names use `@rpath`. Parallelism is within each backend invocation. |
 | Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `ArtifactManifest::capture` ingests an install staging tree into CAS; `LocalBinaryCache` borrows CAS for `lookup` and `store`. | Artifact manifest v3 adds a non-hermetic marker to the prior sorted files and relocation prefixes. Its digest is published under `binary-cache/index-v3/<first 2 hex>/<remaining hex>`; older cache entries are misses. Lookup verifies the manifest; consumers verify file bytes. |
-| Staging | `boba_build::staging::stage_source` extracts a verified CAS archive into a new destination. | Detect tar.gz and ZIP by magic. Reject unsafe paths, collisions, special files, and links escaping the staged tree. Strip a single common enclosing directory. Extraction completes in a sibling temp directory before renaming to the destination. Creating source symlinks on Windows requires OS permission. |
+| Staging | `dorn_build::staging::stage_source` extracts a verified CAS archive into a new destination. | Detect tar.gz and ZIP by magic. Reject unsafe paths, collisions, special files, and links escaping the staged tree. Strip a single common enclosing directory. Extraction completes in a sibling temp directory before renaming to the destination. Creating source symlinks on Windows requires OS permission. |
 | CAS | `LocalCas::open` takes an explicit root. `put_bytes`/`put_reader` return a digest; `put_reader_expect` requires a matching digest. `read` returns verified bytes; `verify` checks without buffering the object. | A mismatch rejects the input without publication. Existing objects are not overwritten; read or verify reports `Error::Corrupt` for stored bytes that do not match. Only CAS may write object paths. |
 | Lockfile | `Lockfile::from_str` parses v3 TOML; `to_string` validates and sorts targets, roots, feature coverage, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Path-source entries omit checksums; other sources require one. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
-| Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; publishing maps `recipe` and `boba-native` to the recipe backend. |
-| Install | `boba_install::install` takes a `LocalCas` and `InstallRequest` with an absolute prefix, protected cache root, package-owned artifacts, and preferred strategies. | Preflight rejects conflicting ownership and links within the prefix. Reflinks use FICLONE on Linux, fclonefileat on macOS, and ReFS block cloning on Windows; unsupported volumes fall back to verified copies. Unix hardlinks are opt-in and require suitable CAS permissions. Only flagged pkg-config and CMake text is patched during installation. |
-| CLI | `boba_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build requires a lock; install creates one if absent. Both accept a release or debug profile. Install defaults to the project's `.boba/prefix` for the host and `.boba/targets/<triple>/prefix` for other targets. Verify and uninstall use the same defaults and read receipts instead of building. An explicit prefix must be absolute. |
+| Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; publishing maps `recipe` and `dorn-native` to the recipe backend. |
+| Install | `dorn_install::install` takes a `LocalCas` and `InstallRequest` with an absolute prefix, protected cache root, package-owned artifacts, and preferred strategies. | Preflight rejects conflicting ownership and links within the prefix. Reflinks use FICLONE on Linux, fclonefileat on macOS, and ReFS block cloning on Windows; unsupported volumes fall back to verified copies. Unix hardlinks are opt-in and require suitable CAS permissions. Only flagged pkg-config and CMake text is patched during installation. |
+| CLI | `dorn_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build requires a lock; install creates one if absent. Both accept a release or debug profile. Install defaults to the project's `.dorn/prefix` for the host and `.dorn/targets/<triple>/prefix` for other targets. Verify and uninstall use the same defaults and read receipts instead of building. An explicit prefix must be absolute. |
 
 ### CLI commands
 
@@ -613,9 +613,9 @@ CMake and Meson reject package options that conflict with the selected Darwin ar
 Deployment versions are compared numerically; CMake also accepts SDK names that resolve to the selected SDK path.
 CMake and Meson use cross mode for non-native Darwin architectures and restrict target pkg-config lookup to dependency prefixes. CMake roots package, library, and header lookup in dependency prefixes and the selected SDK. Meson leaves build-machine pkg-config lookup unchanged, and its compiler commands carry the selected target flags and loader-relative rpath without overriding project defaults or package options.
 Native Darwin Autotools builds compile and link with the selected deployment minimum.
-After Meson installs, Boba repairs staging-relative Mach-O load paths and restores the loader-relative library rpath if Meson stripped it.
+After Meson installs, Dorn repairs staging-relative Mach-O load paths and restores the loader-relative library rpath if Meson stripped it.
 
-## 7. Data flow: `boba install`
+## 7. Data flow: `dorn install`
 
 1. Parse the manifest into a `ResolveRequest`. A `Solver` uses registry metadata and
    the optional prior lock to produce a universal lock.
@@ -642,28 +642,33 @@ using Meson and links a C consumer against the installed static library.
 ## 8. On-disk layout and file formats
 
 Current encodings: lockfile `version = 3`, artifact manifest `schema = 3`,
-registry index `index = 1`, and build recipe `recipe = 1`. ABI fingerprints
-and build keys use `abi-v1` and `buildkey-v2` respectively.
+registry index `index = 1`, and build recipe `recipe = 2`. ABI fingerprints
+and build keys use `abi-v1` and `buildkey-v3` respectively.
 
-At the project root: handwritten `boba.toml` and generated `boba.lock`. Today, CAS takes a
+Dorn recipe v2 exposes `DORN_BUILD_DIR` and `DORN_INSTALL_DIR` instead of the original names.
+The new build-key domain prevents reuse of artifacts built with the old environment or CMake
+feature define names. Migrate recipe steps and CMake consumers before rebuilding.
+The rename deliberately invalidates pre-rename locks, caches, and signatures.
+
+At the project root: handwritten `dorn.toml` and generated `dorn.lock`. Today, CAS takes a
 caller-supplied root and creates `tmp/` and `objects/`; a blob lives at
 `objects/<first two hex digits>/<remaining 62>`. Each receipt at
-`<prefix>/.boba/receipts/<name-with-slashes-as-__>-<version>.toml` records the full
+`<prefix>/.dorn/receipts/<name-with-slashes-as-__>-<version>.toml` records the full
 package identity and path-sorted files with their post-relocation digests and actual
 strategies. Reinstalling the same identity can replace its own files; another owner
 must be uninstalled first. Verify reports missing or modified files; uninstall
 leaves modified files and their remaining receipt entries in place.
 
-`boba cache gc [--dry-run]` marks indexed artifact manifests and their file digests,
+`dorn cache gc [--dry-run]` marks indexed artifact manifests and their file digests,
 plus lockfile archive digests recorded in `roots/<project-id>.toml` by fetch, build,
 install, and by lock when the lock pins Conan/vcpkg archives. Receipts are not roots. It reports reclaimable or freed bytes and
 leaves objects less than one hour old alone. It also removes cached Conan/vcpkg archives
 under `registry/foreign-archives` whose BLAKE3 digest is not a root, with the same age
 rule. GC takes the exclusive CAS lock;
 fetch, build, and install hold a shared lock while using CAS. To unpin a deleted
-project, remove its roots file. `boba cache verify` rehashes the CAS and reports corruption.
+project, remove its roots file. `dorn cache verify` rehashes the CAS and reports corruption.
 
-**Local Boba registry index v1:** `config.toml` declares `index = 1`, `protocol = "boba"`,
+**Local Dorn registry index v1:** `config.toml` declares `index = 1`, `protocol = "dorn"`,
 and the identity `url`. A manifest registry alias may set `index` to a project-relative
 directory or an HTTP(S) endpoint; `url` stays the source identity. A local index must
 declare the same identity as the alias. Registry aliases with the default identity
@@ -671,7 +676,7 @@ can point default-sourced dependencies at a local mirror without redefining `def
 
 **Registry trust:** `config.toml` may advertise `keys = ["ed25519:<base64>"]`, but
 advertised keys are not trust anchors. Set `trusted-keys = ["ed25519:<base64>"]` on
-a Boba manifest registry alias to pin public keys obtained out of band. Local and
+a Dorn manifest registry alias to pin public keys obtained out of band. Local and
 sparse indexes then require an adjacent `.toml.sig` containing a standard Base64
 Ed25519 signature over the exact index bytes. Any pinned key may verify it, permitting
 rotation by overlapping old and new pins. Offline checks verify cached indexes and
@@ -688,7 +693,7 @@ without options. Build reads it by full package identity at build time; it is no
 the lock. Options participate in build keys. CMake reads `shared` (default `OFF`) and
 passes `cmake.<variable>` entries as `-D<variable>=<value>`.
 Use `{ url = "https://..." }` for sparse HTTPS, or a path or `file://` URL for a local
-registry whose declared config URL becomes the identity. `protocol` defaults to Boba;
+registry whose declared config URL becomes the identity. `protocol` defaults to Dorn;
 an explicit `index` can still select a mirror for a canonical URL. Sparse indexes use the
 same relative paths, and archives may also use absolute HTTPS URLs. Metadata and ETags
 are cached under `registry/<base-url-digest>/`; `--offline` requires cached metadata and
@@ -701,13 +706,13 @@ MSVC and clang-cl recipes link bare dependency names as `name.lib` (or accept th
 sources, typically via `__declspec(dllexport)` guarded by a recipe library define;
 the build requires an import library and stages it separately from the DLL.
 
-**Per-user cache root:** `--cache-dir` takes precedence over `BOBA_HOME`; otherwise
-Linux uses `$XDG_CACHE_HOME/boba` (fallback `~/.cache/boba`), macOS uses
-`~/Library/Caches/boba`, and Windows uses `%LOCALAPPDATA%\boba`.
-`boba_cli::paths::CachePaths` computes `cas/`, `binary-cache/`, `build/`, and `staging/`
+**Per-user cache root:** `--cache-dir` takes precedence over `DORN_HOME`; otherwise
+Linux uses `$XDG_CACHE_HOME/dorn` (fallback `~/.cache/dorn`), macOS uses
+`~/Library/Caches/dorn`, and Windows uses `%LOCALAPPDATA%\dorn`.
+`dorn_cli::paths::CachePaths` computes `cas/`, `binary-cache/`, `build/`, and `staging/`
 without touching the filesystem. Cache consumers will create those directories as needed.
 
-### Example `boba.toml`
+### Example `dorn.toml`
 
 ```toml
 [package]
@@ -737,26 +742,26 @@ Set `[cache] remote = "https://cache.example/"` (or a `file://` directory) and
 `trusted-keys = ["ed25519:<base64 public key>"]` in the project or workspace root.
 On an exact local miss, look up `index/<2>/<62>` and its detached `.sig`. The
 signature uses the registry's Base64 Ed25519 format, but signs
-`boba-remote-cache-v1\n`, the relative index path, a newline and exact index bytes,
+`dorn-remote-cache-v1\n`, the relative index path, a newline and exact index bytes,
 binding the digest to the build key. Unsigned or untrusted entries warn and miss.
 Import manifests and file blobs from `objects/<2>/<62>` only after digest verification;
 publish the local index last. Offline mode skips the remote.
 
 The remote is read-only during builds. Publish an explicit full key with
-`boba cache push <key> --allow-write --signing-key <seed-file>`; the file holds a
+`dorn cache push <key> --allow-write --signing-key <seed-file>`; the file holds a
 32-byte Ed25519 seed matching a configured pin. Push verifies local objects, uploads
 objects before the index and signature and refuses to replace differing entries.
 HTTPS servers need GET and conditional PUT (`If-None-Match: *`); there is no
 authentication or S3-specific client in this baseline.
 
-### Example `boba.lock`
+### Example `dorn.lock`
 
 The example uses fixture checksums and registry URLs, not live packages. The Windows
 edge reaches the same namespaced package identity as the
 manifest's Conan dependency.
 
 ```toml
-# Generated by boba. Do not edit.
+# Generated by dorn. Do not edit.
 version = 3
 targets = ["aarch64-macos", "x86_64-linux-gnu", "x86_64-windows-msvc"]
 
@@ -772,7 +777,7 @@ source = "path+."
 [[package.dependency]]
 name = "madler/zlib"
 version = "1.3.1"
-source = "registry+boba+https://index.boba.invalid/"
+source = "registry+dorn+https://index.dorn.invalid/"
 
 [[package.dependency]]
 name = "win/sdk"
@@ -783,7 +788,7 @@ cfg = "cfg(windows)"
 [[package]]
 name = "madler/zlib"
 version = "1.3.1"
-source = "registry+boba+https://index.boba.invalid/"
+source = "registry+dorn+https://index.dorn.invalid/"
 checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
 
 [[package]]
@@ -795,18 +800,18 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
 
 ### SBOM, compiler commands, and local publication
 
-- `boba sbom [--format cyclonedx-json] [--timestamp]` writes CycloneDX 1.5 JSON
+- `dorn sbom [--format cyclonedx-json] [--timestamp]` writes CycloneDX 1.5 JSON
   for the selected locked target without opening a registry. It includes path roots
   and dependency edges. BLAKE3 is the locked archive digest; optional `sha256`
   and `download_url` provenance is captured in v3 locks when available. SHA-256 is
   registry metadata; BLAKE3 remains the digest verified when importing source.
   Time is omitted unless requested.
-- `boba build [--target <triple>] --compile-commands` merges locally available CMake
+- `dorn build [--target <triple>] --compile-commands` merges locally available CMake
   and native recipe compiler commands for that target into
-  `.boba/targets/<triple>/compile_commands.json`; the host target also refreshes the
-  legacy `.boba/compile_commands.json` and `.boba/compile_flags.txt`. Legacy cache
+  `.dorn/targets/<triple>/compile_commands.json`; the host target also refreshes the
+  legacy `.dorn/compile_commands.json` and `.dorn/compile_flags.txt`. Legacy cache
   hits and artifacts imported from a remote may not have machine-local command data.
-  CMake export requires a generator that supports it (Makefiles or Ninja). Boba does
+  CMake export requires a generator that supports it (Makefiles or Ninja). Dorn does
   not fabricate commands for the consumer. Each target directory also gets
   consumer settings for its default install prefix:
   - `compile_flags.txt` for consumer sources: for GCC-compatible compilers,
@@ -817,24 +822,24 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   - `toolchain.cmake` with the selected compilers. Cross targets set the CMake system
     name and processor, an explicit compiler sysroot other than `/`, roots package,
     library and header lookup in that target's prefix, and clear the emulator;
-    the host toolchain appends `.boba/prefix` to `CMAKE_PREFIX_PATH`.
+    the host toolchain appends `.dorn/prefix` to `CMAKE_PREFIX_PATH`.
   - `CMakePresets.json` (version 4, CMake 3.23+) with configure preset
-    `boba-<triple>`, `toolchainFile` `${fileDir}/toolchain.cmake`, binary dir
-    `${sourceDir}/build/boba-<triple>` for the host, and the build profile.
+    `dorn-<triple>`, `toolchainFile` `${fileDir}/toolchain.cmake`, binary dir
+    `${sourceDir}/build/dorn-<triple>` for the host, and the build profile.
     Non-host binary dirs append the first 12 hex digits of the install prefix path's
     BLAKE3 digest so they don't reuse cached library paths from the old shared prefix.
 
-  `.boba/CMakePresets.json` includes every exported target; consumers include it from
+  `.dorn/CMakePresets.json` includes every exported target; consumers include it from
   their own `CMakeUserPresets.json`. Dependency compiler commands remain the
   real commands; clangd needs `--query-driver` to read cross GCC system headers from
-  them. A consumer configured with a Boba preset gets its own compilation database
+  them. A consumer configured with a Dorn preset gets its own compilation database
   from CMake, using dependencies found through the selected toolchain file. Install
   dependencies for that target before configuring the preset; installing another
   target does not replace them. An explicit `install --prefix` does not change the
   generated files. Meson/Autotools command export is not provided.
-- `boba publish --registry <local-path> [--signing-key <32-byte-seed>]` packs one
+- `dorn publish --registry <local-path> [--signing-key <32-byte-seed>]` packs one
   project. `[package].include` and `exclude` are slash-relative globs; exclude
-  wins. By default all regular files are included except the top-level `.boba/`,
+  wins. By default all regular files are included except the top-level `.dorn/`,
   `target/`, and `.git/`; explicitly exclude other generated or private files.
   The gzip header and tar ownership/timestamps are fixed, with normalized modes
   preserving executable status on Unix. The initialized registry serializes local
@@ -842,8 +847,8 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   package index after publishing the archive. A signed index must be re-signed over
   its exact bytes; a reader racing the detached-signature replacement may reject
   the pair until both replacements finish. HTTP publication is deferred.
-- `boba migrate conan|vcpkg <path> [--out <dir>] [--registry <alias>] [--map <file.toml>] [--fetch]`
-  writes new files only. Project inputs produce `boba.toml` and `MIGRATION.md`.
+- `dorn migrate conan|vcpkg <path> [--out <dir>] [--registry <alias>] [--map <file.toml>] [--fetch]`
+  writes new files only. Project inputs produce `dorn.toml` and `MIGRATION.md`.
   Projects with imported dependencies point the selected alias at a placeholder
   `./registry`; populate it or edit the URL. Empty projects omit the registry.
   A mapping file is a flat TOML table, e.g. `"conan:fmt" = "vendor/fmt"`.
@@ -872,7 +877,7 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
 
 ### Linux cross-compilation
 
-`boba build --target aarch64-linux-gnu` and `boba install --target aarch64-linux-gnu`
+`dorn build --target aarch64-linux-gnu` and `dorn install --target aarch64-linux-gnu`
 use the specified projection of a lock that already covers that target. On an x86-64
 Linux GNU host, install GCC and its target libc headers (e.g.
 `gcc-aarch64-linux-gnu`, and `g++-aarch64-linux-gnu` for C++). The GCC probe finds
@@ -901,4 +906,4 @@ interaction, determinism checks, and open questions before implementation.
 - How should adapters compare non-SemVer vcpkg schemes such as version-date and version-string?
 - What namespace ownership and verification policies should registries adopt?
 - What public index will replace `DEFAULT_REGISTRY_URL`, currently the reserved
-  placeholder `https://index.boba.invalid/`?
+  placeholder `https://index.dorn.invalid/`?

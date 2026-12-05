@@ -16,7 +16,7 @@ class SolverBoundsTest(unittest.TestCase):
             fixtures = base / "fixtures"
             for family in ("hubs", "modular"):
                 work = fixtures / f"{family}-4000"
-                solver_bounds.universe.boba(work, dict(roots={}, packages={}), "x86_64-linux-gnu")
+                solver_bounds.universe.dorn(work, dict(roots={}, packages={}), "x86_64-linux-gnu")
                 for filename in ("universe.json", "costs.json"):
                     (work / filename).write_text("{}")
             output = base / "output"
@@ -60,7 +60,7 @@ class SolverBoundsTest(unittest.TestCase):
             work = base / "fixtures" / "hubs-4000"
             model = dict(roots={"demo": ["1.0.0", None]}, packages={"demo": {"1.0.0": {}}})
             target = "aarch64-linux-gnu"
-            solver_bounds.universe.boba(work, model, target)
+            solver_bounds.universe.dorn(work, model, target)
             (work / "universe.json").write_text(json.dumps(model))
             (work / "costs.json").write_text("{}")
             lock = f"targets = ['{target}']\n[[package]]\nname = 'demo'\nversion = '1.0.0'\n"
@@ -70,7 +70,7 @@ class SolverBoundsTest(unittest.TestCase):
                     dest.mkdir(parents=True)
                     (dest / "events").write_text("fallback []\n0\n{}\n" + lock)
                 else:
-                    edited_targets = tomllib.loads((fixture / "boba.toml").read_text())["package"]["targets"]
+                    edited_targets = tomllib.loads((fixture / "dorn.toml").read_text())["package"]["targets"]
                     previous_targets = tomllib.loads((fixture / "previous.lock").read_text())["targets"]
                     self.assertEqual(edited_targets, previous_targets)
                 return {"status": "feasible"}

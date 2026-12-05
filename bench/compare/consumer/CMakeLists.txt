@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(BobaBenchmarkConsumer LANGUAGES CXX)
+project(DornBenchmarkConsumer LANGUAGES CXX)
 find_path(ZLIB_HEADERS zlib.h PATHS ${BENCH_PREFIXES} PATH_SUFFIXES include NO_DEFAULT_PATH REQUIRED)
 find_path(FMT_HEADERS fmt/format.h PATHS ${BENCH_PREFIXES} PATH_SUFFIXES include NO_DEFAULT_PATH REQUIRED)
 find_path(LZ4_HEADERS lz4.h PATHS ${BENCH_PREFIXES} PATH_SUFFIXES include NO_DEFAULT_PATH REQUIRED)

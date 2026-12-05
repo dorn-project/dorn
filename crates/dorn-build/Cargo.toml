@@ -1,0 +1,37 @@
+[package]
+name = "dorn-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dorn-recipe.workspace = true
+glob.workspace = true
+dorn-core.workspace = true
+dorn-abi.workspace = true
+dorn-toolchain.workspace = true
+dorn-cas.workspace = true
+dorn-cache.workspace = true
+dorn-planner.workspace = true
+flate2.workspace = true
+shlex.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "graph"
+harness = false

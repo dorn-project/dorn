@@ -286,7 +286,7 @@ def main():
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--jobs", type=int, default=1)
-    parser.add_argument("--boba", type=Path)
+    parser.add_argument("--dorn", type=Path)
     merge = parser.add_mutually_exclusive_group()
     merge.add_argument("--add-resolvo", type=Path, metavar="JOINT_REPORT",
                         help="merge a serial Resolvo report into an existing report (inputs)")
@@ -303,12 +303,12 @@ def main():
         args.output.parent.mkdir(parents=True, exist_ok=True)
         add_solver = add_resolvo if args.add_resolvo else add_spack
         return add_solver(load(args.inputs), load(solver_report), args.output)
-    if not all((args.boba, args.output, args.scratch)) or min(args.jobs, args.repeat, args.timeout) <= 0:
-        parser.error("expected positive jobs/repeat/timeout and --boba, --output, --scratch")
+    if not all((args.dorn, args.output, args.scratch)) or min(args.jobs, args.repeat, args.timeout) <= 0:
+        parser.error("expected positive jobs/repeat/timeout and --dorn, --output, --scratch")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    baseline = load(args.boba)
+    baseline = load(args.dorn)
     if baseline["repeat"] != args.repeat or baseline["timeout_seconds"] != args.timeout:
-        raise ValueError("Boba report uses a different trial count or timeout")
+        raise ValueError("Dorn report uses a different trial count or timeout")
     rows, paths = {}, {}
     for row in baseline["entries"]:
         solver, workload = row["solver"], row["workload"]
@@ -320,7 +320,7 @@ def main():
             path = args.inputs.resolve() / f"{size}-{int(bounded)}"
             fixture = load(path / "universe.json")
             if (fixture["size"], fixture["bounded"], fixture["seed"]) != (size, bounded, baseline["seed"]):
-                raise ValueError(f"input does not match Boba report: {path}")
+                raise ValueError(f"input does not match Dorn report: {path}")
             paths[workload] = path
         rows.setdefault(workload, {})[solver] = [
             dict(sample, status="optimal" if solver == "exact" else "feasible",

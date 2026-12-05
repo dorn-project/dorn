@@ -10,20 +10,20 @@ publish = false
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-boba-core = { path = "crates/boba-core" }
-boba-manifest = { path = "crates/boba-manifest" }
-boba-lockfile = { path = "crates/boba-lockfile" }
-boba-abi = { path = "crates/boba-abi" }
-boba-toolchain = { path = "crates/boba-toolchain" }
-boba-cas = { path = "crates/boba-cas" }
-boba-registry = { path = "crates/boba-registry" }
-boba-resolver = { path = "crates/boba-resolver" }
-boba-planner = { path = "crates/boba-planner" }
-boba-recipe = { path = "crates/boba-recipe" }
-boba-cache = { path = "crates/boba-cache" }
-boba-build = { path = "crates/boba-build" }
-boba-install = { path = "crates/boba-install" }
-boba-migrate = { path = "crates/boba-migrate" }
+dorn-core = { path = "crates/dorn-core" }
+dorn-manifest = { path = "crates/dorn-manifest" }
+dorn-lockfile = { path = "crates/dorn-lockfile" }
+dorn-abi = { path = "crates/dorn-abi" }
+dorn-toolchain = { path = "crates/dorn-toolchain" }
+dorn-cas = { path = "crates/dorn-cas" }
+dorn-registry = { path = "crates/dorn-registry" }
+dorn-resolver = { path = "crates/dorn-resolver" }
+dorn-planner = { path = "crates/dorn-planner" }
+dorn-recipe = { path = "crates/dorn-recipe" }
+dorn-cache = { path = "crates/dorn-cache" }
+dorn-build = { path = "crates/dorn-build" }
+dorn-install = { path = "crates/dorn-install" }
+dorn-migrate = { path = "crates/dorn-migrate" }
 assert_cmd = "2"
 base64 = "0.22"
 blake3 = "1"

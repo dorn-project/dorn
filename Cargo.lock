@@ -164,234 +164,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "boba-abi"
-version = "0.0.0"
-dependencies = [
- "boba-core",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "boba-build"
-version = "0.0.0"
-dependencies = [
- "boba-abi",
- "boba-cache",
- "boba-cas",
- "boba-core",
- "boba-planner",
- "boba-recipe",
- "boba-toolchain",
- "criterion",
- "flate2",
- "glob",
- "rustix",
- "serde_json",
- "shlex",
- "tar",
- "tempfile",
- "thiserror",
- "zip",
-]
-
-[[package]]
-name = "boba-cache"
-version = "0.0.0"
-dependencies = [
- "base64",
- "boba-abi",
- "boba-cas",
- "boba-core",
- "boba-registry",
- "ed25519-dalek",
- "goblin",
- "serde",
- "tempfile",
- "thiserror",
- "toml",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "boba-cas"
-version = "0.0.0"
-dependencies = [
- "boba-core",
- "criterion",
- "fs2",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "boba-cli"
-version = "0.0.0"
-dependencies = [
- "assert_cmd",
- "boba-abi",
- "boba-build",
- "boba-cache",
- "boba-cas",
- "boba-core",
- "boba-install",
- "boba-lockfile",
- "boba-manifest",
- "boba-migrate",
- "boba-planner",
- "boba-registry",
- "boba-resolver",
- "boba-toolchain",
- "clap",
- "flate2",
- "glob",
- "percent-encoding",
- "predicates",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "tempfile",
- "thiserror",
- "time",
- "toml",
- "url",
-]
-
-[[package]]
-name = "boba-core"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "semver",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "boba-install"
-version = "0.0.0"
-dependencies = [
- "boba-cache",
- "boba-cas",
- "boba-core",
- "reflink-copy",
- "rustix",
- "serde",
- "tempfile",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "boba-lockfile"
-version = "0.0.0"
-dependencies = [
- "boba-core",
- "serde",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "boba-manifest"
-version = "0.0.0"
-dependencies = [
- "boba-core",
- "serde",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "boba-migrate"
-version = "0.0.0"
-dependencies = [
- "boba-cas",
- "boba-core",
- "boba-manifest",
- "boba-registry",
- "semver",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2",
- "shlex",
- "tempfile",
- "thiserror",
- "toml",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "boba-planner"
-version = "0.0.0"
-dependencies = [
- "boba-abi",
- "boba-cache",
- "boba-cas",
- "boba-core",
- "boba-lockfile",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "boba-recipe"
-version = "0.0.0"
-dependencies = [
- "boba-core",
- "serde",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "boba-registry"
-version = "0.0.0"
-dependencies = [
- "base64",
- "boba-cas",
- "boba-core",
- "ed25519-dalek",
- "fs2",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
- "toml",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "boba-resolver"
-version = "0.0.0"
-dependencies = [
- "boba-abi",
- "boba-core",
- "boba-lockfile",
- "boba-registry",
- "microlp",
- "pubgrub",
- "resolvo",
- "thiserror",
-]
-
-[[package]]
-name = "boba-toolchain"
-version = "0.0.0"
-dependencies = [
- "boba-abi",
- "boba-core",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -680,6 +452,233 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "dorn-abi"
+version = "0.0.0"
+dependencies = [
+ "dorn-core",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "dorn-build"
+version = "0.0.0"
+dependencies = [
+ "criterion",
+ "dorn-abi",
+ "dorn-cache",
+ "dorn-cas",
+ "dorn-core",
+ "dorn-planner",
+ "dorn-recipe",
+ "dorn-toolchain",
+ "flate2",
+ "glob",
+ "rustix",
+ "serde_json",
+ "shlex",
+ "tar",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
+name = "dorn-cache"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "dorn-abi",
+ "dorn-cas",
+ "dorn-core",
+ "dorn-registry",
+ "ed25519-dalek",
+ "goblin",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "dorn-cas"
+version = "0.0.0"
+dependencies = [
+ "criterion",
+ "dorn-core",
+ "fs2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "dorn-cli"
+version = "0.0.0"
+dependencies = [
+ "assert_cmd",
+ "clap",
+ "dorn-abi",
+ "dorn-build",
+ "dorn-cache",
+ "dorn-cas",
+ "dorn-core",
+ "dorn-install",
+ "dorn-lockfile",
+ "dorn-manifest",
+ "dorn-migrate",
+ "dorn-planner",
+ "dorn-registry",
+ "dorn-resolver",
+ "dorn-toolchain",
+ "flate2",
+ "glob",
+ "percent-encoding",
+ "predicates",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror",
+ "time",
+ "toml",
+ "url",
+]
+
+[[package]]
+name = "dorn-core"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "semver",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "dorn-install"
+version = "0.0.0"
+dependencies = [
+ "dorn-cache",
+ "dorn-cas",
+ "dorn-core",
+ "reflink-copy",
+ "rustix",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "dorn-lockfile"
+version = "0.0.0"
+dependencies = [
+ "dorn-core",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "dorn-manifest"
+version = "0.0.0"
+dependencies = [
+ "dorn-core",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "dorn-migrate"
+version = "0.0.0"
+dependencies = [
+ "dorn-cas",
+ "dorn-core",
+ "dorn-manifest",
+ "dorn-registry",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2",
+ "shlex",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "dorn-planner"
+version = "0.0.0"
+dependencies = [
+ "dorn-abi",
+ "dorn-cache",
+ "dorn-cas",
+ "dorn-core",
+ "dorn-lockfile",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "dorn-recipe"
+version = "0.0.0"
+dependencies = [
+ "dorn-core",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "dorn-registry"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "dorn-cas",
+ "dorn-core",
+ "ed25519-dalek",
+ "fs2",
+ "serde",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "dorn-resolver"
+version = "0.0.0"
+dependencies = [
+ "dorn-abi",
+ "dorn-core",
+ "dorn-lockfile",
+ "dorn-registry",
+ "microlp",
+ "pubgrub",
+ "resolvo",
+ "thiserror",
+]
+
+[[package]]
+name = "dorn-toolchain"
+version = "0.0.0"
+dependencies = [
+ "dorn-abi",
+ "dorn-core",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

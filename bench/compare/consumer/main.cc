@@ -6,7 +6,7 @@
 #include <string_view>
 
 int main() {
-    constexpr std::string_view input = "Boba comparative benchmark";
+    constexpr std::string_view input = "Dorn comparative benchmark";
     std::array<char, 128> compressed{};
     std::array<char, 128> restored{};
     int packed = LZ4_compress_default(input.data(), compressed.data(), input.size(), compressed.size());

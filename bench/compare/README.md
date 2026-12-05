@@ -1,12 +1,14 @@
 # Package-manager comparison
 
-Build the Boba revision in [versions.toml](versions.toml) with
-`cargo build --release --locked -p boba-cli`. The runner uses that workspace's
-`target/release/boba` by default. Put comparator checkouts outside the workspace.
+The historical reports in [results/](results/) were produced under the project's former name, Boba.
+
+Build Dorn from this checkout with
+`cargo build --release --locked -p dorn-cli`. The runner uses that workspace's
+`target/release/dorn` by default. Put comparator checkouts outside the workspace.
 For example, on Linux/macOS (exact pins are in `versions.toml`):
 
 ```sh
-tools="$HOME/boba-compare-tools"
+tools="$HOME/dorn-compare-tools"
 mkdir -p "$tools"
 python3 -m venv "$tools/venv"
 "$tools/venv/bin/python" -m pip install conan==2.17.1 blake3==1.0.8 clingo==5.7.1
@@ -29,11 +31,11 @@ from a developer shell. Use a working CMake installation and native C/C++
 compiler; on Unix also provide Git, a shell, and Make. Spack requires a supported
 host and working Clingo. The runner skips missing executables; `--tools` selects
 which to use, `--tools-dir` relocates the directory above, and
-`BOBA_COMPARE_<TOOL>` overrides an executable. The JSON records expected pins
+`DORN_COMPARE_<TOOL>` overrides an executable. The JSON records expected pins
 and detected versions/checkout revisions; check these match before comparing runs.
 Run the two suites sequentially: they merge their sections into a common dated
 report. Raw commands' output, models, and normalized synthetic solutions are
-kept under `--scratch` (defaults to `~/boba-compare-runs`), not in the report.
+kept under `--scratch` (defaults to `~/dorn-compare-runs`), not in the report.
 
 ## Resolution
 
@@ -50,7 +52,7 @@ Versions are scored by ordinal position from newest, not by numeric difference.
 
 The measured command starts a new process each time. Generation, local recipe
 export, compiler discovery, and one unmeasured initialization run are excluded.
-Boba's lock is deleted between runs; the other tools can retain metadata but
+Dorn's lock is deleted between runs; the other tools can retain metadata but
 are asked to resolve, not to consume a lock. Wall time includes CLI startup
 and output, not just solver time. It uses a monotonic clock around process
 launch and a blocking wait; a separate timer handles the process-tree timeout.
@@ -62,18 +64,18 @@ Windows RSS is unreported.
 
 Each repetition starts in a new workspace/cache. The three requested library
 versions are the same; each tool uses its own recipes and source archives.
-Boba stages SHA-256-verified sources before the measurements and packages its
+Dorn stages SHA-256-verified sources before the measurements and packages its
 declarative zlib and LZ4 overlays into the source tarballs. Comparator cold
 times can include source downloads; vcpkg can download build tools, and Spack
 can concretize and build compiler/runtime or build-tool dependencies. Spack
-detects system build tools before timing; Conan profiles/exports and Boba
-locking are also excluded. Boba's executor uses available CPU affinity and has
+detects system build tools before timing; Conan profiles/exports and Dorn
+locking are also excluded. Dorn's executor uses available CPU affinity and has
 no jobs flag; `--jobs` controls native comparator build parallelism.
 
-Warm timing measures Boba's artifact-cache hits and Conan's local no-build
+Warm timing measures Dorn's artifact-cache hits and Conan's local no-build
 install; vcpkg and Spack restore from binary caches into fresh stores.
 The setup to populate the Spack mirror from cold artifacts is not timed.
-Install/deploy measures Boba installation, Conan full deployment (including
+Install/deploy measures Dorn installation, Conan full deployment (including
 its graph/install overhead), or a Spack view. vcpkg populates its prefix
 during the binary restore, so there is no separate install time for it.
 The consumer is configured, built, and run against deployed prefixes in
@@ -83,7 +85,7 @@ Storage is logical regular-file bytes, with hard links deduplicated within
 each reported directory. The JSON breaks out cache/work/store directories;
 the prefix reports visible payload bytes (including targets of file symlinks
 in the Spack view). Tool checkouts, the shared input archives used to prepare
-Boba registries, raw trace logs, and consumer build files are not counted.
+Dorn registries, raw trace logs, and consumer build files are not counted.
 These figures compare each tool's workflow, not identical build phases or
 filesystem allocation. This baseline was measured on Linux; other hosts
 have not been validated.
@@ -91,7 +93,7 @@ have not been validated.
 ## Exact joint-optimizer experiment
 
 ```sh
-cargo build --release --locked -p boba-cli --example joint_bench
+cargo build --release --locked -p dorn-cli --example joint_bench
 python3 bench/compare/joint.py --repeat 5
 # Include the 250-, 1000-, and 4000-package graphs (eight versions each):
 python3 bench/compare/joint.py --scaling --repeat 5
@@ -119,7 +121,7 @@ Every trial has a 60-second process timeout. The report counts timeouts
 separately and shows timings, RSS and objective only for completed trials.
 RSS uses the same platform-specific measurement as the comparative baseline.
 The two small objectives are also checked by enumerating all 3^8 assignments.
-The exact path is experimental and is not wired into `boba lock`.
+The exact path is experimental and is not wired into `dorn lock`.
 
 To verify the optima with independent integer CP-SAT,
 install the pinned solver in a disposable venv outside the repository and pass
@@ -136,7 +138,7 @@ The verifier reads only `universe.json` and `costs.json` for each workload. It
 requires CP-SAT to prove minimum miss cost, then minimum ABI relaxations, then
 minimum version distance, fixing each proven value before optimizing the next
 objective. It uses the expected compatibility of the three synthetic profiles
-and explicit version/variant variables; it does not import Boba code or use the
+and explicit version/variant variables; it does not import Dorn code or use the
 ExactSolver scores as optimization inputs. Its 60-second deadline covers all
 three objectives for each workload. A feasible but unproven result is reported
 as a timeout, not an optimum.
@@ -148,7 +150,7 @@ from packages with a compatible cached variant to find which packages can
 reach cache hits. All measured graphs have one weakly connected component.
 The only package on the scaling graphs that cannot reach a cache hit is the
 4000-package graph's terminal package. To test pinning it, regenerate the
-Boba manifest with that package's root range set to the single version from
+Dorn manifest with that package's root range set to the single version from
 the PubGrub + JointPlanner lock, and measure ExactSolver on that restricted
 problem, scoring any locks against the original universe. This is a
 restricted solve, not an equivalent reformulation: compile cost can differ
@@ -195,8 +197,8 @@ Build the release example and run the serial comparison on an otherwise idle
 Linux machine with GNU `time` and the pinned solver venv described below:
 
 ```sh
-cargo build -p boba-cli --release --locked --example joint_bench
-"$HOME/boba-solver-baselines-venv/bin/python" -B bench/compare/guided_lns.py
+cargo build -p dorn-cli --release --locked --example joint_bench
+"$HOME/dorn-solver-baselines-venv/bin/python" -B bench/compare/guided_lns.py
 ```
 
 The example's `guided-lns` mode takes the newest-first Resolvo lock and
@@ -220,14 +222,14 @@ On Linux with GNU `time`, run `joint.py --scaling --lns --repeat 5` as above,
 then pass the printed scratch directory and the resulting LNS JSON to:
 
 ```sh
-venv="$HOME/boba-solver-baselines-venv"
+venv="$HOME/dorn-solver-baselines-venv"
 python3 -m venv "$venv"
 "$venv/bin/python" -m pip install clingo==5.7.1 python-sat==1.8.dev24 \
     exact==2.2.1 z3-solver==4.15.4.0 ortools==9.12.4544
 "$venv/bin/python" -B bench/compare/test_solver_baselines.py
 "$venv/bin/python" -B bench/compare/solver_baselines.py /path/to/joint-scratch \
-    --boba /path/to/joint-lns.json --output /path/to/results-stem \
-    --scratch "$HOME/boba-solver-baseline-trials" --jobs 8
+    --dorn /path/to/joint-lns.json --output /path/to/results-stem \
+    --scratch "$HOME/dorn-solver-baseline-trials" --jobs 8
 ```
 
 ### Equal-budget solver gaps (Linux)
@@ -235,7 +237,7 @@ python3 -m venv "$venv"
 Build the release example and use the same solver venv:
 
 ```sh
-cargo build -p boba-cli --example joint_bench --release --locked
+cargo build -p dorn-cli --example joint_bench --release --locked
 "$venv/bin/python" -B bench/compare/solver_gap.py "$HOME/gap-trials" "$HOME/gap-results"
 ```
 
@@ -243,14 +245,14 @@ The runner is serial and uses GNU time and Linux /proc. Run on an idle machine;
 by default it takes three repeats at 1, 5, and 30 seconds. It writes JSON and
 Markdown after each completed graph. Use a new scratch path for each run.
 The harness exposes solver choices and budgets for comparison. The production
-`boba lock` and first-time `boba install` select a strategy automatically;
+`dorn lock` and first-time `dorn install` select a strategy automatically;
 the production optimization budget is fixed at five seconds.
 See the [first gap report](results/2026-12-05-linux-x86_64-solver-gap.md)
 and [raw trials](results/2026-12-05-linux-x86_64-solver-gap.json).
 See the [hybrid/auto rerun](results/2026-12-05-linux-x86_64-solver-gap-rerun.md)
 for the before/after comparison and held-out calibration.
 Use repeatable `--cell GRAPH:SECONDS` and `--solver hybrid auto` to rerun
-selected cells without rewriting the full baseline. Set `BOBA_BENCH_PROFILE=1`
+selected cells without rewriting the full baseline. Set `DORN_BENCH_PROFILE=1`
 for the example's phase timings on stderr. The `features` mode prints model
 features for use with `calibrate_auto.py` and the historical gap samples.
 
@@ -282,7 +284,7 @@ uses integer arithmetic to verify a lower bound from approximate dual prices.
 
 To repeat the setup and auto-policy comparison, use the same seven fixtures
 and `--solver auto --sizes 4000 --repeat 3` (all three budgets are the default).
-Set `BOBA_BENCH_PROFILE=1` to capture phase timings in each trial's `errors`
+Set `DORN_BENCH_PROFILE=1` to capture phase timings in each trial's `errors`
 file. To reproduce the calibration, pass the historical `*-solver-lp.json`
 and `*-auto-features.json` in that order to `calibrate_portfolio.py`. The
 script holds out the entire graph family when fitting the LP rule; no rerun
@@ -296,7 +298,7 @@ fallback and exact estimator.
 
 The [dense-conflicts follow-up](results/2026-12-05-linux-x86_64-solver-dense.md)
 profiles auto at all three budgets on conflicts and at 5 s on the other
-families. Use the `--cell` filter with `BOBA_BENCH_PROFILE=1` and the same
+families. Use the `--cell` filter with `DORN_BENCH_PROFILE=1` and the same
 fixtures for comparisons across builds.
 
 The neighborhood runner compares blocker search (`hybrid`) to the old
@@ -314,7 +316,7 @@ cancellation can reserve time inside the process deadline.
 The [short-budget follow-up](results/2026-12-05-linux-x86_64-solver-short-budget.md)
 uses `--solver auto --sizes 4000` with `--cell GRAPH:1 --cell GRAPH:5` for
 each family (vcpkg and Spack use 1,000 packages), five repeats for hubs and
-three for the others. Set `BOBA_BENCH_PROFILE=1` for phase timings.
+three for the others. Set `DORN_BENCH_PROFILE=1` for phase timings.
 The [hybrid decomposition follow-up](results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md)
 uses the same fixtures and repeat counts at 5 and 30 s.
 The [exact refinement follow-up](results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
@@ -334,8 +336,8 @@ samples port/recipe names alphabetically at even intervals and caps each port
 at eight release records. vcpkg uses version DB order and literal unconditional
 non-host manifest dependencies. Spack reads class-body literal `version` and
 `depends_on` calls, matching simple numeric ranges on the parent and child.
-Both project releases onto ordinal Boba versions and add a `port-` prefix to
-package names (Boba identifiers cannot start with a digit). Missing historical trees,
+Both project releases onto ordinal Dorn versions and add a `port-` prefix to
+package names (Dorn identifiers cannot start with a digit). Missing historical trees,
 virtual or out-of-sample packages, conditional features/platforms, unsupported
 selectors/ranges and cyclic edges are omitted; counts are in the report. All
 projected packages are mandatory, and cache/ABI/cost data is synthetic. The
@@ -348,7 +350,7 @@ ranges. Variants do not constrain other packages: for each release, retaining
 the cheapest ABI/cache/variant outcome is exactly equivalent to explicit
 variant choice. Exact cache hits take precedence over the C-only alternate
 C++ ABI hit; the incompatible compiler never hits. This is the synthetic
-fixture model, not a replacement for Boba's ABI implementation.
+fixture model, not a replacement for Dorn's ABI implementation.
 
 Clingo uses priority-level objectives and the same unsat-core optimization
 strategy as pinned Spack (`usc,one`), not Spack's concretizer. Z3 uses three
@@ -375,7 +377,7 @@ The published independent trials used up to eight workers and overlapped
 the build-suite refresh. Use `--jobs 1` on an otherwise idle host for
 serial timing; don't attribute wall-time differences solely to solvers.
 The watchdog requests termination at 60 s; recorded wall time includes
-scheduling and teardown and may exceed that limit. Boba rows reuse the
+scheduling and teardown and may exceed that limit. Dorn rows reuse the
 earlier serial LNS report; it did not isolate encoding or preserve
 timed-out RSS.
 
@@ -428,7 +430,7 @@ locks and uses the default variant. Resolver solve time excludes lock
 construction and planning for Resolvo; process wall time includes them.
 
 ```sh
-cargo build --release --locked -p boba-cli --example joint_bench
+cargo build --release --locked -p dorn-cli --example joint_bench
 python3 -B bench/compare/joint.py --scaling --resolvo --repeat 5
 python3 -B bench/compare/solver_baselines.py /path/to/solver-baselines.json \
     --add-resolvo /path/to/joint-resolvo-scaling.json --output /path/to/results-stem

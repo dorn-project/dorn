@@ -194,7 +194,7 @@ def main():
     parser.add_argument("scratch", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--exe", type=Path, default=REPO / "target/release/examples/joint_bench")
-    parser.add_argument("--tools", type=Path, default=Path.home() / "boba-compare-tools")
+    parser.add_argument("--tools", type=Path, default=Path.home() / "dorn-compare-tools")
     parser.add_argument("--sizes", type=int, nargs="+", default=[250, 4000])
     parser.add_argument("--real-limit", type=int, default=1000)
     parser.add_argument("--repeat", type=int, default=3)
@@ -228,7 +228,7 @@ def main():
             costs = generate_costs(model, seed, name)
             problem = Problem(model, costs)
             work = scratch / name
-            universe.boba(work, model, f"{ARCH}-{TARGETS['linux']}")
+            universe.dorn(work, model, f"{ARCH}-{TARGETS['linux']}")
             universe.save(work / "universe.json", model)
             universe.save(work / "costs.json", costs)
             graph = dict(name=name, packages=len(model["packages"]), releases=len(problem.coeffs) - 1,

@@ -86,9 +86,9 @@ def structured(family, size, seed, releases=8):
     return dict(seed=seed, size=size, family=family, roots=roots, packages=packages)
 
 
-def boba(work, universe, target):
+def dorn(work, universe, target):
     registry = work / "registry"
-    dump(registry / "config.toml", 'index = 1\nprotocol = "boba"\nurl = "https://bench.invalid/"\n')
+    dump(registry / "config.toml", 'index = 1\nprotocol = "dorn"\nurl = "https://bench.invalid/"\n')
 
     def req(bounds):
         lo, hi = bounds
@@ -106,7 +106,7 @@ def boba(work, universe, target):
              '[registries.bench]\nurl = "./registry"', '[dependencies]']
     for dep, bounds in universe["roots"].items():
         lines.append(f'{dep} = {{ version = "{req(bounds)}", registry = "bench" }}')
-    dump(work / "boba.toml", "\n".join(lines) + "\n")
+    dump(work / "dorn.toml", "\n".join(lines) + "\n")
 
 
 def conan(work, universe):

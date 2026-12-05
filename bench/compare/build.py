@@ -39,7 +39,7 @@ def measured(session, argv):
     return session.call(argv, measured=True)[1]
 
 
-def boba_registry(work, sources, libraries):
+def dorn_registry(work, sources, libraries):
     import blake3
 
     upstream = {
@@ -48,7 +48,7 @@ def boba_registry(work, sources, libraries):
         "lz4": ("recipe", ""),
     }
     registry = work / "registry"
-    universe.dump(registry / "config.toml", 'index = 1\nprotocol = "boba"\nurl = "https://compare.invalid/"\n')
+    universe.dump(registry / "config.toml", 'index = 1\nprotocol = "dorn"\nurl = "https://compare.invalid/"\n')
     lines = ['[package]\nname = "bench-consumer"\nversion = "1.0.0"', '[registries.local]\nurl = "./registry"',
              '[dependencies]']
     for name, spec in libraries.items():
@@ -80,22 +80,22 @@ checksum = "blake3:{digest}"
 build = {{ backend = "{backend}", options = {{ {options} }} }}
 ''')
         lines.append(f'{name} = {{ version = "={spec["version"]}", registry = "local" }}')
-    universe.dump(work / "boba.toml", "\n".join(lines) + "\n")
+    universe.dump(work / "dorn.toml", "\n".join(lines) + "\n")
 
 
-def run_boba(session, libraries, sources, failed):
+def run_dorn(session, libraries, sources, failed):
     work = session.work
-    boba_registry(work, sources, libraries)
-    session.call(session.boba("lock"))
-    text, cold = session.call(session.boba("build"), measured=True)
+    dorn_registry(work, sources, libraries)
+    session.call(session.dorn("lock"))
+    text, cold = session.call(session.dorn("build"), measured=True)
     if text.count("built ") != len(libraries):
-        raise failed("not all Boba libraries were built from source")
-    text, warm = session.call(session.boba("build"), measured=True)
+        raise failed("not all Dorn libraries were built from source")
+    text, warm = session.call(session.dorn("build"), measured=True)
     if text.count("cached ") != len(libraries):
-        raise failed("not all Boba libraries were cache hits")
-    install = measured(session, session.boba("install"))
-    prefix = work / ".boba/prefix"
-    return cold, warm, install, [prefix], ["boba-cache"]
+        raise failed("not all Dorn libraries were cache hits")
+    install = measured(session, session.dorn("install"))
+    prefix = work / ".dorn/prefix"
+    return cold, warm, install, [prefix], ["dorn-cache"]
 
 
 def run_conan(session, libraries, tools, jobs, failed):
@@ -210,12 +210,12 @@ def build_suite(session_factory, failed, pins, commands, scratch, tools, repeat,
             item["status"] = "skipped: executable unavailable"
             continue
         try:
-            sources = get_sources(scratch / "sources", libraries) if tool == "boba" else None
+            sources = get_sources(scratch / "sources", libraries) if tool == "dorn" else None
             for i in range(repeat):
                 print(f"build: {tool} {i + 1}/{repeat}", flush=True)
                 session = session_factory(tool, command, scratch / tool / str(i + 1))
-                if tool == "boba":
-                    result = run_boba(session, libraries, sources, failed)
+                if tool == "dorn":
+                    result = run_dorn(session, libraries, sources, failed)
                 elif tool == "conan":
                     result = run_conan(session, libraries, tools, jobs, failed)
                 elif tool == "vcpkg":

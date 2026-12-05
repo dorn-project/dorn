@@ -1,0 +1,44 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "demo@1.0.0 (path+.)",
+      "name": "demo",
+      "purl": "pkg:generic/demo@1.0.0",
+      "type": "application",
+      "version": "1.0.0"
+    },
+    {
+      "bom-ref": "vendor/lib@2.0.0 (registry+dorn+https://example.test/)",
+      "group": "vendor",
+      "hashes": [
+        {
+          "alg": "BLAKE3",
+          "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "alg": "SHA-256",
+          "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "name": "lib",
+      "purl": "pkg:generic/vendor/lib@2.0.0?download_url=https%3A%2F%2Fexample.test%2Flib.tar.gz",
+      "type": "library",
+      "version": "2.0.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "vendor/lib@2.0.0 (registry+dorn+https://example.test/)"
+      ],
+      "ref": "demo@1.0.0 (path+.)"
+    },
+    {
+      "dependsOn": [],
+      "ref": "vendor/lib@2.0.0 (registry+dorn+https://example.test/)"
+    }
+  ],
+  "specVersion": "1.5",
+  "version": 1
+}
