@@ -1302,6 +1302,17 @@ lz4 = { url = "lz4/registry" }
     )
     .unwrap();
     let preset = format!("boba-{target}");
+    // The old preset directory can still cache a library path in the shared prefix.
+    command_output(
+        Command::new("cmake")
+            .current_dir(root)
+            .args(["--preset", &preset, "-B"])
+            .arg(root.join("build").join(&preset))
+            .arg(format!(
+                "-DLZ4:FILEPATH={}",
+                host_prefix.join("lib/liblz4.a").display()
+            )),
+    );
     print!(
         "{}",
         command_output(
@@ -1310,7 +1321,15 @@ lz4 = { url = "lz4/registry" }
                 .args(["--preset", &preset])
         )
     );
-    let build = root.join("build").join(&preset);
+    let presets: serde_json::Value =
+        serde_json::from_slice(&fs::read(ide.join("CMakePresets.json")).unwrap()).unwrap();
+    let build = root.join(
+        presets["configurePresets"][0]["binaryDir"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("${sourceDir}/")
+            .unwrap(),
+    );
     command_output(Command::new("cmake").arg("--build").arg(&build));
     let elf = fs::read(build.join("consumer")).unwrap();
     assert_eq!(u16::from_le_bytes([elf[18], elf[19]]), 183);

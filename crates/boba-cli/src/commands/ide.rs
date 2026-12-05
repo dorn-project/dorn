@@ -105,7 +105,7 @@ pub(crate) fn export(
     publish(
         &dir,
         "CMakePresets.json",
-        ide::cmake_presets(target, profile).as_bytes(),
+        ide::cmake_presets(&host, target, profile, &prefix).as_bytes(),
     )?;
     let mut includes = Vec::new();
     for entry in fs::read_dir(&targets).map_err(|error| io_error("read", &targets, error))? {

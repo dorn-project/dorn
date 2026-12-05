@@ -759,7 +759,9 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
     the host toolchain appends `.boba/prefix` to `CMAKE_PREFIX_PATH`.
   - `CMakePresets.json` (version 4, CMake 3.23+) with configure preset
     `boba-<triple>`, `toolchainFile` `${fileDir}/toolchain.cmake`, binary dir
-    `${sourceDir}/build/boba-<triple>`, and the build profile.
+    `${sourceDir}/build/boba-<triple>` for the host, and the build profile.
+    Non-host binary dirs append the first 12 hex digits of the install prefix path's
+    BLAKE3 digest so they don't reuse cached library paths from the old shared prefix.
 
   `.boba/CMakePresets.json` includes every exported target; consumers include it from
   their own `CMakeUserPresets.json`. Dependency compiler commands remain the
