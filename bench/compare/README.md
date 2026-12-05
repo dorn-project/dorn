@@ -85,3 +85,30 @@ Boba registries, raw trace logs, and consumer build files are not counted.
 These figures compare each tool's workflow, not identical build phases or
 filesystem allocation. This baseline was measured on Linux; other hosts
 have not been validated.
+
+## Exact joint-optimizer experiment
+
+```sh
+cargo build --release --locked -p boba-cli --example joint_bench
+python3 bench/compare/joint.py --repeat 5
+```
+
+This reuses all six seeded graphs and the independent solution checker. A
+separate deterministic stream per size assigns a 25% hit probability and
+integer compile costs in [1, 100] to every version. Bounded and lower-only
+graphs of the same size use the same cost and cache assignments. The
+benchmark's cache treats a hit as independent of dependency versions and ABI
+for both paths; it is not a measurement against a real artifact store.
+The baseline uses the two `--prefer-cached` candidate policies and the real
+`JointPlanner` with its usual unit compile cost. Both resulting locks are
+scored against the synthetic estimates, not the planner's unit model.
+
+Wall time is for a fresh process, including manifest/index reads,
+solve/planning and lock serialization but excluding generation and validation.
+An in-process timer separately measures the resolver (including index reads)
+and baseline candidate planning, excluding setup and final serialization.
+One untimed process warms filesystem metadata before each series. RSS uses
+the same platform-specific measurement as the comparative baseline.
+The two small objectives are checked by enumerating all 3^8 assignments;
+larger workloads use the independent validity and objective checker only.
+The exact path is experimental and is not wired into `boba lock`.

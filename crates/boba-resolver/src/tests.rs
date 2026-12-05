@@ -74,6 +74,68 @@ fn graph_version(lock: &Lockfile, target: &Target, name: &str) -> Option<Version
 }
 
 #[test]
+fn exact_minimizes_miss_cost_before_version_distance() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("exact");
+    add(&mut registry, &source, "leaf", "1.0.0", vec![]);
+    add(&mut registry, &source, "top", "1.0.0", vec![]);
+    add(&mut registry, &source, "top", "2.0.0", vec![]);
+    add(
+        &mut registry,
+        &source,
+        "top",
+        "3.0.0",
+        vec![dep("leaf", "*")],
+    );
+    let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let req = request(vec![dep("top", "*")]);
+    let target = &req.roots[0].targets[0];
+    let solver = ExactSolver {
+        miss_cost: &|_, id| u32::from(id.name.to_string() == "leaf"),
+    };
+    let lock = solver.solve(&req, &registries).unwrap();
+    assert_eq!(graph_version(&lock, target, "top"), Some(version("2.0.0")));
+    assert_eq!(graph_version(&lock, target, "leaf"), None);
+    assert_eq!(
+        lock.to_string().unwrap(),
+        solver
+            .solve(&req, &registries)
+            .unwrap()
+            .to_string()
+            .unwrap()
+    );
+}
+
+#[test]
+fn exact_handles_empty_conflicting_and_unsupported_requests() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("exact");
+    add(&mut registry, &source, "top", "1.0.0", vec![]);
+    let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let solver = ExactSolver {
+        miss_cost: &|_, _| 0,
+    };
+    assert_eq!(
+        solver
+            .solve(&request(vec![]), &registries)
+            .unwrap()
+            .packages
+            .len(),
+        1
+    );
+    assert!(matches!(
+        solver.solve(&request(vec![dep("top", "=2")]), &registries),
+        Err(Error::Conflict(_))
+    ));
+    let mut dependency = dep("top", "*");
+    dependency.features.push("extra".into());
+    assert!(matches!(
+        solver.solve(&request(vec![dependency]), &registries),
+        Err(Error::Unimplemented(_))
+    ));
+}
+
+#[test]
 fn unifies_features_by_target_and_backtracks_when_a_version_lacks_one() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("test");

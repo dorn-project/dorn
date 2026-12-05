@@ -15,3 +15,4 @@ boba-registry.workspace = true
 boba-lockfile.workspace = true
 thiserror.workspace = true
 pubgrub.workspace = true
+microlp.workspace = true

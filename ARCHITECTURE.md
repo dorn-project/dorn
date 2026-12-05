@@ -232,6 +232,15 @@ it does not build anything or search all possible resolutions. Without the flag,
 locking still prefers existing locked versions when possible, or the newest
 eligible versions for a fresh lock.
 
+The exact solver experiment is a separate `Solver` path, exercised by
+`bench/compare/joint.py` rather than by the production CLI. For each target,
+it uses binary version variables, at-most-one constraints and implications
+for active required dependencies. Per-version estimates are fixed for that
+target: a modeled cache hit costs zero, otherwise the estimated compile cost
+applies. The objective minimizes their total and then ordinal version distance.
+This experiment does not model feature selection, ABI compatibility, build
+variants, or dependency-key-sensitive cache hits.
+
 ### ADR-16 — Accepted: declarative-first recipes
 
 **Decision:** `boba-recipe` v1 parses package and checksummed source/patch metadata,

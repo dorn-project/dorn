@@ -1,7 +1,10 @@
 //! Resolves dependency requests to a lockfile. Does not build or install packages.
 
+mod exact;
 #[cfg(test)]
 mod tests;
+
+pub use exact::ExactSolver;
 
 use std::{
     cell::RefCell,
@@ -364,67 +367,82 @@ impl Solver for PubGrubSolver {
     }
 
     fn solve(&self, req: &ResolveRequest, registries: &Registries) -> Result<Lockfile, Error> {
-        if req.roots.iter().any(|root| {
-            !matches!(root.package.source, SourceId::Path(_)) || root.targets.is_empty()
-        }) {
-            return Err(Error::Request(
-                "roots must have a path source and at least one target",
-            ));
-        }
-        if req.roots.is_empty() {
-            return Err(Error::Request("at least one target is required"));
-        }
-        let mut targets: Vec<_> = req
-            .roots
-            .iter()
-            .flat_map(|root| root.targets.iter().cloned())
-            .collect();
-        targets.sort_by_cached_key(ToString::to_string);
-        targets.dedup();
-        let catalog = Catalog {
-            registries,
-            entries: RefCell::default(),
-        };
-        let mut reused = BTreeMap::<_, BTreeSet<_>>::new();
-        let mut packages: BTreeMap<_, _> = req
-            .roots
-            .iter()
-            .map(|root| (root.package.clone(), (None, None, None)))
-            .collect();
-        let mut edges = Edges::new();
-        let mut feature_targets = BTreeMap::<PackageId, BTreeMap<String, Vec<Target>>>::new();
+        solve(req, registries, None)
+    }
+}
 
-        for (index, target) in targets.iter().enumerate() {
-            let mut locked = Selection::new();
-            if req.policy == VersionPolicy::PreferLocked {
-                if let Some(lock) = req
-                    .locked
-                    .as_ref()
-                    .filter(|lock| lock.targets.contains(target))
-                {
-                    for package in lock.graph_for(target)?.packages {
-                        locked.insert(
-                            PackageKey {
-                                source: package.source.clone(),
-                                name: package.name.clone(),
-                            },
-                            package.version.clone(),
-                        );
-                    }
+fn solve(
+    req: &ResolveRequest,
+    registries: &Registries,
+    exact: Option<&ExactSolver<'_>>,
+) -> Result<Lockfile, Error> {
+    if req
+        .roots
+        .iter()
+        .any(|root| !matches!(root.package.source, SourceId::Path(_)) || root.targets.is_empty())
+    {
+        return Err(Error::Request(
+            "roots must have a path source and at least one target",
+        ));
+    }
+    if req.roots.is_empty() {
+        return Err(Error::Request("at least one target is required"));
+    }
+    let mut targets: Vec<_> = req
+        .roots
+        .iter()
+        .flat_map(|root| root.targets.iter().cloned())
+        .collect();
+    targets.sort_by_cached_key(ToString::to_string);
+    targets.dedup();
+    let catalog = Catalog {
+        registries,
+        entries: RefCell::default(),
+    };
+    let mut reused = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut packages: BTreeMap<_, _> = req
+        .roots
+        .iter()
+        .map(|root| (root.package.clone(), (None, None, None)))
+        .collect();
+    let mut edges = Edges::new();
+    let mut feature_targets = BTreeMap::<PackageId, BTreeMap<String, Vec<Target>>>::new();
+
+    for (index, target) in targets.iter().enumerate() {
+        let mut locked = Selection::new();
+        if req.policy == VersionPolicy::PreferLocked {
+            if let Some(lock) = req
+                .locked
+                .as_ref()
+                .filter(|lock| lock.targets.contains(target))
+            {
+                for package in lock.graph_for(target)?.packages {
+                    locked.insert(
+                        PackageKey {
+                            source: package.source.clone(),
+                            name: package.name.clone(),
+                        },
+                        package.version.clone(),
+                    );
                 }
             }
-            let provider = Provider {
-                req,
-                catalog: &catalog,
-                target,
-                reused: &reused,
-                locked,
-                roots: req
-                    .roots
-                    .iter()
-                    .filter(|root| root.targets.contains(target))
-                    .collect(),
-            };
+        }
+        let provider = Provider {
+            req,
+            catalog: &catalog,
+            target,
+            reused: &reused,
+            locked,
+            roots: req
+                .roots
+                .iter()
+                .filter(|root| root.targets.contains(target))
+                .collect(),
+        };
+        let mut enabled = BTreeMap::<_, BTreeSet<_>>::new();
+        let selected: Selection = if let Some(exact) = exact {
+            exact.select(&provider)?
+        } else {
             let resolved = pubgrub::resolve(&provider, Node::Root, Version::new(0, 0, 0)).map_err(
                 |error| match error {
                     PubGrubError::NoSolution(tree) => Error::Conflict(format!(
@@ -436,8 +454,7 @@ impl Solver for PubGrubSolver {
                     | PubGrubError::ErrorInShouldCancel(source) => source,
                 },
             )?;
-            let mut enabled = BTreeMap::<_, BTreeSet<_>>::new();
-            let selected: Selection = resolved
+            resolved
                 .into_iter()
                 .filter_map(|(node, version)| match node {
                     Node::Root => None,
@@ -447,91 +464,90 @@ impl Solver for PubGrubSolver {
                         None
                     }
                 })
-                .collect();
-            for root in &provider.roots {
-                record_edges(
-                    &mut edges,
-                    &root.package,
-                    active(&root.dependencies, target).filter(|dep| !dep.optional),
-                    &selected,
-                    index,
-                )?;
-            }
-            for (key, version) in &selected {
-                reused
-                    .entry(key.clone())
-                    .or_default()
-                    .insert(version.clone());
-                let summary = catalog
-                    .with_versions(key, |versions| versions.get(version).cloned())?
-                    .ok_or(Error::Request("solver selected an unindexed version"))?;
-                let mut optional = BTreeSet::new();
-                for feature in enabled.get(key).into_iter().flatten() {
-                    if let Some(implied) = summary.features.get(feature) {
-                        optional
-                            .extend(implied.iter().filter_map(|name| name.strip_prefix("dep:")));
-                        feature_targets
-                            .entry(summary.id.clone())
-                            .or_default()
-                            .entry(feature.clone())
-                            .or_default()
-                            .push(target.clone());
-                    }
-                }
-                record_edges(
-                    &mut edges,
-                    &summary.id,
-                    active(&summary.dependencies, target).filter(|dep| {
-                        !dep.optional || optional.contains(dep.name.to_string().as_str())
-                    }),
-                    &selected,
-                    index,
-                )?;
-                packages.insert(
-                    summary.id,
-                    (Some(summary.checksum), summary.sha256, summary.download_url),
-                );
-            }
+                .collect()
+        };
+        for root in &provider.roots {
+            record_edges(
+                &mut edges,
+                &root.package,
+                active(&root.dependencies, target).filter(|dep| !dep.optional),
+                &selected,
+                index,
+            )?;
         }
-
-        let mut dependencies = BTreeMap::<PackageId, Vec<LockedDependency>>::new();
-        for ((from, to), coverage) in edges {
-            dependencies
-                .entry(from)
+        for (key, version) in &selected {
+            reused
+                .entry(key.clone())
                 .or_default()
-                .push(LockedDependency {
-                    name: to.name,
-                    version: to.version,
-                    source: to.source,
-                    cfg: edge_cfg(&targets, &coverage)?,
-                });
+                .insert(version.clone());
+            let summary = catalog
+                .with_versions(key, |versions| versions.get(version).cloned())?
+                .ok_or(Error::Request("solver selected an unindexed version"))?;
+            let mut optional = BTreeSet::new();
+            for feature in enabled.get(key).into_iter().flatten() {
+                if let Some(implied) = summary.features.get(feature) {
+                    optional.extend(implied.iter().filter_map(|name| name.strip_prefix("dep:")));
+                    feature_targets
+                        .entry(summary.id.clone())
+                        .or_default()
+                        .entry(feature.clone())
+                        .or_default()
+                        .push(target.clone());
+                }
+            }
+            record_edges(
+                &mut edges,
+                &summary.id,
+                active(&summary.dependencies, target).filter(|dep| {
+                    !dep.optional || optional.contains(dep.name.to_string().as_str())
+                }),
+                &selected,
+                index,
+            )?;
+            packages.insert(
+                summary.id,
+                (Some(summary.checksum), summary.sha256, summary.download_url),
+            );
         }
-        Ok(Lockfile {
-            version: FORMAT_VERSION,
-            targets,
-            roots: req
-                .roots
-                .iter()
-                .map(|root| LockedRoot {
-                    source: root.package.source.clone(),
-                    targets: root.targets.clone(),
-                })
-                .collect(),
-            packages: packages
-                .into_iter()
-                .map(|(id, (checksum, sha256, download_url))| LockedPackage {
-                    dependencies: dependencies.remove(&id).unwrap_or_default(),
-                    features: feature_targets.remove(&id).unwrap_or_default(),
-                    name: id.name,
-                    version: id.version,
-                    source: id.source,
-                    checksum,
-                    sha256,
-                    download_url,
-                })
-                .collect(),
-        })
     }
+
+    let mut dependencies = BTreeMap::<PackageId, Vec<LockedDependency>>::new();
+    for ((from, to), coverage) in edges {
+        dependencies
+            .entry(from)
+            .or_default()
+            .push(LockedDependency {
+                name: to.name,
+                version: to.version,
+                source: to.source,
+                cfg: edge_cfg(&targets, &coverage)?,
+            });
+    }
+    Ok(Lockfile {
+        version: FORMAT_VERSION,
+        targets,
+        roots: req
+            .roots
+            .iter()
+            .map(|root| LockedRoot {
+                source: root.package.source.clone(),
+                targets: root.targets.clone(),
+            })
+            .collect(),
+        packages: packages
+            .into_iter()
+            .map(|(id, (checksum, sha256, download_url))| LockedPackage {
+                dependencies: dependencies.remove(&id).unwrap_or_default(),
+                features: feature_targets.remove(&id).unwrap_or_default(),
+                name: id.name,
+                version: id.version,
+                source: id.source,
+                checksum,
+                sha256,
+                download_url,
+            })
+            .collect(),
+    })
 }
 
 fn record_edges<'a>(
