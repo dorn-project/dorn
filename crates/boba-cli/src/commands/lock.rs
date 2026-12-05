@@ -367,9 +367,13 @@ fn increases_plan_cost(
     candidate: &PlanRequest<'_>,
     baseline: &PlanRequest<'_>,
     cache: &dyn BinaryCache,
-) -> Result<bool, boba_planner::Error> {
-    let candidate = JointPlanner.cost(candidate, cache, &UnitCompileCost)?;
-    let baseline = JointPlanner.cost(baseline, cache, &UnitCompileCost)?;
+) -> Result<bool, Box<boba_planner::Error>> {
+    let candidate = JointPlanner
+        .cost(candidate, cache, &UnitCompileCost)
+        .map_err(Box::new)?;
+    let baseline = JointPlanner
+        .cost(baseline, cache, &UnitCompileCost)
+        .map_err(Box::new)?;
     Ok(candidate.objective() > baseline.objective())
 }
 
