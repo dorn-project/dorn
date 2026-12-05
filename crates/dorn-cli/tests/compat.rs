@@ -43,10 +43,20 @@ fn index(registry: &Path, release: &Release) {
         return;
     }
     let upstream = download(release);
-    let repack =
-        !release.recipe.is_empty() || matches!(release.name, "pnggroup/libpng" | "facebook/zstd");
+    let cmake_patch = match release.name {
+        // Artifact capture requires regular files; keep libpng's aliases using its copy path.
+        name if name == LIBPNG.name => Some(("if(CMAKE_HOST_WIN32 AND NOT CYGWIN)", "if(TRUE)", 2)),
+        // The MSVC build of zstd names its static archive zstd_static.lib.
+        name if cfg!(windows) && name == LIBARCHIVE.name => Some((
+            "FIND_LIBRARY(ZSTD_LIBRARY NAMES zstd libzstd ",
+            "FIND_LIBRARY(ZSTD_LIBRARY NAMES zstd_static zstd libzstd ",
+            1,
+        )),
+        _ => None,
+    };
+    let repack = !release.recipe.is_empty() || release.name == ZSTD.name || cmake_patch.is_some();
     let archive = if repack {
-        fixture_archive(release, &upstream)
+        fixture_archive(release, &upstream, cmake_patch)
     } else {
         upstream
     };
@@ -89,7 +99,11 @@ fn download(release: &Release) -> Vec<u8> {
     upstream
 }
 
-fn fixture_archive(release: &Release, upstream: &[u8]) -> Vec<u8> {
+fn fixture_archive(
+    release: &Release,
+    upstream: &[u8],
+    cmake_patch: Option<(&str, &str, usize)>,
+) -> Vec<u8> {
     let mut source = tar::Archive::new(flate2::read::GzDecoder::new(upstream));
     let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
@@ -113,13 +127,13 @@ fn fixture_archive(release: &Release, upstream: &[u8]) -> Vec<u8> {
         let path = entry.path().unwrap().into_owned();
         assert!(path.starts_with(&root) && path != Path::new(&root).join("recipe.toml"));
         let mut header = entry.header().clone();
-        if release.name == LIBPNG.name && path == Path::new(&root).join("CMakeLists.txt") {
-            // Artifact capture requires regular files; keep libpng's aliases using its copy path.
+        if let Some((from, to, count)) =
+            cmake_patch.filter(|_| path == Path::new(&root).join("CMakeLists.txt"))
+        {
             let mut cmake = String::new();
             entry.read_to_string(&mut cmake).unwrap();
-            let condition = "if(CMAKE_HOST_WIN32 AND NOT CYGWIN)";
-            assert_eq!(cmake.matches(condition).count(), 2);
-            let cmake = cmake.replace(condition, "if(TRUE)");
+            assert_eq!(cmake.matches(from).count(), count);
+            let cmake = cmake.replace(from, to);
             header.set_size(cmake.len() as u64);
             archive
                 .append_data(&mut header, path, cmake.as_bytes())
@@ -478,6 +492,39 @@ macro_rules! consumer {
         }
     };
 }
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+package!(
+    LZ4_MSBUILD,
+    "lz4/lz4",
+    "1.10.0",
+    "https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0",
+    "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b",
+    "msbuild",
+    r#""msbuild.project" = "build/VS2022/liblz4/liblz4.vcxproj", "msbuild.artifact.lib/liblz4_static.lib" = "liblz4_static.lib", "msbuild.header.include/lz4.h" = "lib/lz4.h""#,
+    "",
+    &[]
+);
+consumer!(
+    #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+    lz4_msbuild,
+    LZ4_MSBUILD,
+    "C",
+    r#"
+archive(lz4 liblz4_static)
+target_link_libraries(consumer PRIVATE ${lz4})
+"#,
+    r#"
+#include <lz4.h>
+#include <string.h>
+int main(void) {
+    char encoded[LZ4_COMPRESSBOUND(4)], decoded[4];
+    int size = LZ4_compress_default("dorn", encoded, 4, sizeof encoded);
+    return size <= 0 || LZ4_decompress_safe(encoded, decoded, size, sizeof decoded) != 4
+        || memcmp(decoded, "dorn", 4) != 0;
+}
+"#
+);
 
 package!(
     ZLIB,
@@ -869,6 +916,10 @@ consumer!(
     INIH,
     "C",
     r#"
+if(MSVC)
+  # Meson names this static archive libinih.a even when it builds with MSVC.
+  set(CMAKE_STATIC_LIBRARY_SUFFIX ".a")
+endif()
 archive(inih inih libinih)
 target_link_libraries(consumer PRIVATE ${inih})
 "#,
@@ -1143,7 +1194,12 @@ package!(
     "https://github.com/protocolbuffers/protobuf/releases/download/v28.3/protobuf-28.3.tar.gz",
     "7c3ebd7aaedd86fa5dc479a0fda803f602caaf78d8aff7ce83b89e1b8ae7442a",
     "cmake",
-    r#""cmake.protobuf_BUILD_TESTS" = "OFF", "cmake.protobuf_BUILD_PROTOC_BINARIES" = "OFF", "cmake.protobuf_BUILD_LIBPROTOC" = "OFF", "cmake.protobuf_ABSL_PROVIDER" = "package", "cmake.protobuf_WITH_ZLIB" = "OFF", "cmake.CMAKE_CXX_STANDARD" = "17""#,
+    // Protobuf defaults to /MT, but the external Abseil and consumer use /MD.
+    if cfg!(windows) {
+        r#""cmake.protobuf_BUILD_TESTS" = "OFF", "cmake.protobuf_BUILD_PROTOC_BINARIES" = "OFF", "cmake.protobuf_BUILD_LIBPROTOC" = "OFF", "cmake.protobuf_ABSL_PROVIDER" = "package", "cmake.protobuf_WITH_ZLIB" = "OFF", "cmake.CMAKE_CXX_STANDARD" = "17", "cmake.protobuf_MSVC_STATIC_RUNTIME" = "OFF""#
+    } else {
+        r#""cmake.protobuf_BUILD_TESTS" = "OFF", "cmake.protobuf_BUILD_PROTOC_BINARIES" = "OFF", "cmake.protobuf_BUILD_LIBPROTOC" = "OFF", "cmake.protobuf_ABSL_PROVIDER" = "package", "cmake.protobuf_WITH_ZLIB" = "OFF", "cmake.CMAKE_CXX_STANDARD" = "17""#
+    },
     "",
     &[&ABSEIL]
 );
@@ -1328,7 +1384,8 @@ package!(
     "https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4",
     "c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01",
     "cmake",
-    r#""cmake.GLFW_BUILD_WIN32" = "OFF", "cmake.GLFW_BUILD_COCOA" = "OFF", "cmake.GLFW_BUILD_X11" = "OFF", "cmake.GLFW_BUILD_WAYLAND" = "OFF", "cmake.GLFW_BUILD_DOCS" = "OFF", "cmake.GLFW_BUILD_EXAMPLES" = "OFF", "cmake.GLFW_BUILD_TESTS" = "OFF""#,
+    // The Win32 backend avoids a zero-length platform table in MSVC; the consumer still selects Null.
+    r#""cmake.GLFW_BUILD_COCOA" = "OFF", "cmake.GLFW_BUILD_X11" = "OFF", "cmake.GLFW_BUILD_WAYLAND" = "OFF", "cmake.GLFW_BUILD_DOCS" = "OFF", "cmake.GLFW_BUILD_EXAMPLES" = "OFF", "cmake.GLFW_BUILD_TESTS" = "OFF""#,
     "",
     &[]
 );

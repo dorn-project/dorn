@@ -14,38 +14,39 @@ every build variant.
 
 | Test | Library (upstream release) | Build system / configuration | Registry | Linux x86-64 | Windows x64 MSVC | macOS arm64 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `zlib` | zlib 1.3.1 | CMake; consumer links static | Local Dorn v1 | Pass | Untested | Pass |
-| `fmt` | fmt 11.2.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass |
-| `spdlog` | spdlog 1.15.3 | CMake; static, external fmt | Local Dorn v1 | Pass | Untested | Pass |
-| `nlohmann_json` | nlohmann/json 3.12.0 | CMake; header-only | Local Dorn v1 | Pass | Untested | Pass |
-| `catch2` | Catch2 3.8.1 | CMake; static | Local Dorn v1 | Pass | Untested | Pass |
-| `googletest` | GoogleTest 1.17.0 | CMake; static, no GoogleMock | Local Dorn v1 | Pass | Untested | Pass |
-| `libpng` | libpng 1.6.47 | CMake; static, zlib dependency, alias-copy patch | Local Dorn v1 | Pass | Untested | Pass |
-| `sqlite` | SQLite 3.49.1 | Declarative recipe; static amalgamation, loadable extensions disabled | Local Dorn v1 | Pass | Untested | Pass |
+| `zlib` | zlib 1.3.1 | CMake; consumer links static | Local Dorn v1 | Pass | Pass | Pass |
+| `fmt` | fmt 11.2.0 | CMake; static | Local Dorn v1 | Pass | Pass | Pass |
+| `spdlog` | spdlog 1.15.3 | CMake; static, external fmt | Local Dorn v1 | Pass | Pass | Pass |
+| `nlohmann_json` | nlohmann/json 3.12.0 | CMake; header-only | Local Dorn v1 | Pass | Pass | Pass |
+| `catch2` | Catch2 3.8.1 | CMake; static | Local Dorn v1 | Pass | Pass | Pass |
+| `googletest` | GoogleTest 1.17.0 | CMake; static, no GoogleMock | Local Dorn v1 | Pass | Pass | Pass |
+| `libpng` | libpng 1.6.47 | CMake; static, zlib dependency, alias-copy patch | Local Dorn v1 | Pass | Pass | Pass |
+| `sqlite` | SQLite 3.49.1 | Declarative recipe; static amalgamation, loadable extensions disabled | Local Dorn v1 | Pass | Pass | Pass |
 | `lua` | Lua 5.4.8 | Upstream Makefile (`posix`) via a recipe step; static | Local Dorn v1 | Pass | Not applicable (Unix recipe) | Pass |
-| `pcre2` | PCRE2 10.45 | CMake; static, 8-bit API | Local Dorn v1 | Pass | Untested | Pass |
-| `libuv` | libuv 1.51.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass |
-| `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass (CMake policy minimum 3.5) |
-| `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Untested | Pass |
+| `pcre2` | PCRE2 10.45 | CMake; static, 8-bit API | Local Dorn v1 | Pass | Pass | Pass |
+| `libuv` | libuv 1.51.0 | CMake; static | Local Dorn v1 | Pass | Pass | Pass |
+| `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Pass (CMake policy minimum 3.5) | Pass (CMake policy minimum 3.5) |
+| `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Pass (`libinih.a`) | Pass |
 | `libogg` | libogg 1.3.5 | Autotools; static | Local Dorn v1 | Pass | Not applicable (Autotools backend) | Pass |
-| `zstd` | zstd 1.5.7 | CMake; static, upstream CMake subdirectory | Local Dorn v1 | Pass | Untested | Pass |
-| `openssl` | OpenSSL 3.5.1 | Configure/Make via recipe; static, no apps or modules | Local Dorn v1 | Pass | Untested | Pass |
-| `libjpeg_turbo` | libjpeg-turbo 3.1.1 | CMake; static, no SIMD | Local Dorn v1 | Pass | Untested | Pass |
-| `boost` | Boost 1.88.0 | CMake; static Program_options and header-only Optional | Local Dorn v1 | Pass | Untested | Pass |
-| `abseil` | Abseil 20240722.0 | CMake; static, C++17 | Local Dorn v1 | Pass | Untested | Pass |
-| `protobuf` | Protobuf 28.3 | CMake; static, external Abseil, no protoc | Local Dorn v1 | Pass | Untested | Pass |
-| `curl` | curl 8.14.1 | CMake; static HTTP(S), OpenSSL and zlib | Local Dorn v1 | Pass | Untested | Pass |
-| `libxml2` | libxml2 2.14.4 | CMake; static, no iconv, Python, or modules | Local Dorn v1 | Pass | Untested | Pass |
-| `freetype` | FreeType 2.13.3 | CMake; static, requires libpng and zlib | Local Dorn v1 | Pass | Untested | Pass |
-| `harfbuzz` | HarfBuzz 11.2.1 | CMake; static, FreeType integration | Local Dorn v1 | Pass | Untested | Pass (Apple frameworks linked) |
-| `glfw` | GLFW 3.4 | CMake; static, null platform, no graphics context | Local Dorn v1 | Pass | Untested | Pass |
-| `icu` | ICU 77.1 | Configure/Make via recipe; static libraries and Unicode data | Local Dorn v1 | Pass | Untested | Pass (bundled data, no Python) |
-| `json_records_cli` | JSON records CLI | CMake app; nlohmann/json, SQLite, fmt | Local Dorn v1 | Pass | Untested | Pass |
-| `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Untested | Pass |
-| `bsdtar` | libarchive 3.8.1 | Upstream CMake CLI; gzip via zlib and Zstandard via zstd | Local Dorn v1 | Pass | Untested | Pass |
-| `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Untested | Pass |
-| `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Untested | Pass |
-| `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Untested | Pass |
+| `zstd` | zstd 1.5.7 | CMake; static, upstream CMake subdirectory | Local Dorn v1 | Pass | Pass | Pass |
+| `openssl` | OpenSSL 3.5.1 | Configure/Make via recipe; static, no apps or modules | Local Dorn v1 | Pass | Not applicable (Unix recipe) | Pass |
+| `libjpeg_turbo` | libjpeg-turbo 3.1.1 | CMake; static, no SIMD | Local Dorn v1 | Pass | Pass | Pass |
+| `boost` | Boost 1.88.0 | CMake; static Program_options and header-only Optional | Local Dorn v1 | Pass | Pass | Pass |
+| `abseil` | Abseil 20240722.0 | CMake; static, C++17 | Local Dorn v1 | Pass | Pass | Pass |
+| `protobuf` | Protobuf 28.3 | CMake; static, external Abseil, no protoc | Local Dorn v1 | Pass | Pass (dynamic MSVC runtime) | Pass |
+| `curl` | curl 8.14.1 | CMake; static HTTP(S), OpenSSL and zlib | Local Dorn v1 | Pass | Not applicable (depends on Unix OpenSSL recipe) | Pass |
+| `libxml2` | libxml2 2.14.4 | CMake; static, no iconv, Python, or modules | Local Dorn v1 | Pass | Pass | Pass |
+| `freetype` | FreeType 2.13.3 | CMake; static, requires libpng and zlib | Local Dorn v1 | Pass | Pass | Pass |
+| `harfbuzz` | HarfBuzz 11.2.1 | CMake; static, FreeType integration | Local Dorn v1 | Pass | Pass | Pass (Apple frameworks linked) |
+| `glfw` | GLFW 3.4 | CMake; static, null platform, no graphics context | Local Dorn v1 | Pass | Pass (Win32 backend built, null platform used) | Pass |
+| `icu` | ICU 77.1 | Configure/Make via recipe; static libraries and Unicode data | Local Dorn v1 | Pass | Not applicable (Unix recipe) | Pass (bundled data, no Python) |
+| `json_records_cli` | JSON records CLI | CMake app; nlohmann/json, SQLite, fmt | Local Dorn v1 | Pass | Pass | Pass |
+| `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Pass | Pass |
+| `bsdtar` | libarchive 3.8.1 | Upstream CMake CLI; gzip via zlib and Zstandard via zstd | Local Dorn v1 | Pass | Pass (`zstd_static.lib`) | Pass |
+| `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Pass | Pass |
+| `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Pass | Pass |
+| `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Pass | Pass |
+| `lz4_msbuild` | LZ4 1.10.0 | MSBuild; upstream VS2022 project, static | Local Dorn v1 | Not applicable (MSBuild backend) | Pass | Not applicable (MSBuild backend) |
 
 The two consumer CLIs declare their dependencies in `dorn.toml` and are
 published to the temporary registry. Dorn's build command builds dependencies
@@ -123,5 +124,4 @@ The existing ignored suites also passed on this Linux host. They cover a
 synthetic package through the vcpkg filesystem adapter, real fmt through vcpkg
 metadata migration into a local registry, and additional shared-library,
 cross-build, and signed remote **binary cache** cases. The native Git registry
-format crate is on main, but the CLI client is not. This matrix does not yet
-cover a real MSBuild package.
+format crate is on main, but the CLI client is not.
