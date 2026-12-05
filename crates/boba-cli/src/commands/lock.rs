@@ -90,7 +90,9 @@ pub(crate) fn run(
         seed
     } else {
         let baseline = PubGrubSolver.solve(&request, &registries)?;
-        if let Some(paths) = paths.filter(|_| baseline.targets.contains(target)) {
+        if let Some(paths) =
+            paths.filter(|_| request.locked.is_none() && baseline.targets.contains(target))
+        {
             match prefer_cached_lock(&request, &registries, &baseline, paths, target) {
                 Ok(Some(cached)) => cached,
                 Ok(None) => baseline,
@@ -483,7 +485,33 @@ fn prefer_cached_lock(
     let best = JointPlanner
         .choose(candidates, &cache, &UnitCompileCost)
         .map_err(Box::new)?;
-    Ok(best.filter(|lock| *lock == &cached).cloned())
+    if best != Some(&cached) {
+        return Ok(None);
+    }
+    for target in &cached.targets {
+        GreedyPlanner
+            .validate_build_order(&cached, target)
+            .map_err(Box::new)?;
+    }
+    for package in &cached.packages {
+        if cached
+            .roots
+            .iter()
+            .any(|root| root.source == package.source)
+        {
+            continue;
+        }
+        let id = PackageId {
+            source: package.source.clone(),
+            name: package.name.clone(),
+            version: package.version.clone(),
+        };
+        let registry = registries
+            .get(&id.source)
+            .ok_or_else(|| boba_resolver::Error::MissingRegistry(id.source.clone()))?;
+        build_backend(&id, &registry.package(&id)?.build.backend)?;
+    }
+    Ok(Some(cached))
 }
 
 fn plan_request<'a>(

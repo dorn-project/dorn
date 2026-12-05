@@ -216,7 +216,7 @@ Locks record the enabled features per package and target. The planner adds
 neither the planner nor the resolver depends on the other.
 **Rationale:** Keep the baseline independent while allowing later tradeoffs across versions,
 ABI, build configuration, compile cost, and cache reuse.
-**Consequences:** The adaptive solver's PubGrub baseline can compare its
+**Consequences:** For a fresh lock, the adaptive solver's PubGrub baseline can compare its
 normal resolution with one that prefers the highest eligible cached version
 of each source-aware package. The local `binary-cache/versions-v1` index records build keys
 with their package identities after a source build; older entries and remote-only
@@ -231,7 +231,9 @@ release builds for `--target` (host by default), with one compile-cost unit per
 source build and only local cache lookups. It writes the winning universal lock;
 it does not build anything or search all possible resolutions. The baseline
 prefers existing locked versions when possible, or the newest eligible
-versions for a fresh lock, unless cache-aware planning finds a lower cost.
+versions for a fresh lock, unless cache-aware planning finds a better candidate.
+A cache-preferred candidate must have supported backends and valid build order
+on every locked target.
 
 #### Lock solver pipeline
 

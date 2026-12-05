@@ -328,6 +328,68 @@ fn adaptive_lock_prefers_a_cached_compatible_version() {
     success(boba(&consumer, &["lock"]));
     assert_eq!(selected(), "1.2.0");
     success(boba(&consumer, &["lock", "--locked"]));
+
+    let (other_target, cfg) = if boba_core::Target::host().os == boba_core::Os::Windows {
+        ("x86_64-linux-gnu", "linux")
+    } else {
+        ("x86_64-windows-msvc", "windows")
+    };
+    let manifest = consumer.join("boba.toml");
+    let input = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        manifest,
+        input.replace(
+            &format!("targets = ['{target}']"),
+            &format!("targets = ['{target}', '{other_target}']"),
+        ),
+    )
+    .unwrap();
+    let index = registry.join("index/test/lib.toml");
+    let mut contents: toml::Table = fs::read_to_string(&index).unwrap().parse().unwrap();
+    let cached_release = contents["version"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|release| release["version"].as_str() == Some("1.2.0"))
+        .unwrap()
+        .as_table_mut()
+        .unwrap();
+    let dependency: toml::Table = format!("name = 'bad'\nreq = '*'\ncfg = 'cfg({cfg})'\n")
+        .parse()
+        .unwrap();
+    cached_release.insert("dependency".into(), vec![dependency].into());
+    fs::write(index, toml::to_string(&contents).unwrap()).unwrap();
+    fs::write(
+        registry.join("index/bad.toml"),
+        format!(
+            "[[version]]\nversion = '1.0.0'\nchecksum = '{}'\narchive = 'lib.tar'\n\
+             build = {{ backend = 'msbuild' }}\n",
+            boba_core::Digest::of(b"unused archive")
+        ),
+    )
+    .unwrap();
+    fs::remove_file(&lock_path).unwrap();
+    let output = boba(&consumer, &["--offline", "-v", "lock"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("cache-aware baseline unavailable; unsupported build backend msbuild"),
+        "{stderr}"
+    );
+    success(output);
+    let lock: boba_lockfile::Lockfile =
+        boba_lockfile::Lockfile::from_str(&fs::read_to_string(lock_path).unwrap()).unwrap();
+    let graph = lock.graph_for(&other_target.parse().unwrap()).unwrap();
+    assert!(
+        graph
+            .packages
+            .iter()
+            .all(|pkg| pkg.name.to_string() != "bad")
+    );
+    assert!(
+        graph.packages.iter().any(|pkg| {
+            pkg.name.to_string() == "test/lib" && pkg.version.to_string() == "1.3.0"
+        })
+    );
 }
 
 #[test]
