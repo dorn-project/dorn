@@ -467,6 +467,27 @@ impl GitRegistry {
     }
 
     fn summary(&self, name: &PackageName, release: &Release) -> PackageSummary {
+        let mut options = release.build.options.clone();
+        // Sidecars change the staged tree, so they key builds for lock planning and build alike.
+        options.insert(
+            "dorn.git-sidecars".into(),
+            format!(
+                "strip={};recipe={};patches={}",
+                release.source.strip_components,
+                release
+                    .build
+                    .recipe
+                    .map(|digest| digest.to_string())
+                    .unwrap_or_default(),
+                release
+                    .build
+                    .patches
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        );
         PackageSummary {
             id: PackageId {
                 name: name.clone(),
@@ -492,7 +513,7 @@ impl GitRegistry {
             features: release.features.clone(),
             build: PackageBuild {
                 backend: release.build.backend.as_str().into(),
-                options: release.build.options.clone(),
+                options,
             },
             language: release.metadata.language.clone(),
         }

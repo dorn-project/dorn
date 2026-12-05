@@ -111,7 +111,6 @@ pub(super) fn build(
             }
             .into());
         }
-        let mut sidecar_key = None;
         if let Some(registry) = project.git(package) {
             let release = registry.release(package)?;
             let (recipe, patches) = registry.sidecars(package)?;
@@ -128,23 +127,6 @@ pub(super) fn build(
                     Ok::<_, Error>(String::from_utf8(bytes).expect("verify_recipe checks UTF-8"))
                 })
                 .transpose()?;
-            // Sidecars change the staged tree, so they are part of the build key.
-            sidecar_key = Some(format!(
-                "strip={};recipe={};patches={}",
-                release.source.strip_components,
-                release
-                    .build
-                    .recipe
-                    .map(|digest| digest.to_string())
-                    .unwrap_or_default(),
-                release
-                    .build
-                    .patches
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ));
             sidecars.insert(
                 package.clone(),
                 SourceSidecars {
@@ -159,11 +141,15 @@ pub(super) fn build(
                 Some(toolchain.compiler.family)
             })?;
         backends.insert(package.clone(), backend);
-        let mut config = build_config(summary, &toolchain, profile, msvc_toolset.as_deref());
-        if let Some(key) = sidecar_key {
-            config.options.insert("dorn.git-sidecars".into(), key);
-        }
-        configs.insert(package.key(), vec![config]);
+        configs.insert(
+            package.key(),
+            vec![build_config(
+                summary,
+                &toolchain,
+                profile,
+                msvc_toolset.as_deref(),
+            )],
+        );
     }
     let remote = project
         .cache
