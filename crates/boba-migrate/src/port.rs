@@ -523,7 +523,14 @@ pub(crate) fn vcpkg_port(
                     && args
                         .iter()
                         .position(|arg| arg == "CONFIG_PATH")
-                        .is_none_or(|at| args.get(at + 1).is_some_and(|path| searched(path))) => {}
+                        .is_none_or(|at| {
+                            let package = args
+                                .iter()
+                                .position(|arg| arg == "PACKAGE_NAME")
+                                .and_then(|at| args.get(at + 1))
+                                .map_or(old_name, |name| name.as_str());
+                            args.get(at + 1).is_some_and(|path| searched(path, package))
+                        }) => {}
             "vcpkg_install_copyright" if conditions == 0 => {
                 let key = "boba.vcpkg-copyright";
                 match source_root.as_deref().and_then(|root| copyright(args, root)) {
@@ -750,9 +757,10 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
     commands
 }
 
-/// Whether `find_package` searches `path` under a prefix on every platform:
-/// `(lib|share)/cmake/<name>`, `(lib|share)/<name>` or `(lib|share)/<name>/cmake`.
-fn searched(path: &str) -> bool {
+/// Whether `find_package(<package>)` searches `path` under a prefix on every platform:
+/// `(lib|share)/cmake/<name>`, `(lib|share)/<name>` or `(lib|share)/<name>/cmake`, where
+/// `<name>` starts with `<package>`, ignoring case.
+fn searched(path: &str, package: &str) -> bool {
     let parts: Vec<_> = path
         .trim_matches('"')
         .trim_end_matches('/')
@@ -761,13 +769,22 @@ fn searched(path: &str) -> bool {
     matches!(
         parts.as_slice(),
         ["lib" | "share", name] | ["lib" | "share", "cmake", name] | ["lib" | "share", name, "cmake" | "CMake"]
-            if !name.is_empty()
-    )
+            if name.to_ascii_lowercase().starts_with(&package.trim_matches('"').to_ascii_lowercase())
+    ) && !package.trim_matches('"').is_empty()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_paths_must_match_the_package_name() {
+        assert!(searched("lib/cmake/demo", "demo"));
+        assert!(searched("\"share/Demo-1.0/cmake\"", "demo"));
+        assert!(!searched("lib/cmake/internal", "demo"));
+        assert!(!searched("cmake", "demo"));
+        assert!(!searched("lib/cmake/demo", ""));
+    }
 
     #[test]
     fn splits_unescaped_semicolons_in_cmake_options() {
