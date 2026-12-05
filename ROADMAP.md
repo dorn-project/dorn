@@ -43,7 +43,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; see N6 for isolation. |
 | [x] **N3** ELF compile driver | build | N2, I7 | Ubuntu | Verified PIC, shared C/C++ recipes, SONAMEs, origin-relative RUNPATH, and a relocated installed consumer on Ubuntu x86-64 with GCC 11 and Clang 14. Linux ARM64, macOS, and Windows unverified. |
 | [x] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang architecture, SDK and deployment flags for compile and link; shared LZ4 and its installed consumer verified on macOS arm64. |
-| [ ] **N5** Windows compile driver | build | N2, T4 | Windows | MSVC/clang-cl flags, libraries, and exports. |
+| [x] **N5** Windows compile driver | build | N2, T4 | Windows | Static libraries, DLL exports and import libraries; installed DLL consumers ran with MSVC and clang-cl on Windows x64. Native ARM64 and Linux/macOS regression checks not run. |
 | [x] **I1** Destination validation | install | F1 | Any | Validate absolute prefixes, cache exclusions, collisions, and package ownership before writes. |
 | [x] **I2** Copy and receipts | install | I1 | Any | Verify source blobs, materialize private copies, and record post-relocation digests. |
 | [x] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only. Windows falls back to safe copies. |
@@ -71,7 +71,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; libogg consumer verified on Linux and macOS arm64. macOS x86-64 unverified. |
-| [ ] **B6** MSBuild | build | B4, T4 | Windows | Deferred: project builds have no standard install target. Define explicit artifact/header staging and verify x64 and ARM64 configurations. |
+| [x] **B6** MSBuild | build | B4, T4 | Windows | CLI dispatch with explicit file staging; Windows x64 lock/install and DLL consumer, plus ARM64 solution cross-build verified. Native Windows ARM64 and macOS not run. |
 | [x] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap and macOS sandbox-exec isolate filesystem and network. Native macOS arm64 compile and isolation verified; macOS x86-64 unverified and Linux not rechecked for this change. Windows remains opt-in via `--allow-unsandboxed` and was not rechecked. |
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |

@@ -9,7 +9,7 @@ use std::{
 };
 
 use boba_abi::CompilerFamily;
-use boba_core::Os;
+use boba_core::{Arch, Os};
 use boba_recipe::{Library, LibraryKind, Recipe, ResolvedRecipe, Step};
 
 use crate::{BuildBackend, BuildContext, Error};
@@ -404,9 +404,10 @@ fn msvc_compile_args(
     debug: bool,
     cxx: bool,
     standard: Option<&str>,
+    clang: bool,
     includes: &[PathBuf],
     defines: &BTreeMap<String, String>,
-) -> Vec<OsString> {
+) -> Result<Vec<OsString>, Error> {
     let mut args = vec![
         "/nologo".into(),
         "/c".into(),
@@ -418,8 +419,34 @@ fn msvc_compile_args(
     if debug {
         args.push("/Z7".into());
     }
+    if cxx {
+        args.push("/EHsc".into());
+    }
     if let Some(standard) = standard {
-        args.push(prefixed("/std:", standard));
+        let mode = if cxx { "c++" } else { "c" };
+        if clang {
+            args.push(match (cxx, standard) {
+                (true, "latest" | "c++latest") => "/std:c++latest".into(),
+                (true, "23preview" | "c++23preview") => "/clang:-std=c++23".into(),
+                _ if standard.as_bytes().first().is_some_and(u8::is_ascii_digit) => {
+                    format!("/clang:-std={mode}{standard}").into()
+                }
+                _ => format!("/clang:-std={standard}").into(),
+            });
+        } else {
+            let version = standard.strip_prefix(mode).unwrap_or(standard);
+            if !cxx && !matches!(version, "11" | "17") {
+                return Err(invalid(format!(
+                    "MSVC does not support C standard {standard}"
+                )));
+            }
+            if cxx && !matches!(version, "14" | "17" | "20" | "23preview" | "latest") {
+                return Err(invalid(format!(
+                    "MSVC does not support C++ standard {standard}"
+                )));
+            }
+            args.push(format!("/std:{mode}{version}").into());
+        }
     }
     args.extend(includes.iter().map(|path| prefixed("/I", path)));
     args.extend(
@@ -427,15 +454,24 @@ fn msvc_compile_args(
             .iter()
             .map(|(name, value)| prefixed("/D", format!("{name}={value}"))),
     );
-    args
+    Ok(args)
 }
 
-fn msvc_output_args(output: &Path, import_lib: Option<&Path>) -> Vec<OsString> {
-    let mut args = vec!["/nologo".into(), prefixed("/OUT:", output)];
+fn msvc_output_args(
+    arch: &Arch,
+    output: &Path,
+    import_lib: Option<&Path>,
+) -> Result<Vec<OsString>, Error> {
+    let machine = match arch {
+        Arch::X86_64 => "/MACHINE:X64",
+        Arch::Aarch64 => "/MACHINE:ARM64",
+        Arch::Other(name) => return Err(invalid(format!("unsupported MSVC architecture: {name}"))),
+    };
+    let mut args = vec!["/nologo".into(), machine.into(), prefixed("/OUT:", output)];
     if let Some(import_lib) = import_lib {
         args.extend(["/DLL".into(), prefixed("/IMPLIB:", import_lib)]);
     }
-    args
+    Ok(args)
 }
 
 impl Driver<'_> {
@@ -511,7 +547,15 @@ impl Driver<'_> {
             let standard = standards[usize::from(cxx)];
             let object = dir.join(format!("{i}.{}", if self.msvc { "obj" } else { "o" }));
             let mut args = if self.msvc {
-                msvc_compile_args(&object, debug, cxx, standard, &includes, defines)
+                msvc_compile_args(
+                    &object,
+                    debug,
+                    cxx,
+                    standard,
+                    self.ctx.toolchain.compiler.family == CompilerFamily::ClangCl,
+                    &includes,
+                    defines,
+                )?
             } else {
                 let mut args = vec![
                     "-c".into(),
@@ -574,7 +618,7 @@ impl Driver<'_> {
             })
             .ok_or_else(|| invalid("static library archiver was not found"))?;
         let mut args = if self.msvc {
-            msvc_output_args(output, None)
+            msvc_output_args(&self.ctx.toolchain.target.arch, output, None)?
         } else {
             vec!["rcs".into(), output.as_os_str().into()]
         };
@@ -593,7 +637,11 @@ impl Driver<'_> {
     ) -> Result<(), Error> {
         let mut args: Vec<OsString> = objects.iter().map(|path| path.as_os_str().into()).collect();
         if self.msvc {
-            args.extend(msvc_output_args(output, import_lib));
+            args.extend(msvc_output_args(
+                &self.ctx.toolchain.target.arch,
+                output,
+                import_lib,
+            )?);
         } else {
             let os = &self.ctx.toolchain.target.os;
             let darwin = *os == Os::Macos;
@@ -671,7 +719,21 @@ impl Driver<'_> {
         } else {
             self.compiler(cxx)?.to_path_buf()
         };
-        process(self.ctx, &tool, &args, None)
+        process(self.ctx, &tool, &args, None)?;
+        if let Some(import_lib) = import_lib {
+            if !import_lib.is_file() {
+                return Err(invalid(format!(
+                    "{} did not produce an import library; export the public symbols from the DLL",
+                    output.display()
+                )));
+            }
+            match fs::remove_file(import_lib.with_extension("exp")) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -744,7 +806,7 @@ fn build_library(
             .libraries
             .iter()
             .position(|item| item.name == lib.name)
-            .expect("library is from recipe");
+            .ok_or_else(|| invalid(format!("unknown library: {}", lib.name)))?;
         let (objects, cxx) = driver.compile(
             index,
             &lib.sources,
@@ -795,7 +857,7 @@ mod tests {
         let includes = ["include dir".into()];
         let defines = [("API_EXPORT".into(), "1".into())].into();
         assert_eq!(
-            msvc_compile_args(object, false, false, None, &includes, &defines),
+            msvc_compile_args(object, false, false, None, false, &includes, &defines).unwrap(),
             [
                 "/nologo",
                 "/c",
@@ -808,7 +870,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            msvc_compile_args(object, true, true, Some("c++20"), &[], &BTreeMap::new()),
+            msvc_compile_args(object, true, true, Some("20"), false, &[], &BTreeMap::new())
+                .unwrap(),
             [
                 "/nologo",
                 "/c",
@@ -817,29 +880,221 @@ mod tests {
                 "/MDd",
                 "/Foobj dir/0.obj",
                 "/Z7",
+                "/EHsc",
                 "/std:c++20"
             ]
         );
         assert_eq!(
-            msvc_output_args(Path::new("bin/app.exe"), None),
-            ["/nologo", "/OUT:bin/app.exe"]
+            msvc_output_args(&Arch::X86_64, Path::new("bin/app.exe"), None).unwrap(),
+            ["/nologo", "/MACHINE:X64", "/OUT:bin/app.exe"]
         );
         assert_eq!(
-            msvc_output_args(Path::new("lib/static.lib"), None),
-            ["/nologo", "/OUT:lib/static.lib"]
+            msvc_output_args(&Arch::Aarch64, Path::new("lib/static.lib"), None).unwrap(),
+            ["/nologo", "/MACHINE:ARM64", "/OUT:lib/static.lib"]
         );
         assert_eq!(
             msvc_output_args(
+                &Arch::X86_64,
                 Path::new("bin/shared.dll"),
                 Some(Path::new("lib/shared.lib"))
-            ),
+            )
+            .unwrap(),
             [
                 "/nologo",
+                "/MACHINE:X64",
                 "/OUT:bin/shared.dll",
                 "/DLL",
                 "/IMPLIB:lib/shared.lib"
             ]
         );
+        let args = |standard, clang| {
+            msvc_compile_args(object, false, false, Some(standard), clang, &[], &defines)
+        };
+        assert!(args("c17", false).unwrap().contains(&"/std:c17".into()));
+        assert!(args("99", false).is_err());
+        assert!(
+            args("99", true)
+                .unwrap()
+                .contains(&"/clang:-std=c99".into())
+        );
+    }
+
+    #[test]
+    fn clang_cl_maps_explicit_dialects_and_standard_shorthand() {
+        for (cxx, standard, expected) in [
+            (false, "11", "/clang:-std=c11"),
+            (false, "c11", "/clang:-std=c11"),
+            (false, "gnu11", "/clang:-std=gnu11"),
+            (true, "17", "/clang:-std=c++17"),
+            (true, "c++17", "/clang:-std=c++17"),
+            (true, "gnu++17", "/clang:-std=gnu++17"),
+            (true, "latest", "/std:c++latest"),
+            (true, "c++latest", "/std:c++latest"),
+            (true, "23preview", "/clang:-std=c++23"),
+            (true, "c++23preview", "/clang:-std=c++23"),
+        ] {
+            let args = msvc_compile_args(
+                Path::new("0.obj"),
+                false,
+                cxx,
+                Some(standard),
+                true,
+                &[],
+                &BTreeMap::new(),
+            )
+            .unwrap();
+            assert_eq!(args.last().unwrap(), expected);
+        }
+        for (cxx, standard) in [(false, "gnu11"), (true, "gnu++17")] {
+            assert!(
+                msvc_compile_args(
+                    Path::new("0.obj"),
+                    false,
+                    cxx,
+                    Some(standard),
+                    false,
+                    &[],
+                    &BTreeMap::new(),
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn msvc_installed_dll_consumer() {
+        windows_dll_consumer(&boba_toolchain::MsvcProbe);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clang_cl_installed_dll_consumer() {
+        windows_dll_consumer(&boba_toolchain::ClangClProbe);
+    }
+
+    #[cfg(windows)]
+    fn windows_dll_consumer(probe: &dyn boba_toolchain::ToolchainProbe) {
+        let env = boba_toolchain::ProbeEnv::from_process();
+        let host = boba_core::Target::host();
+        let Some(toolchain) = probe
+            .probe(&env)
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.target == host)
+        else {
+            eprintln!(
+                "skipping DLL consumer: {} unavailable for {host}",
+                probe.name()
+            );
+            return;
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let mut ctx = crate::cmake::tests::context(temp.path());
+        ctx.host = host;
+        ctx.env = boba_toolchain::msvc_build_env(env, &toolchain).unwrap();
+        ctx.toolchain = toolchain;
+        ctx.profile = "release".into();
+        ctx.dependency_prefixes.clear();
+        let setup = |dir: &Path, recipe: &str, files: &[(&str, &str)]| {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(
+                dir.join("recipe.toml"),
+                format!(
+                    r#"recipe = 1
+[package]
+name = "test"
+version = "1.0.0"
+[source]
+url = "file:///fixture"
+checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+{recipe}"#
+                ),
+            )
+            .unwrap();
+            for (name, contents) in files {
+                fs::write(dir.join(name), contents).unwrap();
+            }
+        };
+        setup(
+            &ctx.source_dir,
+            r#"
+[[library]]
+name = "helper"
+kind = "static"
+sources = ["helper.cpp"]
+cxx-standard = "17"
+
+[[library]]
+name = "answer"
+kind = "shared"
+sources = ["answer.c"]
+defines = { BUILD_ANSWER = "1" }
+c-standard = "11"
+link = ["helper", "kernel32.lib"]
+
+[[install]]
+from = "answer.h"
+to = "include/answer.h"
+"#,
+            &[
+                ("helper.cpp", "extern \"C\" int helper(void) { return 42; }"),
+                (
+                    "answer.h",
+                    "#ifdef BUILD_ANSWER\n#define API __declspec(dllexport)\n#else\n#define API __declspec(dllimport)\n#endif\nAPI int answer(void);\n",
+                ),
+                (
+                    "answer.c",
+                    "#include <windows.h>\n#include \"answer.h\"\nint helper(void);\nAPI int answer(void) { return GetCurrentProcessId() ? helper() : 0; }",
+                ),
+            ],
+        );
+        RecipeBackend.configure(&ctx).unwrap();
+        RecipeBackend.build(&ctx).unwrap();
+        RecipeBackend.install(&ctx).unwrap();
+        let prefix = ctx.install_dir.clone();
+        for file in [
+            "bin/answer.dll",
+            "lib/answer.lib",
+            "lib/helper.lib",
+            "include/answer.h",
+        ] {
+            assert!(prefix.join(file).is_file(), "{file}");
+        }
+        assert!(!prefix.join("lib/answer.exp").exists());
+
+        ctx.source_dir = temp.path().join("consumer sources");
+        ctx.build_dir = temp.path().join("consumer build");
+        ctx.install_dir = temp.path().join("consumer install");
+        ctx.dependency_prefixes.push(prefix.clone());
+        setup(
+            &ctx.source_dir,
+            r#"
+[[executable]]
+name = "consumer"
+sources = ["main.c"]
+link = ["answer"]
+"#,
+            &[(
+                "main.c",
+                "#include <answer.h>\nint main(void) { return answer() != 42; }",
+            )],
+        );
+        RecipeBackend.configure(&ctx).unwrap();
+        RecipeBackend.build(&ctx).unwrap();
+        RecipeBackend.install(&ctx).unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(prefix.join("bin")).chain(ctx.env.path_dirs.clone()),
+        )
+        .unwrap();
+        assert!(
+            Command::new(ctx.install_dir.join("bin/consumer.exe"))
+                .env("PATH", path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        eprintln!("{} built, installed and ran the DLL consumer", probe.name());
     }
 
     #[test]

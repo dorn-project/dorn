@@ -5,6 +5,7 @@ mod cmake;
 mod executor;
 pub mod ide;
 mod meson;
+mod msbuild;
 mod recipe;
 pub mod staging;
 
@@ -23,6 +24,7 @@ pub use autotools::AutotoolsBackend;
 pub use cmake::CMakeBackend;
 pub use executor::{ExecutionContext, execute};
 pub use meson::MesonBackend;
+pub use msbuild::MsBuildBackend;
 pub use recipe::RecipeBackend;
 
 #[derive(Debug, thiserror::Error)]
@@ -196,6 +198,9 @@ impl BuildContext {
 
 pub trait BuildBackend {
     fn name(&self) -> &'static str;
+    fn validate_target(&self, host: &Target, target: &Target) -> Result<(), Error> {
+        cross_arch(host, target).map(|_| ())
+    }
     fn configure(&self, context: &BuildContext) -> Result<(), Error>;
     fn build(&self, context: &BuildContext) -> Result<(), Error>;
     fn install(&self, context: &BuildContext) -> Result<(), Error>;
@@ -203,29 +208,6 @@ pub trait BuildBackend {
         Ok(false)
     }
 }
-
-macro_rules! stub_backend {
-    ($backend:ident, $name:literal) => {
-        pub struct $backend;
-
-        impl BuildBackend for $backend {
-            fn name(&self) -> &'static str {
-                $name
-            }
-            fn configure(&self, _context: &BuildContext) -> Result<(), Error> {
-                Err(Error::Unimplemented(concat!($name, " configure")))
-            }
-            fn build(&self, _context: &BuildContext) -> Result<(), Error> {
-                Err(Error::Unimplemented(concat!($name, " build")))
-            }
-            fn install(&self, _context: &BuildContext) -> Result<(), Error> {
-                Err(Error::Unimplemented(concat!($name, " install")))
-            }
-        }
-    };
-}
-
-stub_backend!(MsBuildBackend, "msbuild");
 
 #[cfg(test)]
 mod tests {

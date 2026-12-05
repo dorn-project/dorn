@@ -1,8 +1,9 @@
 use std::{collections::BTreeMap, num::NonZeroUsize, path::Path};
 
+use boba_abi::CompilerFamily;
 use boba_build::{
-    AutotoolsBackend, BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend,
-    execute,
+    AutotoolsBackend, BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, MsBuildBackend,
+    RecipeBackend, execute,
 };
 use boba_cache::{BinaryCache, LocalBinaryCache, RemoteBinaryCache};
 use boba_cas::LocalCas;
@@ -30,6 +31,13 @@ pub(crate) fn run(
     policy: BuildPolicy,
     compile_commands: bool,
 ) -> Result<(), Error> {
+    let host = Target::host();
+    if compile_commands && host.os == Os::Windows && target != host && target.os == Os::Windows {
+        return Err(Box::new(boba_build::Error::UnsupportedPlatform(
+            "--compile-commands for Windows cross targets",
+        ))
+        .into());
+    }
     let cas = LocalCas::open(&paths.cas)?;
     let _lock = cas.lock(false)?;
     let cache = LocalBinaryCache {
@@ -92,7 +100,10 @@ pub(super) fn build(
             }
             .into());
         }
-        let backend = build_backend(package, &summary.build.backend, &target)?;
+        let backend =
+            build_backend_with_compiler(package, &summary.build.backend, &target, || {
+                Some(toolchain.compiler.family)
+            })?;
         backends.insert(package.clone(), backend);
         configs.insert(
             package.key(),
@@ -225,6 +236,9 @@ fn record_backend_options(
         (Os::Macos, "autotools") => {
             options.insert("boba.darwin-backend-args".into(), "1".into());
         }
+        (Os::Windows, "msbuild") => {
+            options.insert("boba.msbuild-driver".into(), "5".into());
+        }
         _ => {}
     }
 }
@@ -246,11 +260,35 @@ pub(crate) fn build_backend(
     backend: &str,
     target: &Target,
 ) -> Result<&'static dyn BuildBackend, Error> {
+    build_backend_with_compiler(package, backend, target, || {
+        toolchain(&ProbeEnv::from_process(), target)
+            .ok()
+            .map(|toolchain| toolchain.compiler.family)
+    })
+}
+
+fn build_backend_with_compiler(
+    package: &PackageId,
+    backend: &str,
+    target: &Target,
+    compiler: impl FnOnce() -> Option<CompilerFamily>,
+) -> Result<&'static dyn BuildBackend, Error> {
     match backend {
         "cmake" => Ok(&CMakeBackend),
         "meson" => Ok(&MesonBackend),
         "recipe" => Ok(&RecipeBackend),
         "autotools" if AutotoolsBackend::supports_target(target) => Ok(&AutotoolsBackend),
+        "msbuild" if cfg!(windows) && MsBuildBackend::supports_target(target) => match compiler() {
+            None | Some(CompilerFamily::Msvc) => Ok(&MsBuildBackend),
+            Some(CompilerFamily::ClangCl) => Err(Box::new(boba_build::Error::UnsupportedPlatform(
+                "MSBuild with clang-cl",
+            ))
+            .into()),
+            Some(_) => Err(Box::new(boba_build::Error::UnsupportedPlatform(
+                "MSBuild with the selected compiler",
+            ))
+            .into()),
+        },
         _ => Err(Error::UnsupportedBackend {
             package: Box::new(package.clone()),
             backend: backend.into(),
@@ -275,6 +313,15 @@ pub(super) fn build_config(
         &Target::host(),
         &toolchain.target,
     );
+    if summary.build.backend == "recipe"
+        && toolchain.target.os == Os::Windows
+        && matches!(
+            toolchain.compiler.family,
+            CompilerFamily::Msvc | CompilerFamily::ClangCl
+        )
+    {
+        options.insert("boba.msvc-recipe-driver".into(), "1".into());
+    }
     record_sdk_options(
         &mut options,
         &toolchain.target.os,
@@ -298,11 +345,63 @@ impl CostModel for UnitCompileCost {
 
 #[cfg(test)]
 mod tests {
-    use boba_abi::{CRuntime, CompilerFamily, CompilerId};
+    use boba_abi::{CRuntime, CompilerId};
     use boba_cache::{BuildKey, BuildKeyInput};
     use boba_core::{Digest, PackageId, SourceId, Version};
 
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_windows_cross_ide_export_before_opening_cache() {
+        let host = Target::host();
+        let target = if host.arch == boba_core::Arch::Aarch64 {
+            "x86_64-windows-msvc"
+        } else {
+            "aarch64-windows-msvc"
+        }
+        .parse()
+        .unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let paths =
+            CachePaths::resolve(Some(&temp.path().join("cache")), &host.os, |_| None).unwrap();
+        let error = run(
+            &temp.path().join("boba.toml"),
+            target,
+            "release",
+            &paths,
+            BuildPolicy {
+                offline: true,
+                allow_unsandboxed: false,
+            },
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--compile-commands for Windows cross targets"),
+            "{error}"
+        );
+        assert!(!paths.root.exists());
+    }
+
+    #[test]
+    fn msbuild_revision_only_marks_windows_msbuild_options() {
+        for (triple, backend, expected) in [
+            ("x86_64-windows-msvc", "msbuild", Some("5")),
+            ("x86_64-windows-msvc", "cmake", None),
+            ("x86_64-linux-gnu", "msbuild", None),
+        ] {
+            let target = triple.parse().unwrap();
+            let mut options = BTreeMap::new();
+            record_backend_options(&mut options, backend, &target, &target);
+            assert_eq!(
+                options.get("boba.msbuild-driver").map(String::as_str),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn elf_recipe_revision_invalidates_old_cache_keys() {
@@ -322,6 +421,73 @@ mod tests {
         record_backend_options(&mut input.options, "recipe", &target, &target);
         assert_eq!(input.options["boba.elf-rpath"], "origin-v1");
         assert_ne!(BuildKey::compute(&input), stale_key);
+    }
+
+    #[test]
+    fn msvc_recipe_revision_only_invalidates_affected_build_keys() {
+        let package = PackageId {
+            name: "test".parse().unwrap(),
+            version: Version::new(1, 0, 0),
+            source: SourceId::default_registry(),
+        };
+        let checksum = Digest::of(b"same source");
+        for (target, family, backend, changes_key) in [
+            ("x86_64-windows-msvc", CompilerFamily::Msvc, "recipe", true),
+            (
+                "x86_64-windows-msvc",
+                CompilerFamily::ClangCl,
+                "recipe",
+                true,
+            ),
+            (
+                "x86_64-windows-msvc",
+                CompilerFamily::Clang,
+                "recipe",
+                false,
+            ),
+            ("x86_64-windows-gnu", CompilerFamily::Gcc, "recipe", false),
+            ("x86_64-windows-msvc", CompilerFamily::Msvc, "cmake", false),
+            ("x86_64-linux-gnu", CompilerFamily::Gcc, "recipe", false),
+        ] {
+            let toolchain = Toolchain {
+                compiler: CompilerId {
+                    family,
+                    version: Version::new(20, 0, 0),
+                },
+                cc: "cc".into(),
+                cxx: None,
+                linker: None,
+                archiver: None,
+                target: target.parse().unwrap(),
+                runtime: None,
+                cxx_stdlib: None,
+                apple_sdk: None,
+            };
+            let summary = PackageSummary {
+                id: package.clone(),
+                checksum,
+                sha256: None,
+                download_url: None,
+                dependencies: Vec::new(),
+                features: BTreeMap::new(),
+                build: boba_core::PackageBuild {
+                    backend: backend.into(),
+                    ..Default::default()
+                },
+                language: None,
+            };
+            let mut input = BuildKeyInput {
+                package: package.clone(),
+                source_checksum: checksum,
+                abi_fingerprint: Digest::of(b"same ABI"),
+                options: build_config(summary, &toolchain, "release", None).options,
+                dependency_keys: Vec::new(),
+            };
+            let revised_key = BuildKey::compute(&input);
+            let revision = input.options.remove("boba.msvc-recipe-driver");
+            assert_eq!(revision.as_deref(), changes_key.then_some("1"));
+            assert_eq!(revised_key != BuildKey::compute(&input), changes_key);
+        }
     }
 
     #[test]

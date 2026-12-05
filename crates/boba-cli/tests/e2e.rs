@@ -116,6 +116,162 @@ fn native_consumer_compiler() -> (boba_toolchain::Toolchain, boba_toolchain::Pro
     (toolchain, env)
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "requires native MSVC and MSBuild"]
+fn msbuild_installs_a_dll_and_links_a_consumer() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let registry = root.join("registry");
+    let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    for (path, contents) in [
+        (
+            "probe.vcxproj",
+            r#"<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64"><Configuration>Release</Configuration><Platform>ARM64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ItemGroup><ClCompile Include="probe.c" /></ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>"#,
+        ),
+        (
+            "probe.c",
+            "__declspec(dllexport) int probe(void) { return 42; }",
+        ),
+        ("probe.h", "__declspec(dllimport) int probe(void);"),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(contents.len() as u64);
+        archive
+            .append_data(&mut header, path, contents.as_bytes())
+            .unwrap();
+    }
+    let archive = archive.into_inner().unwrap().finish().unwrap();
+    let digest = Digest::of(&archive);
+    fs::create_dir_all(registry.join("index")).unwrap();
+    fs::write(registry.join("probe.tar.gz"), archive).unwrap();
+    fs::write(
+        registry.join("config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://msbuild.fixture.invalid/'\n",
+    )
+    .unwrap();
+    fs::write(
+        registry.join("index/probe.toml"),
+        format!(
+            r#"
+[[version]]
+version = "1.0.0"
+checksum = "{digest}"
+archive = "probe.tar.gz"
+[version.build]
+backend = "msbuild"
+[version.build.options]
+"msbuild.project" = "probe.vcxproj"
+"msbuild.artifact.bin/probe.dll" = "probe.dll"
+"msbuild.artifact.lib/probe.lib" = "probe.lib"
+"msbuild.header.include/probe.h" = "probe.h"
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("boba.toml"),
+        format!(
+            "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{}']\n\
+         [registries.fixture]\nurl = 'registry'\n\
+         [dependencies]\nprobe = {{ registry = 'fixture', version = '1' }}\n",
+            boba_core::Target::host()
+        ),
+    )
+    .unwrap();
+
+    let env = boba_toolchain::ProbeEnv::from_process();
+    let (toolchains, _) = boba_toolchain::detect(&env);
+    let clang_cl = toolchains
+        .iter()
+        .find(|tc| {
+            tc.target == boba_core::Target::host()
+                && tc.compiler.family == boba_abi::CompilerFamily::ClangCl
+        })
+        .map(|tc| tc.cc.clone());
+    let toolchain = toolchains
+        .into_iter()
+        .find(|tc| {
+            tc.target == boba_core::Target::host()
+                && tc.compiler.family == boba_abi::CompilerFamily::Msvc
+                && tc.runtime.is_some()
+        })
+        .expect("native MSVC compiler");
+    let env = boba_toolchain::msvc_build_env(env, &toolchain).unwrap();
+    if let Some(clang_cl) = clang_cl {
+        let clang_lock = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env("CC", &clang_cl)
+                .args(["--cache-dir", "cache", "--offline", "lock"]),
+        );
+        let clang_install = Command::new(env!("CARGO_BIN_EXE_boba"))
+            .current_dir(root)
+            .env("CC", clang_cl)
+            .args(["--cache-dir", "cache", "--offline", "install"])
+            .output()
+            .unwrap();
+        assert!(!clang_install.status.success());
+        let unsupported = "MSBuild with clang-cl is not supported";
+        let stderr = String::from_utf8_lossy(&clang_install.stderr);
+        assert!(
+            clang_lock.contains(unsupported) && stderr.contains(unsupported),
+            "lock: {clang_lock}\ninstall: {stderr}"
+        );
+        println!("lock and install both rejected MSBuild with clang-cl");
+        fs::remove_file(root.join("boba.lock")).unwrap();
+    }
+    for subcommand in ["lock", "install"] {
+        command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env("CC", &toolchain.cc)
+                .args(["--cache-dir", "cache", "--offline", subcommand]),
+        );
+    }
+
+    fs::write(
+        root.join("main.c"),
+        "#include <probe.h>\nint main(void) { return probe() != 42; }\n",
+    )
+    .unwrap();
+    command_output(
+        Command::new(&toolchain.cc)
+            .current_dir(root)
+            .envs(&env.vars)
+            .env("PATH", std::env::join_paths(&env.path_dirs).unwrap())
+            .args([
+                "/nologo",
+                "/MD",
+                "/I.boba/prefix/include",
+                "main.c",
+                ".boba/prefix/lib/probe.lib",
+                "/Fe:consumer.exe",
+            ]),
+    );
+    run_consumer(
+        &mut Command::new(root.join("consumer.exe")),
+        &root.join(".boba/prefix"),
+    );
+}
+
 #[cfg(target_os = "macos")]
 fn assert_dylib_paths(prefix: &Path, name: &str) {
     let library = prefix.join("lib").join(name);
