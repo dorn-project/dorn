@@ -14,7 +14,7 @@ Opt in to the public `dorn-project/registry` Git registry by declaring
 protocol = "git"
 
 [dependencies]
-"demo/hello" = "^1.0"
+miniz = "^3.1"
 ```
 
 When `url` is omitted on `[registries.default]`:
@@ -29,7 +29,7 @@ When `url` is omitted on `[registries.default]`:
   `https://github.com/dorn-project/registry` (currently the staging signing key
   until the first public release). Setting `trusted-keys` explicitly replaces
   the compiled-in key list.
-- Unqualified dependencies (such as `"demo/hello" = "^1.0"`) resolve from
+- Unqualified dependencies (such as `miniz = "^3.1"`) resolve from
   `[registries.default]`.
 
 ### Custom Git registries and mirrors
