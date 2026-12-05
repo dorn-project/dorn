@@ -368,6 +368,17 @@ pub(super) fn run(
         .env
         .find_program(Path::new(program))
         .ok_or(Error::ProgramNotFound(program))?;
+    run_program(ctx, &executable, program, phase, args, configure_env)
+}
+
+pub(super) fn run_program(
+    ctx: &BuildContext,
+    executable: &Path,
+    program: &'static str,
+    phase: &'static str,
+    args: impl IntoIterator<Item = OsString>,
+    configure_env: impl FnOnce(&mut Command) -> io::Result<()>,
+) -> Result<(), Error> {
     let path = ctx.build_dir.join(format!("boba-{phase}.log"));
     let io_error = |source| Error::CommandIo {
         program,

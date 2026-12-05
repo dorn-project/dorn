@@ -90,7 +90,7 @@ ABI, configuration, compile cost, and cache reuse. Avoid a resolver dependency o
 ### ADR-5 — Accepted: build-system adapters
 
 **Decision:** `boba_build::BuildBackend` adapts configure, build, and staged install for
-CMake, Meson, Autotools (Unix only), and native recipes. MSBuild remains a stub.
+CMake, Meson, Autotools (Unix only), native recipes, and MSBuild (Windows only).
 **Rationale:** C/C++ packages already ship build definitions Boba can invoke.
 **Consequences:** Staged output is distinct from installation into a user prefix.
 Registry metadata selects the backend and participates in the build key.
@@ -413,8 +413,24 @@ Receipts record installed digests for future verification and to limit uninstall
 that still match.
 Windows shared builds stage DLLs in `bin/` and import libraries in `lib/`.
 `boba install` prints the prefix's `bin/` directory to add to PATH when it installs DLLs.
-MSBuild is deferred: a solution or project build does not specify what to stage under
-the install prefix, so a compiler invocation alone cannot satisfy the backend contract.
+MSBuild has no standard install target. The `MsBuildBackend` takes explicit string
+options in its build context:
+
+| Option | Value |
+| --- | --- |
+| `msbuild.project` | A `.vcxproj` or `.sln` path relative to the staged sources. |
+| `msbuild.artifact.bin/example.dll` | A produced file path (e.g. `example.dll`) relative to the build's `out/` directory. The option suffix is its install path under `bin/` or `lib/`. |
+| `msbuild.header.include/example.h` | A file path (e.g. `public/example.h`) relative to the staged sources. The option suffix is its install path under `include/`. |
+
+Declare at least one artifact or header. Paths must be relative, slash-separated
+and contained in their respective roots. The backend copies only the listed regular
+files, fails if a file is missing, and does not overwrite existing staged files.
+It invokes the MSVC installation's MSBuild (or finds `MSBuild.exe` on PATH) with
+`OutDir` set to the build's `out/`, `Platform` set to `x64` or `ARM64` from
+the selected target, and `Configuration` set to `Debug` or `Release` from the
+profile. The project must provide that configuration and place the declared
+artifacts in `OutDir`. Boba does not run the built binaries. The backend is
+available through the build crate; registry-to-CLI dispatch is not yet wired.
 
 ### ADR-18 — Accepted: set ELF RUNPATH at build time
 
