@@ -98,7 +98,7 @@ pub fn fallback_seed(
     }
     let started = Instant::now();
     let (seed, stats) = ResolvoSolver.solve_validating(request, registries, |release| {
-        crate::commands::build::build_backend(&release.id, &release.build.backend)
+        crate::commands::build::build_backend(&release.id, &release.build.backend, target)
             .map(|_| ())
             .map_err(|_| boba_resolver::Error::Unimplemented("Resolvo fallback build backend"))
     })?;

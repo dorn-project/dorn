@@ -92,7 +92,7 @@ pub(super) fn build(
             }
             .into());
         }
-        let backend = build_backend(package, &summary.build.backend)?;
+        let backend = build_backend(package, &summary.build.backend, &target)?;
         backends.insert(package.clone(), backend);
         configs.insert(
             package.key(),
@@ -244,12 +244,13 @@ pub(super) fn toolchain(env: &ProbeEnv, target: &Target) -> Result<Toolchain, Er
 pub(crate) fn build_backend(
     package: &PackageId,
     backend: &str,
+    target: &Target,
 ) -> Result<&'static dyn BuildBackend, Error> {
     match backend {
         "cmake" => Ok(&CMakeBackend),
         "meson" => Ok(&MesonBackend),
         "recipe" => Ok(&RecipeBackend),
-        "autotools" => Ok(&AutotoolsBackend),
+        "autotools" if AutotoolsBackend::supports_target(target) => Ok(&AutotoolsBackend),
         _ => Err(Error::UnsupportedBackend {
             package: Box::new(package.clone()),
             backend: backend.into(),

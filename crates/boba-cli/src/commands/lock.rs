@@ -302,21 +302,10 @@ fn optimize(
                 .iter()
                 .map(|p| (&p.source, &p.name, &p.version))
                 .collect();
-            for p in &lock.packages {
-                if lock.roots.iter().any(|root| root.source == p.source)
-                    || (baseline.resolvo && prior.contains(&(&p.source, &p.name, &p.version)))
-                {
-                    continue;
-                }
-                let id = PackageId {
-                    source: p.source.clone(),
-                    name: p.name.clone(),
-                    version: p.version.clone(),
-                };
-                let registry = registries
-                    .get(&id.source)
-                    .ok_or_else(|| boba_resolver::Error::MissingRegistry(id.source.clone()))?;
-                build_backend(&id, &registry.package(&id)?.build.backend)?;
+            for target in targets.values() {
+                validate_backends(lock, registries, target, |p| {
+                    baseline.resolvo && prior.contains(&(&p.source, &p.name, &p.version))
+                })?;
             }
         }
         if let Some(paths) = paths.filter(|_| !versions.is_empty() && lock != fallback) {
@@ -496,13 +485,19 @@ fn prefer_cached_lock(
         GreedyPlanner
             .validate_build_order(&cached, target)
             .map_err(Box::new)?;
+        validate_backends(&cached, registries, target, |_| false)?;
     }
-    for package in &cached.packages {
-        if cached
-            .roots
-            .iter()
-            .any(|root| root.source == package.source)
-        {
+    Ok(Some(cached))
+}
+
+fn validate_backends(
+    lock: &Lockfile,
+    registries: &Registries,
+    target: &Target,
+    skip: impl Fn(&boba_lockfile::LockedPackage) -> bool,
+) -> Result<(), Error> {
+    for package in lock.graph_for(target)?.packages {
+        if lock.roots.iter().any(|root| root.source == package.source) || skip(package) {
             continue;
         }
         let id = PackageId {
@@ -513,9 +508,9 @@ fn prefer_cached_lock(
         let registry = registries
             .get(&id.source)
             .ok_or_else(|| boba_resolver::Error::MissingRegistry(id.source.clone()))?;
-        build_backend(&id, &registry.package(&id)?.build.backend)?;
+        build_backend(&id, &registry.package(&id)?.build.backend, target)?;
     }
-    Ok(Some(cached))
+    Ok(())
 }
 
 fn plan_request<'a>(

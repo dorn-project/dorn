@@ -643,6 +643,57 @@ fn lock_does_not_increase_build_count_with_an_empty_cache() {
 }
 
 #[test]
+fn adaptive_lock_rejects_autotools_on_windows_targets() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (_, registry) = publisher(dir);
+    fs::create_dir(registry.join("index")).unwrap();
+    let digest = boba_core::Digest::of(b"unused offline archive");
+    let release = |version| {
+        format!("[[version]]\nversion = '{version}'\nchecksum = '{digest}'\narchive = 'lib.tar'\n")
+    };
+    fs::write(
+        registry.join("index/a.toml"),
+        release("1.0.0")
+            + "build = { backend = 'autotools' }\n"
+            + &release("2.0.0")
+            + "[[version.dependency]]\nname = 'b'\nreq = '*'\n",
+    )
+    .unwrap();
+    fs::write(registry.join("index/b.toml"), release("1.0.0")).unwrap();
+    let lock_path = dir.join("boba.lock");
+    for (target, version) in [
+        ("x86_64-windows-msvc", "2.0.0"),
+        ("x86_64-linux-gnu", "1.0.0"),
+    ] {
+        fs::write(
+            dir.join("boba.toml"),
+            format!(
+                "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n\
+                 [dependencies]\na = {{ version = '*', registry = 'local' }}\n\
+                 [registries.local]\nurl = 'registry'\n"
+            ),
+        )
+        .unwrap();
+        let output = success(boba(dir, &["--offline", "lock"]));
+        if target == "x86_64-windows-msvc" {
+            assert!(
+                output.contains("solver: resolvo fallback (unsupported build backend autotools"),
+                "{output}"
+            );
+        } else {
+            assert!(output.contains("solver: exact (auto:"), "{output}");
+        }
+        let lock =
+            boba_lockfile::Lockfile::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
+        let name = "a".parse().unwrap();
+        let package = lock.packages.iter().find(|p| p.name == name).unwrap();
+        assert_eq!(package.version.to_string(), version, "{target}: {output}");
+        fs::remove_file(&lock_path).unwrap();
+    }
+}
+
+#[test]
 fn lock_accepts_a_pinned_prerelease() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
