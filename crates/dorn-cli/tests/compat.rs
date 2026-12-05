@@ -202,8 +202,13 @@ fn install(root: &Path, release: &Release) {
             release.version,
         ),
     );
+    let mut command = dorn(root);
+    #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+    if [OPENSSL.name, ICU.name].contains(&release.name) {
+        command.arg("--allow-unsandboxed");
+    }
     let output = success(
-        dorn(root)
+        command
             .args(["--offline", "install", "--prefix"])
             .arg(root.join("prefix")),
     );
@@ -967,7 +972,7 @@ int main(void) {
 "#
 );
 
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, target_arch = "x86_64", target_env = "msvc")))]
 package!(
     LUA,
     "lua/lua",
@@ -976,7 +981,35 @@ package!(
     "4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae",
     "recipe",
     "",
-    r#"
+    if cfg!(windows) {
+        r#"
+[[library]]
+name = "lua"
+kind = "static"
+sources = [
+    "src/lapi.c", "src/lcode.c", "src/lctype.c", "src/ldebug.c", "src/ldo.c",
+    "src/ldump.c", "src/lfunc.c", "src/lgc.c", "src/llex.c", "src/lmem.c",
+    "src/lobject.c", "src/lopcodes.c", "src/lparser.c", "src/lstate.c",
+    "src/lstring.c", "src/ltable.c", "src/ltm.c", "src/lundump.c", "src/lvm.c",
+    "src/lzio.c", "src/lauxlib.c", "src/lbaselib.c", "src/lcorolib.c",
+    "src/ldblib.c", "src/liolib.c", "src/lmathlib.c", "src/loadlib.c", "src/loslib.c",
+    "src/lstrlib.c", "src/ltablib.c", "src/lutf8lib.c", "src/linit.c",
+]
+[[install]]
+from = "src/lua.h"
+to = "include/lua.h"
+[[install]]
+from = "src/luaconf.h"
+to = "include/luaconf.h"
+[[install]]
+from = "src/lauxlib.h"
+to = "include/lauxlib.h"
+[[install]]
+from = "src/lualib.h"
+to = "include/lualib.h"
+"#
+    } else {
+        r#"
 [[step]]
 program = "sh"
 args = ["-ec", '''
@@ -985,17 +1018,21 @@ cd "$DORN_BUILD_DIR"
 make -j2 posix CC="${CC:-cc}"
 make install INSTALL_TOP="$DORN_INSTALL_DIR"
 ''']
-"#,
+"#
+    },
     &[]
 );
 consumer!(
-    #[cfg(unix)]
+    #[cfg(any(unix, all(windows, target_arch = "x86_64", target_env = "msvc")))]
     lua,
     LUA,
     "C",
     r#"
 archive(lua lua)
-target_link_libraries(consumer PRIVATE ${lua} m ${CMAKE_DL_LIBS})
+target_link_libraries(consumer PRIVATE ${lua})
+if(UNIX)
+  target_link_libraries(consumer PRIVATE m ${CMAKE_DL_LIBS})
+endif()
 "#,
     r#"
 #include <lauxlib.h>
@@ -1251,7 +1288,7 @@ fn bsdtar() {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, target_arch = "x86_64", target_env = "msvc")))]
 package!(
     OPENSSL,
     "openssl/openssl",
@@ -1260,7 +1297,20 @@ package!(
     "24e3a8a1e832e29255b55d06fcc473b9f56e60555b504bf4422ca64a0d0c1426",
     "recipe",
     "",
-    r#"
+    if cfg!(windows) {
+        r#"
+[[step]]
+program = "perl.exe"
+# The Windows Configure target looks for the winstore source relative to the working directory.
+args = ["-e", '''
+system($^X, 'Configure', 'VC-WIN64A', '--prefix=' . $ENV{DORN_INSTALL_DIR},
+    '--libdir=lib', qw(no-shared no-module no-apps no-tests no-docs no-makedepend)) == 0
+    or die 'OpenSSL Configure failed';
+system('nmake.exe', '/NOLOGO', 'install_sw') == 0 or die 'OpenSSL nmake failed';
+''']
+"#
+    } else {
+        r#"
 [[step]]
 program = "sh"
 args = ["-ec", '''
@@ -1272,11 +1322,12 @@ make install_sw
 # The out-of-tree build creates two symlinks that are not needed after installation.
 rm -f util/opensslwrap.sh apps/openssl.cnf
 ''']
-"#,
+"#
+    },
     &[]
 );
 consumer!(
-    #[cfg(unix)]
+    #[cfg(any(unix, all(windows, target_arch = "x86_64", target_env = "msvc")))]
     openssl,
     OPENSSL,
     "C",
@@ -1422,7 +1473,7 @@ int main() {
 "#
 );
 
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, target_arch = "x86_64", target_env = "msvc")))]
 package!(
     CURL,
     "curl/curl",
@@ -1430,22 +1481,36 @@ package!(
     "https://curl.se/download/curl-8.14.1.tar.gz",
     "6766ada7101d292b42b8b15681120acd68effa4a9660935853cf6d61f0d984d4",
     "cmake",
-    r#""cmake.BUILD_CURL_EXE" = "OFF", "cmake.BUILD_STATIC_LIBS" = "ON", "cmake.BUILD_TESTING" = "OFF", "cmake.BUILD_LIBCURL_DOCS" = "OFF", "cmake.BUILD_MISC_DOCS" = "OFF", "cmake.HTTP_ONLY" = "ON", "cmake.CURL_USE_OPENSSL" = "ON", "cmake.OPENSSL_USE_STATIC_LIBS" = "ON", "cmake.CURL_ZLIB" = "ON", "cmake.ZLIB_USE_STATIC_LIBS" = "ON", "cmake.CURL_ZSTD" = "OFF", "cmake.CURL_BROTLI" = "OFF", "cmake.CURL_USE_LIBPSL" = "OFF", "cmake.CURL_USE_LIBSSH2" = "OFF", "cmake.USE_NGHTTP2" = "OFF", "cmake.USE_LIBIDN2" = "OFF", "cmake.CURL_USE_PKGCONFIG" = "OFF""#,
+    if cfg!(windows) {
+        r#""cmake.BUILD_CURL_EXE" = "OFF", "cmake.BUILD_STATIC_LIBS" = "ON", "cmake.BUILD_TESTING" = "OFF", "cmake.BUILD_LIBCURL_DOCS" = "OFF", "cmake.BUILD_MISC_DOCS" = "OFF", "cmake.HTTP_ONLY" = "ON", "cmake.CURL_USE_OPENSSL" = "OFF", "cmake.CURL_USE_SCHANNEL" = "ON", "cmake.CURL_ZLIB" = "ON", "cmake.ZLIB_USE_STATIC_LIBS" = "ON", "cmake.CURL_ZSTD" = "OFF", "cmake.CURL_BROTLI" = "OFF", "cmake.CURL_USE_LIBPSL" = "OFF", "cmake.CURL_USE_LIBSSH2" = "OFF", "cmake.USE_NGHTTP2" = "OFF", "cmake.USE_LIBIDN2" = "OFF", "cmake.CURL_USE_PKGCONFIG" = "OFF""#
+    } else {
+        r#""cmake.BUILD_CURL_EXE" = "OFF", "cmake.BUILD_STATIC_LIBS" = "ON", "cmake.BUILD_TESTING" = "OFF", "cmake.BUILD_LIBCURL_DOCS" = "OFF", "cmake.BUILD_MISC_DOCS" = "OFF", "cmake.HTTP_ONLY" = "ON", "cmake.CURL_USE_OPENSSL" = "ON", "cmake.OPENSSL_USE_STATIC_LIBS" = "ON", "cmake.CURL_ZLIB" = "ON", "cmake.ZLIB_USE_STATIC_LIBS" = "ON", "cmake.CURL_ZSTD" = "OFF", "cmake.CURL_BROTLI" = "OFF", "cmake.CURL_USE_LIBPSL" = "OFF", "cmake.CURL_USE_LIBSSH2" = "OFF", "cmake.USE_NGHTTP2" = "OFF", "cmake.USE_LIBIDN2" = "OFF", "cmake.CURL_USE_PKGCONFIG" = "OFF""#
+    },
     "",
-    &[&OPENSSL, &ZLIB]
+    if cfg!(windows) {
+        &[&ZLIB]
+    } else {
+        &[&OPENSSL, &ZLIB]
+    }
 );
 consumer!(
-    #[cfg(unix)]
+    #[cfg(any(unix, all(windows, target_arch = "x86_64", target_env = "msvc")))]
     curl,
     CURL,
     "C",
     r#"
-set(OPENSSL_ROOT_DIR "${CMAKE_PREFIX_PATH}")
-set(OPENSSL_USE_STATIC_LIBS TRUE)
-find_package(OpenSSL 3.5.1 EXACT REQUIRED)
-archive(zlib zlibstatic z)
-find_package(CURL CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
-target_link_libraries(consumer PRIVATE CURL::libcurl OpenSSL::SSL ${zlib})
+if(WIN32)
+  set(ZLIB_USE_STATIC_LIBS TRUE)
+  find_package(CURL CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+  target_link_libraries(consumer PRIVATE CURL::libcurl)
+else()
+  set(OPENSSL_ROOT_DIR "${CMAKE_PREFIX_PATH}")
+  set(OPENSSL_USE_STATIC_LIBS TRUE)
+  find_package(OpenSSL 3.5.1 EXACT REQUIRED)
+  archive(zlib zlibstatic z)
+  find_package(CURL CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+  target_link_libraries(consumer PRIVATE CURL::libcurl OpenSSL::SSL ${zlib})
+endif()
 "#,
     r#"
 #include <curl/curl.h>
@@ -1455,7 +1520,12 @@ int main(void) {
     CURL *curl = curl_easy_init();
     if (!curl) return 1;
     curl_easy_cleanup(curl);
-    return !info->ssl_version || strstr(info->ssl_version, "OpenSSL/3.5.1") == 0
+#ifdef _WIN32
+    const char *ssl = "Schannel";
+#else
+    const char *ssl = "OpenSSL/3.5.1";
+#endif
+    return !info->ssl_version || strstr(info->ssl_version, ssl) == 0
         || !info->libz_version || strcmp(info->libz_version, "1.3.1") != 0;
 }
 "#
@@ -1613,7 +1683,7 @@ int main(void) {
 "#
 );
 
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, target_arch = "x86_64", target_env = "msvc")))]
 package!(
     ICU,
     "unicode-org/icu",
@@ -1622,7 +1692,25 @@ package!(
     "588e431f77327c39031ffbb8843c0e3bc122c211374485fa87dc5f3faff24061",
     "recipe",
     "",
-    r#"
+    if cfg!(windows) {
+        r#"
+[[step]]
+program = "perl.exe"
+# The isolated recipe environment does not provide FileTracker's application-data paths.
+args = ["-MFile::Copy=copy", "-MFile::Path=make_path", "-e", '''
+system('MSBuild.exe', 'source/allinone/allinone.sln',
+    qw(/t:makedata /p:Configuration=Release /p:Platform=x64 /p:TrackFileAccess=false
+       /m:2 /nologo /noAutoResponse /nr:false)) == 0
+    or die 'ICU MSBuild failed';
+my $prefix = $ENV{DORN_INSTALL_DIR};
+make_path("$prefix/bin", "$prefix/lib", "$prefix/include/unicode");
+copy($_, "$prefix/bin") or die "copy $_: $!" for qw(bin64/icuuc77.dll bin64/icudt77.dll);
+copy('lib64/icuuc.lib', "$prefix/lib") or die "copy icuuc.lib: $!";
+copy($_, "$prefix/include/unicode") or die "copy $_: $!" for glob('source/common/unicode/*.h');
+''']
+"#
+    } else {
+        r#"
 [[step]]
 program = "sh"
 args = ["-ec", '''
@@ -1642,19 +1730,27 @@ mkdir current
 cp 77.1/Makefile.inc 77.1/pkgdata.inc .
 cp Makefile.inc pkgdata.inc current/
 ''']
-"#,
+"#
+    },
     &[]
 );
 consumer!(
-    #[cfg(unix)]
+    #[cfg(any(unix, all(windows, target_arch = "x86_64", target_env = "msvc")))]
     icu,
     ICU,
     "CXX",
     r#"
 archive(uc icuuc)
-archive(data icudata)
-find_package(Threads REQUIRED)
-target_link_libraries(consumer PRIVATE ${uc} ${data} Threads::Threads ${CMAKE_DL_LIBS})
+if(WIN32)
+  target_link_libraries(consumer PRIVATE ${uc})
+  foreach(dll icuuc77.dll icudt77.dll)
+    configure_file("${CMAKE_PREFIX_PATH}/bin/${dll}" "${CMAKE_CURRENT_BINARY_DIR}/${dll}" COPYONLY)
+  endforeach()
+else()
+  archive(data icudata)
+  find_package(Threads REQUIRED)
+  target_link_libraries(consumer PRIVATE ${uc} ${data} Threads::Threads ${CMAKE_DL_LIBS})
+endif()
 "#,
     r#"
 #include <unicode/unorm2.h>
