@@ -172,7 +172,10 @@ download_url = "https://example.test/lib.tar.gz"
         "cyclonedx-json",
     ];
     let first = success(boba(dir, &args));
-    assert_eq!(first, include_str!("fixtures/cyclonedx.json"));
+    assert_eq!(
+        first,
+        include_str!("fixtures/cyclonedx.json").replace("\r\n", "\n")
+    );
     let timed: serde_json::Value =
         serde_json::from_str(&success(boba(dir, &[&args[..], &["--timestamp"]].concat()))).unwrap();
     assert!(

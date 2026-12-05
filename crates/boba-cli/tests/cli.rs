@@ -178,6 +178,19 @@ index = "registry"
         .unwrap()
         .unwrap()
         .path();
+    let key = boba_core::Digest::of(
+        manifest
+            .canonicalize()
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes(),
+    );
+    let name = if cfg!(windows) {
+        format!("{}.toml", key.hex())
+    } else {
+        format!("{key}.toml")
+    };
+    assert_eq!(rooted.file_name().unwrap(), name.as_str());
     assert!(
         fs::read_to_string(rooted)
             .unwrap()
