@@ -164,8 +164,9 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
         root.path(),
         &[("ports/demo/new/vcpkg.json", &manifest("1.0.1", 1))],
     );
-    let error = registry.versions(&name).unwrap_err();
-    assert!(error.to_string().contains("does not match"), "{error}");
+    assert!(registry.versions(&name).unwrap().is_empty());
+    let unsupported = registry.unsupported(&name).unwrap().join("\n");
+    assert!(unsupported.contains("does not match"), "{unsupported}");
 }
 
 const RECIPE: &str = r#"

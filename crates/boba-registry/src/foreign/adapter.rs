@@ -375,12 +375,11 @@ impl Registry for ForeignRegistry {
             Some(overlay) => overlay.versions_with_yanked(name)?,
             None => Vec::new(),
         };
-        let mut unusable = Vec::new();
         let releases = match self.releases(port) {
             Err(Error::Offline(_)) if !packages.is_empty() => Vec::new(),
             releases => releases?,
         };
-        for (spelling, release) in releases {
+        for (_, release) in releases {
             let release = match release {
                 Ok(release)
                     if overlaid
@@ -390,25 +389,14 @@ impl Registry for ForeignRegistry {
                     continue;
                 }
                 Ok(release) => release,
-                Err(reason) => {
-                    unusable.push(format!("{spelling}: {reason}"));
-                    continue;
-                }
+                Err(_) => continue,
             };
-            let (algorithm, hex) = match checked_pin(&release.pin) {
-                Ok(pin) => pin,
-                Err(reason) => {
-                    unusable.push(format!("{spelling}: {reason}"));
-                    continue;
-                }
+            let Ok((algorithm, hex)) = checked_pin(&release.pin) else {
+                continue;
             };
             // Stand-in until `package` downloads the archive; a lock that kept it fails `fetch_source`.
             let checksum = Digest::of(format!("boba-foreign-pin:{algorithm}:{hex}").as_bytes());
-            if let Some(prior) = packages.get(&release.version) {
-                unusable.push(format!(
-                    "{spelling}: duplicates version {}",
-                    prior.id.version
-                ));
+            if packages.contains_key(&release.version) {
                 continue;
             }
             packages.insert(
@@ -416,12 +404,8 @@ impl Registry for ForeignRegistry {
                 self.summary(name, release, checksum),
             );
         }
-        if packages.is_empty() && !unusable.is_empty() {
-            return Err(Error::Index(format!(
-                "{name}: no release is usable without a reviewed overlay: {}",
-                unusable.join("; ")
-            )));
-        }
+        // Unusable releases stay out of the listing so the solver can pick older ones;
+        // `unsupported` reports why.
         Ok(packages.into_values().collect())
     }
 

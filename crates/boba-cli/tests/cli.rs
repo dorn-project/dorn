@@ -569,6 +569,36 @@ fn vcpkg_registry_with_reviewed_overlay_locks_and_fetches_offline() {
         "ports/ports/tool/portfile.cmake",
         b"execute_process(COMMAND make)\n",
     );
+    // app 2.0.0 needs a port with no usable release, so the solver must fall back to 1.0.0.
+    write(
+        "ports/versions/a-/app.json",
+        br#"{"versions":[{"version-semver":"2.0.0","path":"$/ports/app/2"},{"version-semver":"1.0.0","path":"$/ports/app/1"}]}"#,
+    );
+    write(
+        "ports/ports/app/2/vcpkg.json",
+        br#"{"name":"app","version-semver":"2.0.0","dependencies":["broken"]}"#,
+    );
+    write(
+        "ports/ports/app/1/vcpkg.json",
+        br#"{"name":"app","version-semver":"1.0.0"}"#,
+    );
+    let portfile = format!(
+        "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO owner/app REF v1 SHA512 {sha512})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\n"
+    );
+    write("ports/ports/app/2/portfile.cmake", portfile.as_bytes());
+    write("ports/ports/app/1/portfile.cmake", portfile.as_bytes());
+    write(
+        "ports/versions/b-/broken.json",
+        br#"{"versions":[{"version-semver":"1.0.0","path":"$/ports/broken"}]}"#,
+    );
+    write(
+        "ports/ports/broken/vcpkg.json",
+        br#"{"name":"broken","version-semver":"1.0.0"}"#,
+    );
+    write(
+        "ports/ports/broken/portfile.cmake",
+        b"execute_process(COMMAND make)\n",
+    );
     let reviewed = b"reviewed tool 2.0.0 archive";
     write(
         "reviewed/config.toml",
@@ -603,6 +633,7 @@ overlay = "reviewed"
 [dependencies]
 "vcpkg/demo" = { version = "1", registry = "ports" }
 "vcpkg/tool" = { version = "2", registry = "ports" }
+"vcpkg/app" = { version = ">=1", registry = "ports" }
 "#,
     );
     let boba = |args: &[&str]| {
@@ -632,6 +663,8 @@ overlay = "reviewed"
         checksum("vcpkg/tool"),
         ("2.0.0".into(), Some(boba_core::Digest::of(reviewed)))
     );
+    assert!(checksum("vcpkg/app").0.starts_with("1.0.0"));
+    assert!(!text.contains("vcpkg/broken"));
     boba(&["lock", "--locked"]).assert().success();
     assert_eq!(fs::read_to_string(path.join("boba.lock")).unwrap(), text);
 

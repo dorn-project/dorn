@@ -152,12 +152,12 @@ fn lists_verified_upstream_archives_over_http_and_offline() {
     let bad = online.versions(&"conan/bad".parse().unwrap()).unwrap();
     let error = online.package(&bad[0].id).unwrap_err();
     assert!(error.to_string().contains("SHA-256 mismatch"), "{error}");
-    let error = online
-        .versions(&"conan/broken".parse().unwrap())
-        .unwrap_err();
+    let broken = "conan/broken".parse().unwrap();
+    assert!(online.versions(&broken).unwrap().is_empty());
+    let unsupported = online.unsupported(&broken).unwrap().join("\n");
     assert!(
-        error.to_string().contains("1.0.0: no static source"),
-        "{error}"
+        unsupported.contains("1.0.0: no static source"),
+        "{unsupported}"
     );
     assert_eq!(
         online.unsupported(&name).unwrap(),
