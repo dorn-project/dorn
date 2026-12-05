@@ -1,0 +1,19 @@
+recipe = 2
+
+[package]
+name = "demo/base"
+version = "1.0.0"
+
+[source]
+url = "https://fixture.example.test/sources/example.tar"
+checksum = "blake3:cc58bf55abaec598d78271b8408f8defe12c976bdd95dfdefb815cfb275f0020"
+strip-components = 1
+
+[[source.patches]]
+path = "patches/0001.patch"
+checksum = "blake3:62fccdbb890497d62439a860d7efe97ce5d8f955da1562b6e8a1bcc96759d4aa"
+
+[[library]]
+name = "example"
+kind = "header-only"
+public-include-dirs = ["include"]

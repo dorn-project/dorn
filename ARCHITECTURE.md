@@ -489,6 +489,21 @@ slice and clears the relocation flag only for dyld-relative paths and platform
 libraries or loaders in system locations; malformed or unsupported images remain
 flagged. Installation preserves the captured Mach-O bytes and their signatures.
 
+### ADR-19 — Accepted: signed Git registry v2 snapshots
+
+Use a plain SHA-256 Git repository with an Ed25519-signed canonical JSON
+manifest and digest-addressed per-package metadata. `dorn-index` owns the
+wire types, encoding and validation; it depends only on the shared core and
+recipe models within the workspace. Registry adapters own Git transport,
+trusted update checkpoints, resolution mapping and staging. Trust roots
+remain out-of-band pins. Signed sequence and manifest digest protect update
+checkpoints against rollback and same-sequence conflicts; expiry bounds
+freshness. Git commit OIDs locate historical locks, but neither OIDs nor
+Git ancestry are trusted for updates.
+
+This is separate from the local/sparse index v1 protocol and preserves the
+source-scoped identity and solver architecture of ADR-10 and ADR-13.
+
 ## 4. Crate map (14 workspace crates)
 
 Arrows point from a Cargo workspace member to its direct workspace dependencies, including
@@ -707,6 +722,18 @@ MSVC and clang-cl recipes link bare dependency names as `name.lib` (or accept th
 `.lib` suffix explicitly). A shared library must export its public symbols in its
 sources, typically via `__declspec(dllexport)` guarded by a recipe library define;
 the build requires an import library and stages it separately from the DLL.
+
+**Git registry v2:** The [registry format specification](https://github.com/dorn-project/registry/blob/main/SPEC.md)
+defines `index/v2/manifest{,.sig}.json`, package shards under `index/v2/packages/`,
+and authenticated recipe v2 sidecars and patches under `packages/`. Shard
+digests support lazy incremental fetches, and signed upstream SHA-256/SHA-512
+pins plus BLAKE3 raw-archive addresses make metadata-only locks possible.
+Clients validate updates using the signed sequence and manifest digest,
+so depth-one shallow fetches suffice.
+Clients record registry identity, schema, commit OID, sequence and manifest
+digest, and retain each selected release's source pins and provenance.
+Build metadata comes from that exact snapshot, not the current ref. Registry
+publish tooling and client integration are separate roadmap items.
 
 **Per-user cache root:** `--cache-dir` takes precedence over `DORN_HOME`; otherwise
 Linux uses `$XDG_CACHE_HOME/dorn` (fallback `~/.cache/dorn`), macOS uses

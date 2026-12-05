@@ -1,0 +1,3 @@
+canonical/** text eol=lf
+sources/*.tar -text
+*.txt text eol=lf

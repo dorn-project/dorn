@@ -18,6 +18,7 @@ dorn-abi = { path = "crates/dorn-abi" }
 dorn-toolchain = { path = "crates/dorn-toolchain" }
 dorn-cas = { path = "crates/dorn-cas" }
 dorn-registry = { path = "crates/dorn-registry" }
+dorn-index = { path = "crates/dorn-index" }
 dorn-resolver = { path = "crates/dorn-resolver" }
 dorn-planner = { path = "crates/dorn-planner" }
 dorn-recipe = { path = "crates/dorn-recipe" }
@@ -47,6 +48,7 @@ serde_json = "1"
 percent-encoding = "2"
 time = { version = "=0.3.41", features = ["formatting"] }
 sha2 = "0.10"
+spdx = "=0.10.9"
 shlex = "2"
 tar = "0.4"
 tempfile = "3"

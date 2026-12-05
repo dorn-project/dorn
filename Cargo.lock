@@ -572,6 +572,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "dorn-index"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "dorn-core",
+ "dorn-recipe",
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "sha2",
+ "spdx",
+ "thiserror",
+ "url",
+]
+
+[[package]]
 name = "dorn-install"
 version = "0.0.0"
 dependencies = [
@@ -1756,6 +1772,15 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "spdx"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3e17e880bafaeb362a7b751ec46bdc5b61445a188f80e0606e68167cd540fa3"
+dependencies = [
+ "smallvec",
+]
 
 [[package]]
 name = "spki"
