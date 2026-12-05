@@ -256,18 +256,21 @@ fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
     };
     import.warn("Conan Python was not executed; review options, generators, toolchain and packaging behavior");
     let mut versions = Vec::new();
-    for (version, source) in data.sources {
-        let Ok(version) = version.parse::<semver::Version>() else {
-            import.warn(format!("skipped non-SemVer Conan recipe version {version}"));
+    let pin = conan::attribute(&text, "version");
+    for (raw_version, source) in data.sources {
+        let Some(version) = crate::numeric_semver(&raw_version) else {
+            import.warn(format!(
+                "skipped non-SemVer Conan recipe version {raw_version}"
+            ));
             continue;
         };
         if !hex(&source.sha256, 64) {
             return Err(Error::Invalid(format!("{version}: invalid SHA-256")));
         }
-        if data.patches.contains_key(&version.to_string()) {
+        if data.patches.contains_key(&raw_version) {
             import.warn(format!("{version}: Conan patches were not applied"));
         }
-        if conan::attribute(&text, "version").is_none_or(|pin| pin == version.to_string()) {
+        if pin.is_none_or(|pin| pin == raw_version) {
             let url = match source.url {
                 ConanUrls::Single(url) => url,
                 ConanUrls::Mirrors(urls) => {

@@ -40,7 +40,8 @@ pub(crate) fn project(import: &mut Import, path: &Path) -> Result<Project, Error
         .unwrap_or("migrated-project")
         .parse()?;
     let version = match python.then(|| attribute(&text, "version")).flatten() {
-        Some(raw) => raw.parse()?,
+        Some(raw) => crate::numeric_semver(raw)
+            .ok_or_else(|| Error::Invalid(format!("invalid Conan project version {raw:?}")))?,
         None => semver::Version::new(0, 0, 0),
     };
     Ok(Project {

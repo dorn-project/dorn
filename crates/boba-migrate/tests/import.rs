@@ -36,7 +36,7 @@ fn project_import_preserves_versions_features_and_cfg_and_applies_mapping() {
     assert_eq!(deps[0].name.to_string(), "madler/zlib");
     assert_eq!(deps[0].req.to_string(), "=1.3.1");
     assert_eq!(deps[1].name.to_string(), "vendor/format");
-    assert_eq!(deps[1].req.to_string(), ">=10.0, <12");
+    assert_eq!(deps[1].req.to_string(), ">=10.0.0, <12.0.0");
     let report = fs::read_to_string(conan.join("MIGRATION.md")).unwrap();
     assert!(report.contains("skipped tool dependency cmake"));
     assert!(report.contains("zlib/*:shared=True"));
@@ -106,6 +106,35 @@ class Demo(ConanFile):
     );
     fs::write(&empty, "{").unwrap();
     assert!(run(Vcpkg, &empty, &out, None, None, false).is_err());
+}
+
+#[test]
+fn normalizes_short_conan_project_and_recipe_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("conanfile.py");
+    fs::write(&input, "class Demo(ConanFile):\n    name = 'demo'\n    version = '1.0'\n    def layout(self):\n        cmake_layout(self)\n").unwrap();
+    let project = dir.path().join("project");
+    run(Conan, &input, &project, None, None, false).unwrap();
+    assert!(
+        fs::read_to_string(project.join("boba.toml"))
+            .unwrap()
+            .contains("1.0.0")
+    );
+    fs::write(
+        input.with_file_name("conandata.yml"),
+        format!(
+            "sources:\n  '1.0':\n    url: https://example.com/source.zip\n    sha256: '{}'\n",
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    let recipe = dir.path().join("recipe");
+    run(Conan, &input, &recipe, None, None, false).unwrap();
+    assert!(
+        fs::read_to_string(recipe.join("index-draft.toml"))
+            .unwrap()
+            .contains("1.0.0")
+    );
 }
 
 #[test]
