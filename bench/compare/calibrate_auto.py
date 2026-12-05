@@ -2,6 +2,7 @@
 """Fit the auto solve-time term and score predictions on held-out families."""
 
 import argparse
+from collections import Counter
 from itertools import product
 import json
 from math import inf, isfinite, log
@@ -14,7 +15,9 @@ def estimate(features, params=None):
     edges = features["edges"]
     density = edges / max(1, candidates)
     spread = features["spread"]
-    components = [(int(size), count) for size, count in features["components"].items()]
+    sizes = features["components"]
+    histogram = sizes if isinstance(sizes, dict) else Counter(sizes)
+    components = sorted((int(size), count) for size, count in histogram.items())
     cost = 0.6 + 0.4 * spread / (8 + spread)
     if params is None:
         return (0.02 + 7e-6 * candidates + 0.34 * min(3, max(0.25, density)) * cost
