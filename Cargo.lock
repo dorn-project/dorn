@@ -500,6 +500,7 @@ name = "dorn-cache"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "criterion",
  "dorn-abi",
  "dorn-cas",
  "dorn-core",
@@ -574,6 +575,7 @@ dependencies = [
 name = "dorn-install"
 version = "0.0.0"
 dependencies = [
+ "criterion",
  "dorn-cache",
  "dorn-cas",
  "dorn-core",
