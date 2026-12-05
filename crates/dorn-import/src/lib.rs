@@ -497,6 +497,7 @@ pub fn run_import(
                 dependencies,
                 features,
                 build: Build {
+                    source_subdir: None,
                     backend: sc.winner.backend,
                     options: build_options,
                     recipe: None,

@@ -98,6 +98,8 @@ pub struct Build {
     pub options: BTreeMap<String, String>,
     pub recipe: Option<Digest>,
     pub patches: Vec<Digest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_subdir: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -195,6 +197,13 @@ impl Release {
             || self.build.patches.len() > 9999
         {
             return Err(Error::Invalid("build recipe, options or patch count"));
+        }
+        if self.build.source_subdir.as_deref().is_some_and(|path| {
+            path.contains([':', '\\'])
+                || path.chars().any(char::is_control)
+                || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        }) {
+            return Err(Error::Invalid("build source_subdir"));
         }
         let mut previous = None;
         for dep in &self.dependencies {

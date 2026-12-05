@@ -20,6 +20,45 @@ fn pin() -> String {
 }
 
 #[test]
+fn source_subdir_is_optional_and_uses_relative_path_components() {
+    let original = include_bytes!("fixtures/canonical/git-index/v1/packages/demo/wrapper.json");
+    let mut shard = PackageIndex::parse(original).unwrap();
+    assert_eq!(shard.versions[0].build.source_subdir, None);
+    assert_eq!(shard.canonical_bytes().unwrap(), original);
+
+    shard.versions[0].build.source_subdir = Some("build/cmake".into());
+    let encoded = shard.canonical_bytes().unwrap();
+    assert_eq!(PackageIndex::parse(&encoded).unwrap(), shard);
+
+    let encoded = std::str::from_utf8(&encoded).unwrap();
+    for invalid in [
+        "",
+        ".",
+        "..",
+        "build/./cmake",
+        "build/../cmake",
+        "/build",
+        "build/",
+        "build//cmake",
+        "C:build",
+        "C:/build",
+        r"C:\build",
+        r"build\cmake",
+        "build\0cmake",
+    ] {
+        let invalid = serde_json::to_string(invalid).unwrap();
+        let bytes = encoded.replace("\"build/cmake\"", &invalid);
+        assert!(
+            matches!(
+                PackageIndex::parse(bytes.as_bytes()),
+                Err(Error::Invalid("build source_subdir"))
+            ),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn canonical_fixture_authenticates_every_blob() {
     let manifest = Manifest::parse(MANIFEST).unwrap();
     let signatures = Signatures::parse(SIGNATURES).unwrap();
