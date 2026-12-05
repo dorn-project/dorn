@@ -146,6 +146,15 @@ fn offline_example_locks_and_rechecks_without_network() {
     assert!(first.contains("name = \"hello\""));
     lock().arg("--locked").assert().success();
     assert_eq!(fs::read_to_string(path).unwrap(), first);
+
+    for target in Target::TIER1 {
+        Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+            .current_dir(root)
+            .args(["sbom", "--offline", "--target", &target.to_string()])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("\"name\": \"hello\""));
+    }
 }
 
 #[test]
