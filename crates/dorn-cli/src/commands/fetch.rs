@@ -137,6 +137,10 @@ impl LockedProject {
         checksum: &Digest,
         cas: &LocalCas,
     ) -> Result<(), Error> {
+        // Partial clones fetch blobs lazily; warm sidecars so offline builds find them.
+        if let Some(registry) = self.git(package) {
+            registry.sidecars(package)?;
+        }
         // Git registry archives recheck upstream SHA pins on every CAS hit, inside the adapter.
         match cas.verify(checksum) {
             Ok(()) if self.git(package).is_some() => {}

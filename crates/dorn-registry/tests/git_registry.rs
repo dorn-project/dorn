@@ -298,6 +298,7 @@ fn verifies_archives_and_sidecars_lazily() {
         Err(Error::Checksum { .. })
     ));
     let summary = offline.package(&base).unwrap();
+    assert!(summary.build.options["dorn.git-sidecars"].starts_with("strip="));
     assert!(
         offline
             .locked(&base, &digest, summary.sha256.as_deref(), None)

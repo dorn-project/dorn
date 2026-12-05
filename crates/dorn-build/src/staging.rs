@@ -3,8 +3,9 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{self, BufReader, Read, Seek, SeekFrom},
+    io::{self, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -29,6 +30,20 @@ pub enum Error {
     Entry(String),
     #[error("ZIP central directory contains duplicate entries")]
     DuplicateZipEntry,
+    #[error("strip-components = {0} needs a single directory at each stripped level")]
+    Strip(u32),
+    #[error("patch {0} does not apply: {1}")]
+    Patch(usize, String),
+}
+
+/// Verified Git registry sidecars applied to a release's staged source tree.
+#[derive(Clone, Debug, Default)]
+pub struct SourceSidecars {
+    pub strip_components: u32,
+    /// Trusted recipe text that replaces any `recipe.toml` shipped in the archive.
+    pub recipe: Option<String>,
+    /// `-p1` patches applied in order.
+    pub patches: Vec<Vec<u8>>,
 }
 
 /// Stage a verified tar.gz or ZIP. Strip a single enclosing directory, if present.
@@ -37,6 +52,17 @@ pub fn stage_source(
     cas: &LocalCas,
     archive_digest: &Digest,
     dest_dir: &Path,
+) -> Result<PathBuf, Error> {
+    stage_source_with(cas, archive_digest, dest_dir, None)
+}
+
+/// Like [`stage_source`], but strips exactly the sidecars' leading directories and applies
+/// their patches before the tree is published, so no build ever sees it unpatched.
+pub fn stage_source_with(
+    cas: &LocalCas,
+    archive_digest: &Digest,
+    dest_dir: &Path,
+    sidecars: Option<&SourceSidecars>,
 ) -> Result<PathBuf, Error> {
     check_destination(dest_dir)?;
     let parent = dest_dir
@@ -75,20 +101,83 @@ pub fn stage_source(
         b"PK\x03\x04" | b"PK\x05\x06" => extraction.zip(source)?,
         _ => return Err(Error::UnsupportedArchive),
     }
-    let mut top = extraction
-        .paths
-        .values()
-        .filter(|(path, _, _)| !path.is_empty() && !path.contains('/'));
-    let stripped = top.next().and_then(|(path, directory, _)| {
-        (*directory && top.next().is_none()).then_some(path.as_str())
-    });
+    let stripped = match sidecars.map(|sidecars| sidecars.strip_components) {
+        None => {
+            let mut top = extraction
+                .paths
+                .values()
+                .filter(|(path, _, _)| !path.is_empty() && !path.contains('/'));
+            top.next().and_then(|(path, directory, _)| {
+                (*directory && top.next().is_none()).then(|| path.clone())
+            })
+        }
+        Some(count) => strip_chain(&extraction.paths, count)?,
+    };
+    let stripped = stripped.as_deref();
     extraction.finish_links(stripped)?;
     let staged = match stripped {
         Some(dir) => extraction.tree.join(dir),
         None => extraction.tree,
     };
+    if let Some(sidecars) = sidecars {
+        apply_patches(&staged, &sidecars.patches)?;
+    }
     publish(&staged, dest_dir)?;
     Ok(dest_dir.into())
+}
+
+// shortcut: strips only a single-directory chain, the shape registry archives use;
+// merge sibling roots if a release ever needs that.
+fn strip_chain(
+    paths: &BTreeMap<String, (String, bool, bool)>,
+    count: u32,
+) -> Result<Option<String>, Error> {
+    let mut prefix = String::new();
+    for _ in 0..count {
+        let mut children = paths.values().filter(|(path, _, _)| {
+            !path.is_empty() && path.rsplit_once('/').map_or("", |(parent, _)| parent) == prefix
+        });
+        prefix = match (children.next(), children.next()) {
+            (Some((path, true, _)), None) => path.clone(),
+            _ => return Err(Error::Strip(count)),
+        };
+    }
+    Ok((count > 0).then_some(prefix))
+}
+
+/// Applies `-p1` patches in order to a freshly extracted tree, which never aliases CAS
+/// content. `git apply` rejects paths outside the tree, through symlinks, and any hunk
+/// that does not match exactly.
+pub fn apply_patches(dir: &Path, patches: &[Vec<u8>]) -> Result<(), Error> {
+    // A fresh private directory, so archive content can never name these paths.
+    let private = tempfile::tempdir()?;
+    let missing = private.path().join("missing");
+    for (index, patch) in patches.iter().enumerate() {
+        let mut child = Command::new("git")
+            // Without --unidiff-zero, context-free hunks anchor to the file start or end.
+            .args(["apply", "--whitespace=nowarn", "--unidiff-zero", "-p1", "-"])
+            .current_dir(dir)
+            // A missing GIT_DIR runs `git apply` outside any repository, so a `.git` shipped
+            // in the archive never supplies config (e.g. `core.fsmonitor` commands).
+            .env("GIT_DIR", &missing)
+            // User config such as `apply.ignoreWhitespace` must not loosen matching.
+            .env("GIT_CONFIG_GLOBAL", &missing)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_WORK_TREE")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child.stdin.take().expect("piped stdin").write_all(patch)?;
+        let output = child.wait_with_output()?;
+        if !output.status.success() {
+            return Err(Error::Patch(
+                index + 1,
+                String::from_utf8_lossy(&output.stderr).trim().into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn check_destination(path: &Path) -> Result<(), Error> {
@@ -245,7 +334,11 @@ impl Extraction {
     fn finish_links(&self, stripped: Option<&str>) -> Result<(), Error> {
         for link in &self.links {
             if let Some(prefix) = stripped {
-                if link.target.split('/').next() != Some(prefix) {
+                if !link
+                    .target
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                {
                     return Err(Error::Entry(link.path.clone()));
                 }
             }

@@ -111,15 +111,23 @@ fn invalid(message: impl Into<String>) -> Error {
 }
 
 fn load(ctx: &BuildContext) -> Result<ResolvedRecipe, Error> {
-    let root = ctx.source_dir.canonicalize()?;
-    let path = checked(&root, &root.join("recipe.toml"))?;
-    let recipe = Recipe::from_str(&fs::read_to_string(path)?)
+    let text = match &ctx.recipe {
+        Some(text) => text.clone(),
+        None => {
+            let root = ctx.source_dir.canonicalize()?;
+            fs::read_to_string(checked(&root, &root.join("recipe.toml"))?)?
+        }
+    };
+    let recipe = Recipe::from_str(&text)
         .map_err(|e| invalid(e.to_string()))?
         .for_target(&ctx.toolchain.target);
     if recipe.package.name != ctx.package.name || recipe.package.version != ctx.package.version {
         return Err(invalid("recipe identity does not match the locked package"));
     }
-    if recipe.source.strip_components != 0 || !recipe.source.patches.is_empty() {
+    // Staging already applied a registry recipe's strip count and patches.
+    if ctx.recipe.is_none()
+        && (recipe.source.strip_components != 0 || !recipe.source.patches.is_empty())
+    {
         return Err(invalid(
             "embedded recipes require pre-applied patches and strip-components = 0",
         ));
@@ -940,6 +948,32 @@ fn build_library(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_recipe_replaces_the_archive_recipe_after_staging() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut ctx = crate::cmake::tests::context(temp.path());
+        fs::create_dir_all(&ctx.source_dir).unwrap();
+        let text = r#"recipe = 1
+[package]
+name = "test"
+version = "1.0.0"
+[source]
+url = "https://recipe.invalid/source.tar.gz"
+checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+strip-components = 1
+patches = [{ path = "patches/0001.patch", checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" }]
+[[library]]
+name = "t"
+kind = "static"
+sources = ["t.c"]
+"#;
+        fs::write(ctx.source_dir.join("recipe.toml"), text).unwrap();
+        assert!(load(&ctx).is_err());
+        fs::write(ctx.source_dir.join("recipe.toml"), "untrusted").unwrap();
+        ctx.recipe = Some(text.into());
+        assert_eq!(load(&ctx).unwrap().source.strip_components, 1);
+    }
 
     #[test]
     fn builds_msvc_compile_archive_and_link_args() {

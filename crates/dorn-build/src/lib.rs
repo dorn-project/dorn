@@ -145,6 +145,8 @@ pub struct BuildContext {
     pub env: ProbeEnv,
     pub jobs: usize,
     pub allow_unsandboxed: bool,
+    /// A trusted registry recipe, used instead of the staged `recipe.toml`.
+    pub recipe: Option<String>,
 }
 
 impl BuildContext {

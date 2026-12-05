@@ -139,9 +139,7 @@ reuse measure real libraries. Build phases are not identical across tools.
   binary caching is implemented; publishing packages is local-only.
 - The default `dorn-project/registry` Git registry is opt-in via
   `[registries.default]` with `protocol = "git"` (using the staging signing key
-  until the first public release). Building Git registry releases that require
-  recipe or patch sidecars, or `strip_components != 1`, fails explicitly until
-  sidecar staging lands.
+  until the first public release).
 - Static adapters accept a subset of Conan and vcpkg recipes; unsupported
   versions may require reviewed overlays. vcpkg Git-tree registries are not
   supported, and its upstream SHA-512 pins are not stored in the lock:
