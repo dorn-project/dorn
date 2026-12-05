@@ -836,18 +836,20 @@ fn pinned(lock: &Lockfile, registries: &Registries) -> Result<Lockfile, Error> {
     Ok(lock)
 }
 
-/// A relock never moves a Git registry to a lower signed sequence than the old lock pinned.
+/// A relock never moves a Git registry below the old lock's signed sequence, nor to a
+/// different manifest at that sequence.
 fn no_registry_rollback(
     floors: &[dorn_lockfile::LockedRegistry],
     new: &Lockfile,
 ) -> Result<(), Error> {
     for registry in &new.registries {
-        if let Some(locked) = floors
-            .iter()
-            .find(|locked| locked.source == registry.source && locked.sequence > registry.sequence)
-        {
+        if let Some(locked) = floors.iter().find(|locked| {
+            locked.source == registry.source
+                && (locked.sequence > registry.sequence
+                    || locked.sequence == registry.sequence && locked.manifest != registry.manifest)
+        }) {
             return Err(dorn_registry::Error::Signature(format!(
-                "{} head sequence {} is older than locked sequence {}; delete dorn.lock to rebootstrap",
+                "{} head sequence {} conflicts with locked sequence {}; delete dorn.lock to rebootstrap",
                 registry.source, registry.sequence, locked.sequence
             ))
             .into());
@@ -1201,6 +1203,9 @@ mod tests {
         assert!(super::no_registry_rollback(&floor(9), &lock(9)).is_ok());
         assert!(super::no_registry_rollback(&floor(8), &lock(9)).is_ok());
         assert!(super::no_registry_rollback(&floor(9), &lock(8)).is_err());
+        let mut conflicting = lock(9);
+        conflicting.registries[0].manifest = dorn_core::Digest::of(b"other");
+        assert!(super::no_registry_rollback(&floor(9), &conflicting).is_err());
     }
 
     use super::*;
