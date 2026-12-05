@@ -139,7 +139,7 @@ enum Command {
     Build {
         #[arg(long, value_enum, default_value_t = Profile::Release)]
         profile: Profile,
-        /// Export local compiler commands and the consumer include flag under .boba.
+        /// Export compiler commands, consumer flags and CMake presets under .boba/targets/<target>.
         #[arg(long)]
         compile_commands: bool,
     },

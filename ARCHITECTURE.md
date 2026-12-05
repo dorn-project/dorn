@@ -643,13 +643,32 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   and `download_url` provenance is captured in v3 locks when available. SHA-256 is
   registry metadata; BLAKE3 remains the digest verified when importing source.
   Time is omitted unless requested.
-- `boba build --compile-commands` merges locally available CMake and native recipe
-  compiler commands under the workspace's `.boba/compile_commands.json`. Legacy
-  cache hits and artifacts imported from a remote may not have machine-local
-  command data. CMake export requires a generator that supports it (Makefiles or
-  Ninja). `.boba/compile_flags.txt` records the default installed-prefix include
-  flag for consumer sources; Boba does not fabricate commands for the consumer.
-  Cross-toolchain IDE integration and Meson/Autotools export are not provided.
+- `boba build [--target <triple>] --compile-commands` merges locally available CMake
+  and native recipe compiler commands for that target into
+  `.boba/targets/<triple>/compile_commands.json`; the host target also refreshes the
+  legacy `.boba/compile_commands.json` and `.boba/compile_flags.txt`. Legacy cache
+  hits and artifacts imported from a remote may not have machine-local command data.
+  CMake export requires a generator that supports it (Makefiles or Ninja). Boba does
+  not fabricate commands for the consumer. Each target directory also gets:
+  - `compile_flags.txt` for consumer sources: for GCC-compatible compilers,
+    `--target=<-dumpmachine>`, `--sysroot` when `-print-sysroot` reports one (or the
+    selected Apple SDK), and `-isystem` entries from the compiler's `-E -v` search
+    list, then `-I` for the default `.boba/prefix/include`. Only the selected host
+    compiler is queried; target binaries never run. MSVC-style compilers get only `-I`.
+  - `toolchain.cmake` with the selected compilers. Cross targets set the CMake system
+    name and processor, an explicit compiler sysroot other than `/`, roots package,
+    library and header lookup in `.boba/prefix`, and clear the emulator; native targets
+    append the prefix to `CMAKE_PREFIX_PATH`.
+  - `CMakePresets.json` (version 4, CMake 3.23+) with configure preset
+    `boba-<triple>`, `toolchainFile` `${fileDir}/toolchain.cmake`, binary dir
+    `${sourceDir}/build/boba-<triple>`, and the build profile.
+
+  `.boba/CMakePresets.json` includes every exported target; consumers include it from
+  their own `CMakeUserPresets.json`. Dependency compiler commands remain the
+  real commands; clangd needs `--query-driver` to read cross GCC system headers from
+  them. The install prefix is shared, so install the matching `--target` (or use a
+  separate prefix) before configuring a consumer preset. Meson/Autotools command
+  export is not provided.
 - `boba publish --registry <local-path> [--signing-key <32-byte-seed>]` packs one
   project. `[package].include` and `exclude` are slash-relative globs; exclude
   wins. By default all regular files are included except the top-level `.boba/`,
