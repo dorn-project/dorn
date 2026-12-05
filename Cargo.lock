@@ -332,7 +332,6 @@ dependencies = [
  "boba-cas",
  "boba-core",
  "boba-lockfile",
- "boba-toolchain",
  "tempfile",
  "thiserror",
 ]
