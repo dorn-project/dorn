@@ -175,6 +175,7 @@ def main():
         return worker(args.worker, args.inputs, args.timeout)
     if not all((args.boba, args.output, args.scratch)) or min(args.jobs, args.repeat, args.timeout) <= 0:
         parser.error("expected positive jobs/repeat/timeout and --boba, --output, --scratch")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     baseline = load(args.boba)
     if baseline["repeat"] != args.repeat or baseline["timeout_seconds"] != args.timeout:
         raise ValueError("Boba report uses a different trial count or timeout")
