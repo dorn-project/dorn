@@ -131,10 +131,7 @@ pub fn hint_for(error: &Error) -> Option<String> {
         Error::Build(err) => {
             let msg = err.to_string();
             if msg.contains("bubblewrap") || msg.contains("sandbox") {
-                Some(
-                    "install bubblewrap (`bwrap`) or opt in explicitly with `--allow-unsandboxed`"
-                        .into(),
-                )
+                Some(sandbox_hint(std::env::consts::OS).into())
             } else {
                 Some("re-run with `-v` or inspect `dorn-*.log` in the build directory for compiler output".into())
             }
@@ -145,6 +142,18 @@ pub fn hint_for(error: &Error) -> Option<String> {
         | Error::Planner(_)
         | Error::Json(_)
         | Error::Migration(_) => None,
+    }
+}
+
+fn sandbox_hint(os: &str) -> &'static str {
+    match os {
+        "linux" => "install bubblewrap (`bwrap`) or opt in explicitly with `--allow-unsandboxed`",
+        "macos" => {
+            "ensure `sandbox-exec` is available and permits the build step, or opt in explicitly with `--allow-unsandboxed`"
+        }
+        _ => {
+            "recipe sandboxing is unavailable on this platform; opt in explicitly with `--allow-unsandboxed`"
+        }
     }
 }
 
@@ -182,5 +191,14 @@ mod tests {
     fn exit_codes_distinguish_unimplemented() {
         assert_eq!(exit_code(&Error::Unimplemented("stats")), ExitCode::from(2));
         assert_eq!(exit_code(&Error::MissingCache), ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn sandbox_hints_are_platform_specific() {
+        assert!(sandbox_hint("linux").contains("bubblewrap"));
+        assert!(sandbox_hint("macos").contains("sandbox-exec"));
+        assert!(!sandbox_hint("macos").contains("bubblewrap"));
+        assert!(sandbox_hint("windows").contains("--allow-unsandboxed"));
+        assert!(!sandbox_hint("windows").contains("bubblewrap"));
     }
 }
