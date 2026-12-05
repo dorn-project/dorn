@@ -82,6 +82,7 @@ impl ExactSolver<'_> {
         let mut pending: Vec<_> = roots.iter().map(|dep| (*dep).clone()).collect();
         let mut graph = BTreeMap::new();
         let mut visited = BTreeSet::new();
+        let mut unsupported = BTreeSet::new();
         while let Some(dep) = pending.pop() {
             let key = dep_key(&dep);
             if let std::collections::btree_map::Entry::Vacant(entry) = graph.entry(key.clone()) {
@@ -97,11 +98,11 @@ impl ExactSolver<'_> {
                     continue;
                 }
                 if !summary.features.is_empty() {
-                    return Err(Error::Unimplemented("exact resolution with features"));
+                    unsupported.insert(summary.id.clone());
                 }
                 for child in active(&summary.dependencies, target).filter(mandatory) {
                     if !child.features.is_empty() {
-                        return Err(Error::Unimplemented("exact resolution with features"));
+                        unsupported.insert(summary.id.clone());
                     }
                     pending.push(child.clone());
                 }
@@ -122,6 +123,7 @@ impl ExactSolver<'_> {
         let compile_weight = distance_weight.saturating_mul(1 + graph.len() as u64);
         let mut problem = Problem::new(OptimizationDirection::Minimize);
         let mut variables = BTreeMap::<_, BTreeMap<_, Variable>>::new();
+        let mut feature_choices = Vec::new();
         let mut options = BTreeMap::new();
         let mut bound = 0u64;
         for (key, versions) in &graph {
@@ -129,6 +131,12 @@ impl ExactSolver<'_> {
             let mut max = 0;
             for (rank, (version, summary)) in versions.iter().rev().enumerate() {
                 if !visited.contains(&summary.id) {
+                    continue;
+                }
+                if unsupported.contains(&summary.id) {
+                    let var = problem.add_binary_var(0.0);
+                    choices.insert(version.clone(), var);
+                    feature_choices.push((key, var));
                     continue;
                 }
                 // Only versions affect the graph, so a worse variant cannot improve the solution.
@@ -177,6 +185,7 @@ impl ExactSolver<'_> {
                 1.0,
             );
         }
+        let mut edges = Vec::new();
         for (key, versions) in &graph {
             let mut requirements = BTreeMap::<_, BTreeMap<_, BTreeSet<_>>>::new();
             for (version, summary) in versions {
@@ -191,6 +200,11 @@ impl ExactSolver<'_> {
                         .entry(parent)
                         .and_modify(|prior| prior.retain(|var| allowed.contains(var)))
                         .or_insert(allowed);
+                }
+            }
+            if !feature_choices.is_empty() {
+                for (child, parents) in &requirements {
+                    edges.extend(parents.keys().map(|&parent| (key, child.clone(), parent)));
                 }
             }
             for parents in requirements.values() {
@@ -209,6 +223,23 @@ impl ExactSolver<'_> {
                     );
                 }
             }
+        }
+        if !feature_choices.is_empty() {
+            let feature_reachable = reachable_feature(
+                problem.clone(),
+                roots.iter().map(|dep| dep_key(dep)).collect(),
+                edges,
+                &feature_choices,
+            )
+            .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
+            if feature_reachable {
+                return Err(Error::Unimplemented("exact resolution with features"));
+            }
+            problem.add_constraint(
+                feature_choices.into_iter().map(|(_, var)| (var, 1.0)),
+                ComparisonOp::Eq,
+                0.0,
+            );
         }
         let solution = problem
             .solve()
@@ -237,5 +268,51 @@ impl ExactSolver<'_> {
             }
         }
         Ok(selected)
+    }
+}
+
+fn reachable_feature(
+    mut problem: Problem,
+    roots: BTreeSet<PackageKey>,
+    edges: Vec<(&PackageKey, PackageKey, Variable)>,
+    feature_choices: &[(&PackageKey, Variable)],
+) -> Result<bool, microlp::Error> {
+    // A unit of flow witnesses a path from a root to a selected feature-bearing release.
+    let mut balances = BTreeMap::<PackageKey, BTreeMap<Variable, f64>>::new();
+    let arc = |problem: &mut Problem, selected| {
+        let flow = problem.add_var(0.0, (0.0, 1.0));
+        problem.add_constraint([(flow, 1.0), (selected, -1.0)], ComparisonOp::Le, 0.0);
+        flow
+    };
+    for key in roots {
+        let supply = problem.add_var(0.0, (0.0, 1.0));
+        balances.entry(key).or_default().insert(supply, 1.0);
+    }
+    for (parent, child, selected) in edges {
+        if parent != &child {
+            let flow = arc(&mut problem, selected);
+            balances
+                .entry(parent.clone())
+                .or_default()
+                .insert(flow, -1.0);
+            balances.entry(child).or_default().insert(flow, 1.0);
+        }
+    }
+    let sinks = feature_choices
+        .iter()
+        .map(|&(key, selected)| {
+            let flow = arc(&mut problem, selected);
+            balances.entry(key.clone()).or_default().insert(flow, -1.0);
+            (flow, 1.0)
+        })
+        .collect::<Vec<_>>();
+    problem.add_constraint(sinks, ComparisonOp::Eq, 1.0);
+    for balance in balances.into_values() {
+        problem.add_constraint(balance, ComparisonOp::Eq, 0.0);
+    }
+    match problem.solve() {
+        Ok(_) => Ok(true),
+        Err(microlp::Error::Infeasible) => Ok(false),
+        Err(error) => Err(error),
     }
 }

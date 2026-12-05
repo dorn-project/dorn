@@ -292,6 +292,29 @@ fn exact_ignores_features_of_out_of_range_releases() {
         "1.0.0",
         vec![dep("top", "=1")],
     );
+    add(
+        &mut registry,
+        &source,
+        "other",
+        "1.0.0",
+        vec![dep("top", ">=1")],
+    );
+    let mut needs_feature = dep("top", "=2");
+    needs_feature.features.push("extra".into());
+    add(
+        &mut registry,
+        &source,
+        "other",
+        "2.0.0",
+        vec![needs_feature],
+    );
+    add(
+        &mut registry,
+        &source,
+        "other-pin",
+        "1.0.0",
+        vec![dep("other", "=1")],
+    );
     registry
         .add(
             PackageSummary {
@@ -327,6 +350,26 @@ fn exact_ignores_features_of_out_of_range_releases() {
     }
     assert!(matches!(
         solver.solve(&request(vec![dep("top", "*")]), &registries),
+        Err(Error::Unimplemented("exact resolution with features"))
+    ));
+    let intersected = request(vec![
+        dep("app", "*"),
+        dep("other-pin", "*"),
+        dep("other", "*"),
+    ]);
+    for solver in [&PubGrubSolver as &dyn Solver, &solver] {
+        let lock = solver
+            .solve(&intersected, &registries)
+            .unwrap_or_else(|error| panic!("{}: {error}", solver.name()));
+        assert_eq!(
+            graph_version(&lock, &intersected.roots[0].targets[0], "top"),
+            Some(version("1.0.0"))
+        );
+    }
+    let feature_request = request(vec![dep("other", "=2")]);
+    assert!(PubGrubSolver.solve(&feature_request, &registries).is_ok());
+    assert!(matches!(
+        solver.solve(&feature_request, &registries),
         Err(Error::Unimplemented("exact resolution with features"))
     ));
 }
