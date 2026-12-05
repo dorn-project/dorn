@@ -549,11 +549,16 @@ fixture = { url = "registry" }
     )
     .unwrap();
     let (toolchain, env) = native_consumer_compiler();
+    let compiler = if cfg!(target_os = "macos") && toolchain.apple_sdk.is_some() {
+        Path::new("/usr/bin/clang")
+    } else {
+        &toolchain.cc
+    };
     let run = |args: &[&str]| {
         let output = command_output(
             Command::new(env!("CARGO_BIN_EXE_boba"))
                 .current_dir(root)
-                .env("CC", &toolchain.cc)
+                .env("CC", compiler)
                 .args(["--cache-dir", "cache"])
                 .args(args),
         );
@@ -585,7 +590,7 @@ int main(void) {
     .unwrap();
     let prefix = root.join(".boba/prefix");
     let out = root.join(format!("consumer{}", std::env::consts::EXE_SUFFIX));
-    let mut cc = Command::new(&toolchain.cc);
+    let mut cc = Command::new(compiler);
     cc.current_dir(root);
     if cfg!(windows) {
         cc.envs(&env.vars)
