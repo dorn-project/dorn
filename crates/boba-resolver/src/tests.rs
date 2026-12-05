@@ -276,6 +276,31 @@ fn exact_components_match_the_full_model() {
 }
 
 #[test]
+fn exact_features_exclude_releases_ruled_out_by_combined_bounds() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("reduced components");
+    add(&mut registry, &source, "a", "1.0.0", vec![dep("c", ">=1")]);
+    add(&mut registry, &source, "b", "1.0.0", vec![dep("c", "<2")]);
+    add(&mut registry, &source, "c", "1.0.0", vec![]);
+    add(&mut registry, &source, "c", "2.0.0", vec![dep("d", "=1")]);
+    add(&mut registry, &source, "d", "1.0.0", vec![]);
+    let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let mut req = request(vec![dep("a", "=1"), dep("b", "=1"), dep("d", "=1")]);
+    req.roots[0].targets.truncate(1);
+    let solver = ExactSolver {
+        abis: &[],
+        variants: &|_, _| vec![from_source(1)],
+    };
+    let features = solver.model_features(&req, &registries).unwrap();
+    assert_eq!((features.candidates, features.variables), (5, 4));
+    assert_eq!(features.component_variables, [1, 3]);
+    assert_eq!(
+        solver.solve_decomposed(&req, &registries).unwrap().0,
+        solver.solve(&req, &registries).unwrap(),
+    );
+}
+
+#[test]
 fn exact_optimizes_variants_and_abi_relaxations_before_version_distance() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("exact");

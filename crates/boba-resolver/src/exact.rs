@@ -107,8 +107,9 @@ impl ExactSolver<'_> {
     ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
         let mut variants = Vec::new();
         let lock = solve(req, registries, |provider| {
-            let model =
+            let mut model =
                 CandidateGraph::load(provider.target, &provider.roots, provider.catalog, required)?;
+            model.reduce_domains(provider.target)?;
             if !decompose || !model.unsupported.is_empty() || !model.missing_registries.is_empty() {
                 return self.select(provider.target, model, &mut variants).map(Some);
             }
@@ -150,7 +151,8 @@ impl ExactSolver<'_> {
                 .iter()
                 .filter(|root| root.targets.contains(target))
                 .collect();
-            let model = CandidateGraph::load(target, &roots, &catalog, &BTreeSet::new())?;
+            let mut model = CandidateGraph::load(target, &roots, &catalog, &BTreeSet::new())?;
+            model.reduce_domains(target)?;
             result.variables += model.visited.len();
             result.edges += model.roots.len();
             for summary in model.graph.values().flat_map(BTreeMap::values) {
@@ -193,7 +195,7 @@ impl ExactSolver<'_> {
             roots,
             required,
             graph,
-            mut visited,
+            visited,
             unsupported,
             missing_registries,
         } = model;
@@ -211,9 +213,6 @@ impl ExactSolver<'_> {
             .map(|v| v.len().saturating_sub(1) as u64)
             .sum::<u64>();
         let compile_weight = distance_weight.saturating_mul(1 + graph.len() as u64);
-        if unsupported.is_empty() && missing_registries.is_empty() {
-            reduce_required_domains(target, &required, &graph, &mut visited)?;
-        }
         let mut problem = Problem::new(OptimizationDirection::Minimize);
         let mut variables = BTreeMap::<_, BTreeMap<_, Variable>>::new();
         let mut blocked = Vec::new();
@@ -405,62 +404,89 @@ fn reduce_required_domains(
     visited: &mut BTreeSet<PackageId>,
 ) -> Result<(), Error> {
     let mut required = required.clone();
-    loop {
-        let mut next = required.clone();
-        let mut removed = false;
-        for key in &required {
-            let mut candidates = BTreeMap::new();
-            for summary in graph[key].values().filter(|s| visited.contains(&s.id)) {
-                let mut children = BTreeMap::<_, Vec<_>>::new();
-                for dep in mandatory_dependencies(&summary.dependencies, target) {
-                    children.entry(dep_key(dep)).or_default().push(&dep.req);
-                }
-                candidates.insert(&summary.id, children);
-            }
-            if candidates.is_empty() {
-                return Err(Error::Conflict(format!(
-                    "{target}: no version of {}",
-                    key.name
-                )));
-            }
-            let children: BTreeSet<_> = candidates.values().flat_map(BTreeMap::keys).collect();
-            for child in children {
-                let mandatory = candidates.values().all(|deps| deps.contains_key(child));
-                if mandatory {
-                    next.insert(child.clone());
-                }
-                let support = |deps: &BTreeMap<PackageKey, Vec<&VersionReq>>, version: &Version| {
-                    deps.get(child)
-                        .is_none_or(|reqs| reqs.iter().all(|r| r.matches(version)))
-                };
-                let domain: Vec<_> = graph[child]
-                    .values()
-                    .filter(|s| visited.contains(&s.id))
-                    .collect();
-                for (&id, deps) in &candidates {
-                    if deps.contains_key(child)
-                        && !domain.iter().any(|s| support(deps, &s.id.version))
-                    {
-                        removed |= visited.remove(id);
-                    }
-                }
-                if required.contains(child) || mandatory {
-                    for s in domain {
-                        if !candidates.values().any(|deps| support(deps, &s.id.version)) {
-                            removed |= visited.remove(&s.id);
-                        }
-                    }
-                }
+    let mut parents = BTreeMap::<_, BTreeSet<_>>::new();
+    for (key, versions) in graph {
+        for summary in versions.values().filter(|s| visited.contains(&s.id)) {
+            for dep in mandatory_dependencies(&summary.dependencies, target) {
+                parents.entry(dep_key(dep)).or_default().insert(key);
             }
         }
-        if !removed && next == required {
-            return Ok(());
-        }
-        required = next;
     }
+    let mut pending = required.clone();
+    while let Some(key) = pending.pop_first() {
+        let mut changed = BTreeSet::new();
+        let mut candidates = BTreeMap::new();
+        for summary in graph[&key].values().filter(|s| visited.contains(&s.id)) {
+            let mut children = BTreeMap::<_, Vec<_>>::new();
+            for dep in mandatory_dependencies(&summary.dependencies, target) {
+                children.entry(dep_key(dep)).or_default().push(&dep.req);
+            }
+            candidates.insert(&summary.id, children);
+        }
+        if candidates.is_empty() {
+            return Err(Error::Conflict(format!(
+                "{target}: no version of {}",
+                key.name
+            )));
+        }
+        let children: BTreeSet<_> = candidates.values().flat_map(BTreeMap::keys).collect();
+        for child in children {
+            let mandatory = candidates.values().all(|deps| deps.contains_key(child));
+            if mandatory && required.insert(child.clone()) {
+                changed.insert(child.clone());
+            }
+            let support = |deps: &BTreeMap<PackageKey, Vec<&VersionReq>>, version: &Version| {
+                deps.get(child)
+                    .is_none_or(|reqs| reqs.iter().all(|r| r.matches(version)))
+            };
+            let domain: Vec<_> = graph[child]
+                .values()
+                .filter(|s| visited.contains(&s.id))
+                .collect();
+            for (&id, deps) in &candidates {
+                if deps.contains_key(child) && !domain.iter().any(|s| support(deps, &s.id.version))
+                {
+                    if visited.remove(id) {
+                        changed.insert(key.clone());
+                    }
+                }
+            }
+            if required.contains(child) || mandatory {
+                for s in domain {
+                    if !candidates.values().any(|deps| support(deps, &s.id.version))
+                        && visited.remove(&s.id)
+                    {
+                        changed.insert(child.clone());
+                    }
+                }
+            }
+        }
+        for changed in changed {
+            pending.extend(
+                parents
+                    .get(&changed)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|parent| required.contains(*parent))
+                    .cloned(),
+            );
+            if required.contains(&changed) {
+                pending.insert(changed);
+            }
+        }
+    }
+    Ok(())
 }
 
 impl<'a> CandidateGraph<'a> {
+    fn reduce_domains(&mut self, target: &Target) -> Result<(), Error> {
+        if self.unsupported.is_empty() && self.missing_registries.is_empty() {
+            reduce_required_domains(target, &self.required, &self.graph, &mut self.visited)?;
+        }
+        Ok(())
+    }
+
     fn load(
         target: &'a Target,
         roots: &[&'a ResolveRoot],
