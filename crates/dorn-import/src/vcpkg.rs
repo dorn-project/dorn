@@ -201,7 +201,44 @@ fn convert_port(
         let lower = cmd.to_ascii_lowercase();
         match lower.as_str() {
             "if" => {
-                // Allow simple `if (...) ... endif()` blocks that contain ONLY harmless vcpkg
+                // 1) Handle static default-var idiom: `if(NOT DEFINED VAR) set(VAR VAL) endif()`.
+                if args.len() == 3
+                    && args[0] == "NOT"
+                    && args[1] == "DEFINED"
+                    && !args[2].contains('$')
+                    && idx + 2 < cmds.len()
+                    && cmds[idx + 1].0.eq_ignore_ascii_case("set")
+                    && cmds[idx + 1].1.len() == 2
+                    && cmds[idx + 1].1[0] == args[2]
+                    && !cmds[idx + 1].1[1].contains('$')
+                    && cmds[idx + 2].0.eq_ignore_ascii_case("endif")
+                {
+                    static_vars
+                        .entry(args[2].clone())
+                        .or_insert_with(|| cmds[idx + 1].1[1].clone());
+                    idx += 3;
+                    continue;
+                }
+                // 2) Handle MSVC CRT linkage static/dynamic branch: default to dynamic CRT (`else` value).
+                if args.len() == 3
+                    && args[0] == "VCPKG_CRT_LINKAGE"
+                    && args[1] == "STREQUAL"
+                    && args[2] == "static"
+                    && idx + 4 < cmds.len()
+                    && cmds[idx + 1].0.eq_ignore_ascii_case("set")
+                    && cmds[idx + 1].1.len() == 2
+                    && cmds[idx + 2].0.eq_ignore_ascii_case("else")
+                    && cmds[idx + 3].0.eq_ignore_ascii_case("set")
+                    && cmds[idx + 3].1.len() == 2
+                    && cmds[idx + 3].1[0] == cmds[idx + 1].1[0]
+                    && !cmds[idx + 3].1[1].contains('$')
+                    && cmds[idx + 4].0.eq_ignore_ascii_case("endif")
+                {
+                    static_vars.insert(cmds[idx + 3].1[0].clone(), cmds[idx + 3].1[1].clone());
+                    idx += 5;
+                    continue;
+                }
+                // 3) Allow simple `if (...) ... endif()` blocks that contain ONLY harmless vcpkg
                 // post-install housekeeping commands (e.g. `vcpkg_copy_pdbs()`, `file(REMOVE_RECURSE ...)`).
                 let mut end = idx + 1;
                 let mut depth = 1usize;
@@ -226,6 +263,10 @@ fn convert_port(
                         "file"
                             if inner_args.first().is_some_and(|op| {
                                 matches!(op.as_str(), "REMOVE" | "REMOVE_RECURSE" | "INSTALL")
+                                    || (op == "RENAME"
+                                        && inner_args.len() == 3
+                                        && inner_args[1].starts_with("${CURRENT_PACKAGES_DIR}/")
+                                        && inner_args[2].starts_with("${CURRENT_PACKAGES_DIR}/"))
                             }) => {}
                         _ => safe = false,
                     }
@@ -480,13 +521,32 @@ fn convert_port(
             | "vcpkg_check_linkage"
             | "vcpkg_clean_executables_in_bin"
             | "vcpkg_copy_tools"
-            | "file" => {
-                // Reject `file(WRITE ...)` / `file(APPEND ...)` / `file(COPY ...)` that synthesize build inputs.
-                if lower == "file"
-                    && args.first().is_some_and(|op| {
-                        !matches!(op.as_str(), "REMOVE" | "REMOVE_RECURSE" | "INSTALL")
-                    })
+            | "vcpkg_buildpath_length_warning" => {}
+            "vcpkg_replace_string" => {
+                // Allow post-install metadata fixups under `${CURRENT_PACKAGES_DIR}/`,
+                // but quarantine source mutations under `${SOURCE_PATH}`.
+                if !args
+                    .first()
+                    .is_some_and(|p| p.starts_with("${CURRENT_PACKAGES_DIR}/"))
                 {
+                    return Err((
+                        Some(raw_version.to_owned()),
+                        "dynamic_portfile".into(),
+                        "portfile mutates source files via vcpkg_replace_string".into(),
+                    ));
+                }
+            }
+            "file" => {
+                // Reject `file(WRITE ...)` / `file(APPEND ...)` / `file(COPY ...)` that synthesize build inputs,
+                // allowing only post-install removal, install, or copying vcpkg's `usage` doc.
+                let allowed_file = args.first().is_some_and(|op| {
+                    matches!(op.as_str(), "REMOVE" | "REMOVE_RECURSE" | "INSTALL")
+                        || (op == "COPY"
+                            && args.get(1).is_some_and(|src| {
+                                src.ends_with("/usage") || src == "${CMAKE_CURRENT_LIST_DIR}/usage"
+                            }))
+                });
+                if !allowed_file {
                     return Err((
                         Some(raw_version.to_owned()),
                         "dynamic_portfile".into(),

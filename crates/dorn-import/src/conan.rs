@@ -329,7 +329,7 @@ fn parse_folder(port: &str, dir: &Path) -> Result<ParsedFolder, (String, String)
     })?;
 
     // Check for untranslatable dynamic build/package mutations.
-    let default_bools = extract_default_bool_options(&text);
+    let default_bools = extract_default_options(&text);
     if let Some(reason) = check_untranslatable_python(&text, backend, &default_bools) {
         return Err(("dynamic_recipe".into(), reason));
     }
@@ -444,7 +444,7 @@ fn detect_backend(text: &str) -> Option<Backend> {
     }
 }
 
-fn extract_default_bool_options(text: &str) -> BTreeMap<String, bool> {
+fn extract_default_options(text: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     let mut in_block = false;
     for line in text.lines() {
@@ -465,12 +465,16 @@ fn extract_default_bool_options(text: &str) -> BTreeMap<String, bool> {
                     .trim();
                 match v {
                     "True" => {
-                        map.insert(k.to_owned(), true);
+                        map.insert(k.to_owned(), "ON".to_owned());
                     }
                     "False" => {
-                        map.insert(k.to_owned(), false);
+                        map.insert(k.to_owned(), "OFF".to_owned());
                     }
-                    _ => {}
+                    _ => {
+                        if let Some(lit) = python_string_literal(v) {
+                            map.insert(k.to_owned(), lit.to_owned());
+                        }
+                    }
                 }
             }
         }
@@ -481,12 +485,15 @@ fn extract_default_bool_options(text: &str) -> BTreeMap<String, bool> {
     map
 }
 
-fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, bool>) -> Option<String> {
+fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, String>) -> Option<String> {
     let rhs = strip_python_comment(rhs.trim());
     match rhs {
         "True" => return Some("ON".to_owned()),
-        "False" => return Some("OFF".to_owned()),
+        "False" | "is_msvc_static_runtime(self)" => return Some("OFF".to_owned()),
         _ => {}
+    }
+    if rhs.contains("tools.build:skip_test") {
+        return Some("OFF".to_owned());
     }
     if let Some(lit) = python_string_literal(rhs) {
         return Some(lit.to_owned());
@@ -510,11 +517,17 @@ fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, bool>) -> Option
     {
         let default_val = defaults
             .get(opt)
-            .copied()
-            .or_else(|| (opt == "shared").then_some(false))
-            .or_else(|| (opt == "fPIC").then_some(true))?;
-        let effective = if negated { !default_val } else { default_val };
-        return Some(if effective { "ON" } else { "OFF" }.to_owned());
+            .map(String::as_str)
+            .or_else(|| (opt == "shared").then_some("OFF"))
+            .or_else(|| (opt == "fPIC").then_some("ON"))?;
+        if negated {
+            return match default_val {
+                "ON" => Some("OFF".to_owned()),
+                "OFF" => Some("ON".to_owned()),
+                _ => None,
+            };
+        }
+        return Some(default_val.to_owned());
     }
     if let Some(args) = inner
         .strip_prefix("self.options.get_safe(")
@@ -523,13 +536,19 @@ fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, bool>) -> Option
         let mut parts = args.splitn(2, ',');
         let opt = python_string_literal(parts.next()?.trim())?;
         let fallback = parts.next().and_then(|s| match s.trim() {
-            "True" => Some(true),
-            "False" => Some(false),
-            _ => None,
+            "True" => Some("ON"),
+            "False" => Some("OFF"),
+            other => python_string_literal(other),
         });
-        let default_val = defaults.get(opt).copied().or(fallback)?;
-        let effective = if negated { !default_val } else { default_val };
-        return Some(if effective { "ON" } else { "OFF" }.to_owned());
+        let default_val = defaults.get(opt).map(String::as_str).or(fallback)?;
+        if negated {
+            return match default_val {
+                "ON" => Some("OFF".to_owned()),
+                "OFF" => Some("ON".to_owned()),
+                _ => None,
+            };
+        }
+        return Some(default_val.to_owned());
     }
     None
 }
@@ -537,7 +556,7 @@ fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, bool>) -> Option
 fn check_untranslatable_python(
     text: &str,
     backend: Backend,
-    defaults: &BTreeMap<String, bool>,
+    defaults: &BTreeMap<String, String>,
 ) -> Option<String> {
     // Reject recipes that rewrite upstream build files or invoke custom tools/scripts.
     let forbidden = [
@@ -605,7 +624,7 @@ fn check_untranslatable_python(
 fn extract_static_options(
     text: &str,
     backend: Backend,
-    defaults: &BTreeMap<String, bool>,
+    defaults: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     let mut opts = BTreeMap::new();
     if backend == Backend::Cmake {
