@@ -44,14 +44,17 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
     let waves = build_waves(plan)?;
 
     for wave in waves {
-        let workers = ctx.jobs.max(1).min(wave.len());
+        let total_jobs = ctx.jobs.max(1);
+        // Keep intra-unit parallelism >= 4 when enough cores exist so large
+        // C/C++ packages do not serialize the tail of a wide wave at `-j 1`.
+        let max_workers = (total_jobs / 4).max(2).min(total_jobs);
+        let workers = max_workers.min(wave.len());
         if workers <= 1 {
             for index in wave {
-                execute_unit(plan, index, ctx, &host, &build_root, &staging, ctx.jobs)?;
+                execute_unit(plan, index, ctx, &host, &build_root, &staging, total_jobs)?;
             }
             continue;
         }
-        let unit_jobs = ctx.jobs.max(1).div_ceil(workers);
         let next = AtomicUsize::new(0);
         let failed = AtomicBool::new(false);
         let first_error: Mutex<Option<Error>> = Mutex::new(None);
@@ -63,6 +66,8 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
                         let Some(&index) = wave.get(slot) else {
                             break;
                         };
+                        let remaining = wave.len().saturating_sub(slot);
+                        let unit_jobs = total_jobs.div_ceil(remaining.min(workers)).max(1);
                         if let Err(err) =
                             execute_unit(plan, index, ctx, &host, &build_root, &staging, unit_jobs)
                         {
