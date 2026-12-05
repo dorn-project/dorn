@@ -43,7 +43,7 @@ class Session:
         self.tool, self.command, self.work = tool, command, work
         work.mkdir(parents=True, exist_ok=True)
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.upper().startswith("VCPKG_")}
+                    if not key.upper().startswith(("VCPKG_", "SPACK_"))}
         self.env.update({
             "LC_ALL": "C",
             "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
@@ -54,7 +54,6 @@ class Session:
             "VCPKG_DOWNLOADS": str(work / "vcpkg-downloads"),
             "VCPKG_DISABLE_METRICS": "1",
         })
-        self.env.pop("SPACK_DISABLE_LOCAL_CONFIG", None)
         self.serial = 0
 
     def call(self, args, *, measured=False, external=None, cwd=None, timeout=TIMEOUT):
@@ -153,7 +152,7 @@ class Session:
             if env is not None:
                 self.call(["-e", env, "compiler", "find", *dirs])
             else:
-                self.call(["compiler", "find", "--scope=user", *dirs])
+                self.call(["--no-env", "compiler", "find", "--scope=user", *dirs])
                 Session.compiler_config = [(p.relative_to(config), p.read_text())
                                            for p in config.rglob("compilers.yaml")]
         else:
@@ -260,7 +259,7 @@ def resolve(session, model, repeat):
     else:
         universe.spack(work, model)
         session.spack_config(repo=work / "repo")
-        args = ["spec", "--json", universe.ROOT]
+        args = ["--no-env", "spec", "--json", universe.ROOT]
     # Initialize tool/metadata state, but discard Boba's reusable solution.
     def rejection(error):
         return tool == "conan" and model["bounded"] and "Version conflict" in str(error)
@@ -309,7 +308,12 @@ def host_info(commands, tools_dir, scratch):
             if result.returncode == 0 and result.stdout:
                 info[tool] = result.stdout.splitlines()[0]
     for tool in ("vcpkg", "spack", "cci"):
-        checkout = tools_dir / tool
+        if tool == "vcpkg":
+            if not commands.get(tool):
+                continue
+            checkout = Path(commands[tool][0]).resolve().parent
+        else:
+            checkout = tools_dir / tool
         if (checkout / ".git").exists() and shutil.which("git"):
             info[f"{tool}_checkout"] = subprocess.check_output(
                 ["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
