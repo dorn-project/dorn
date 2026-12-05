@@ -144,8 +144,7 @@ impl CostModel for Model {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const MODES: &str =
-        "expected pubgrub, exact, lns, guided-lns, hybrid, auto, resolvo, bounds, core, or warm";
+    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, hybrid, auto, resolvo, bounds, core, warm, or lp";
     let started = Instant::now();
     let mut args = env::args().skip(1);
     let mode = args.next().ok_or(MODES)?;
@@ -291,7 +290,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 deterministic: false,
             },
         )?,
-        "pubgrub" | "lns" | "hybrid" | "auto" | "core" | "warm" => {
+        "pubgrub" | "lns" | "hybrid" | "auto" | "core" | "warm" | "lp" => {
             let newest = PubGrubSolver.solve(&request, &registries)?;
             let mut preferences = BTreeMap::new();
             let mut configs = BTreeMap::new();
@@ -344,7 +343,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .ok_or("no candidate")?
                     .clone()
             };
-            if matches!(mode.as_str(), "hybrid" | "auto" | "core" | "warm") {
+            if matches!(mode.as_str(), "hybrid" | "auto" | "core" | "warm" | "lp") {
                 let seconds = args.next().ok_or("expected optimization budget")?.parse()?;
                 println!("fallback {}", serde_json::to_string(&lock.to_string()?)?);
                 io::stdout().flush()?;
@@ -376,6 +375,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                     exact
                         .solve_decomposed(&request, &registries)
                         .map_err(Into::into)
+                } else if mode == "lp" {
+                    lns::lp_seed(&request, &registries, &variants_for, &abi).and_then(
+                        |(seed, lp)| {
+                            println!("lp-bound {} {}", lp.estimate, lp.lower_bound);
+                            lns::search(
+                                &request.roots[0],
+                                &registries,
+                                seed,
+                                &variants_for,
+                                Some(&abi),
+                                lns::Budget {
+                                    started,
+                                    seconds,
+                                    strategy: lns::Strategy::Lp(lp),
+                                    deterministic: true,
+                                },
+                            )
+                        },
+                    )
                 } else if matches!(mode.as_str(), "core" | "warm") {
                     let seed: Result<Lockfile, Box<dyn Error>> = (|| {
                         if mode != "warm" {
@@ -392,7 +410,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             &registries,
                             seed,
                             &variants_for,
-                            &abi,
+                            Some(&abi),
                             lns::Budget {
                                 started,
                                 seconds,

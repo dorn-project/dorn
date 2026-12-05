@@ -14,8 +14,8 @@ use boba_core::{
 use boba_lockfile::{LockedDependency, Lockfile};
 use boba_registry::MemoryRegistry;
 use boba_resolver::{
-    BuildVariant, ExactSolver, ModelFeatures, Registries, ResolveRequest, ResolveRoot,
-    ResolvoSolver, SelectedVariant, VersionPolicy,
+    BuildVariant, ExactSolver, MissRelaxation, ModelFeatures, Registries, ResolveRequest,
+    ResolveRoot, ResolvoSolver, SelectedVariant, VersionPolicy,
 };
 
 pub struct Budget {
@@ -30,6 +30,42 @@ pub enum Strategy {
     Random(u64),
     CostGuided,
     Core,
+    Lp(MissRelaxation),
+}
+
+pub fn lp_seed(
+    request: &ResolveRequest,
+    registries: &Registries,
+    variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
+    abi: &AbiProfile,
+) -> Result<(Lockfile, MissRelaxation), Box<dyn Error>> {
+    let [root] = request.roots.as_slice() else {
+        return Err("LP hybrid requires one root".into());
+    };
+    if root.targets.as_slice() != [abi.target.clone()] {
+        return Err("LP hybrid requires one target".into());
+    }
+    let lp = ExactSolver {
+        abis: std::slice::from_ref(abi),
+        variants: &|_, id| variants_for(id),
+    }
+    .miss_relaxation(request, registries)?;
+    let mut preferred = BTreeMap::<_, (&Version, f64)>::new();
+    for (id, &weight) in &lp.weights {
+        if weight <= 0.0 {
+            continue;
+        }
+        let slot = preferred.entry(id.key()).or_insert((&id.version, weight));
+        if (weight, &id.version) > (slot.1, slot.0) {
+            *slot = (&id.version, weight);
+        }
+    }
+    let preferred = preferred
+        .into_iter()
+        .map(|(key, (v, _))| (key, v.clone()))
+        .collect();
+    let (lock, _) = ResolvoSolver.solve_preferring(request, registries, &preferred)?;
+    Ok((lock, lp))
 }
 
 type Choice = (Version, BTreeMap<String, String>);
@@ -154,6 +190,31 @@ pub fn search(
     if incumbent.len() != lock.packages.len().saturating_sub(1) {
         return Err("ambiguous package names in hybrid lock".into());
     }
+    let mut miss = if let Strategy::Lp(lp) = &budget.strategy {
+        let cost = lock
+            .packages
+            .iter()
+            .filter(|p| p.source != root.package.source)
+            .map(|p| {
+                let id = PackageId {
+                    name: p.name.clone(),
+                    version: p.version.clone(),
+                    source: p.source.clone(),
+                };
+                variants_for(&id)
+                    .iter()
+                    .map(|v| variant_cost(v, abi).0)
+                    .min()
+                    .ok_or("no build variant")
+            })
+            .sum::<Result<u64, _>>()?;
+        if cost == lp.lower_bound && Instant::now() < deadline {
+            return finish(lock, root, target, incumbent);
+        }
+        cost
+    } else {
+        0
+    };
     let sources: BTreeMap<_, _> = lock
         .packages
         .iter()
@@ -362,7 +423,7 @@ pub fn search(
                     }
                     (free, 0)
                 }
-                Strategy::CostGuided | Strategy::Core => {
+                Strategy::CostGuided | Strategy::Core | Strategy::Lp(_) => {
                     let (free, work) = if deterministic {
                         match strategy {
                             Strategy::Core => {
@@ -379,6 +440,30 @@ pub fn search(
                                 if present <= lower {
                                     continue;
                                 }
+                                let Some(neighborhood) = blocker_neighborhood(
+                                    best, &parents, &incumbent, &releases, &sizes,
+                                ) else {
+                                    continue;
+                                };
+                                neighborhood
+                            }
+                            Strategy::Lp(ref lp) => {
+                                let versions = &releases[center];
+                                let current = &versions[&incumbent[center].0];
+                                let present = lp.weights.get(&current.id).copied().unwrap_or(0.0);
+                                let Some(best) = versions
+                                    .values()
+                                    .filter(|release| {
+                                        reachable.contains(&release.id)
+                                            && lp
+                                                .weights
+                                                .get(&release.id)
+                                                .is_some_and(|&weight| weight > present)
+                                    })
+                                    .max_by(|a, b| lp.weights[&a.id].total_cmp(&lp.weights[&b.id]))
+                                else {
+                                    continue;
+                                };
                                 let Some(neighborhood) = blocker_neighborhood(
                                     best, &parents, &incumbent, &releases, &sizes,
                                 ) else {
@@ -462,10 +547,17 @@ pub fn search(
                 &models,
                 abi,
             )?;
-            if score(candidate.iter(), &releases, &models, abi)? < before {
+            let after = score(candidate.iter(), &releases, &models, abi)?;
+            if after < before {
                 incumbent.extend(candidate);
                 improved = true;
                 changed = true;
+                if let Strategy::Lp(lp) = &strategy {
+                    miss -= before.0 - after.0;
+                    if miss == lp.lower_bound {
+                        break 'search;
+                    }
+                }
             }
         }
         if !improved {

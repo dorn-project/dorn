@@ -263,6 +263,20 @@ for stage in bounds neighborhoods incremental; do
 done
 ```
 
+For the LP-guided incumbent and disagreement-neighborhood experiment, use:
+
+```sh
+"$venv/bin/python" -B bench/compare/solver_gap.py \
+    "$HOME/lp-gap-trials" "$HOME/lp-gap-results" \
+    --exe target/release/examples/joint_bench --sizes 4000 \
+    --solver lp core auto clingo rc2
+```
+
+`lp` includes model building, both LP solves, Resolvo seed repair, and any
+neighborhoods in its process-wall budget. `miss-optimal` certifies only
+compile-miss cost, not ABI relaxations or version distance. The certificate
+uses integer arithmetic to verify a lower bound from approximate dual prices.
+
 The neighborhood runner reproduces the retained blocker operator but not the
 discarded adaptive prototype. The incremental runner pins selected direct
 dependencies to the prior lock's versions, then compares a cold hybrid seed

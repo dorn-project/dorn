@@ -332,18 +332,57 @@ fn miss_bounds_use_required_domains_and_separate_components() {
         events,
         [(0, None), (0, Some(3.0)), (2, None), (0, Some(2.0))]
     );
+    let lp = solver.miss_relaxation(&req, &registries).unwrap();
+    assert_eq!((lp.estimate, lp.lower_bound), (5.0, 5));
+    let support: Vec<_> = lp
+        .weights
+        .iter()
+        .filter(|&(_, weight)| *weight > 0.5)
+        .map(|(id, _)| (id.name.leaf(), id.version.major))
+        .collect();
+    assert_eq!(support, [("a", 2), ("b", 1), ("c", 1)]);
+    let a = lp.weights.keys().find(|id| id.name.leaf() == "a").unwrap();
+    let preferred = BTreeMap::from([
+        (a.key(), version("1.0.0")),
+        (
+            PackageKey {
+                name: "b".parse().unwrap(),
+                source: a.source.clone(),
+            },
+            version("1.0.0"),
+        ),
+    ]);
+    let (repaired, _) = ResolvoSolver
+        .solve_preferring(&req, &registries, &preferred)
+        .unwrap();
+    let target = &req.roots[0].targets[0];
+    assert_eq!(
+        graph_version(&repaired, target, "a"),
+        Some(version("1.0.0"))
+    );
+    assert_eq!(
+        graph_version(&repaired, target, "b"),
+        Some(version("2.0.0"))
+    );
     let (lock, _) = solver.solve_with_variants(&req, &registries).unwrap();
     assert_eq!(
         graph_version(&lock, &req.roots[0].targets[0], "a"),
         Some(version("2.0.0"))
     );
     req.roots[0].dependencies.clear();
+    let empty = solver.miss_relaxation(&req, &registries).unwrap();
+    assert!(empty.weights.is_empty());
+    assert_eq!((empty.estimate, empty.lower_bound), (0.0, 0));
     solver
         .miss_bounds(&req, &registries, |_, _| {
             panic!("empty model emitted a bound")
         })
         .unwrap();
     req.roots[0].dependencies = vec![dep("a", "=3")];
+    assert!(matches!(
+        solver.miss_relaxation(&req, &registries),
+        Err(Error::Conflict(_))
+    ));
     assert!(matches!(
         solver.miss_bounds(&req, &registries, |_, _| {}),
         Err(Error::Conflict(_))

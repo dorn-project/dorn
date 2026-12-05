@@ -61,6 +61,14 @@ class Demo(Package):
         with self.assertRaisesRegex(ValueError, "inconsistent optimum"):
             reference(problem, rows + [dict(proven_optimal=True, objective=(bound[0] + 1, 0, 0))])
 
+    def test_miss_only_certificate_is_not_a_lexicographic_proof(self):
+        graph = structured("chain", 1, 42)
+        problem = Problem(graph, generate_costs(graph, 42, "chain"))
+        certified = min(problem.coeffs[v][0] for v in problem.groups[0]) + 1
+        rows = [dict(proven_optimal=False, proven_miss_optimal=True,
+                     certified_miss_bound=certified, objective=(certified, 2, 3))]
+        self.assertEqual(reference(problem, rows), ("lower bound", (certified, 0, 0)))
+
 
 if __name__ == "__main__":
     unittest.main()

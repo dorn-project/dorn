@@ -5,7 +5,7 @@ mod resolvo;
 #[cfg(test)]
 mod tests;
 
-pub use exact::{BuildVariant, ExactSolver, ModelFeatures, SelectedVariant};
+pub use exact::{BuildVariant, ExactSolver, MissRelaxation, ModelFeatures, SelectedVariant};
 pub use resolvo::{ResolvoSolver, ResolvoStats};
 
 use std::{

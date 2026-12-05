@@ -1,5 +1,8 @@
 # Hybrid and auto: equal-budget rerun
 
+See the [LP-guided follow-up](2026-12-05-linux-x86_64-solver-lp.md) for the
+1, 5 and 30 s comparison with blocker hybrid, auto, Clingo and RC2.
+
 ## Five-second bounds and search follow-up
 
 The same three 4,000-package Linux x86-64 fixtures were measured with a

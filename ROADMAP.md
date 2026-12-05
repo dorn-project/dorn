@@ -105,6 +105,9 @@ operator mixing on the measured families; validate on real graphs before
 changing the production policy.
 Test warm starts with invalidated incumbents and real manifest edits; the
 lock-compatible prototype improved quality but not re-lock latency or RSS.
+Evaluate reducing or deferring the separate LP certification solve before
+using LP-guided hybrid in production. A floating-point primal objective alone
+is not a proof of optimality.
 
 ### Phase 3 — Cross-platform workflows and ecosystem
 

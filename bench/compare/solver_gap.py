@@ -17,6 +17,7 @@ from solver_baselines import measure, measure_process
 import universe
 
 SOLVERS = ("pubgrub", "resolvo", "exact", "hybrid", "auto", "clingo", "rc2")
+EXPERIMENTAL = ("core", "lp")
 BUDGETS = (1, 5, 30)
 
 
@@ -40,14 +41,14 @@ def score(model, costs, variants, lock, default):
 
 def rust_trial(exe, work, output, model, costs, solver, budget):
     argv = [str(exe), solver]
-    if solver in ("hybrid", "auto", "core", "warm"):
+    if solver in ("hybrid", "auto", "core", "warm", "lp"):
         argv.append(str(budget))
     code, wall, rss = measure_process(argv, output, budget, cwd=work)
     row = dict(status="timeout" if code == 137 else "error" if code else "feasible",
                wall_seconds=wall, peak_rss_bytes=rss, proven_optimal=False)
     lines = (output / "events").read_text().splitlines(keepends=True)
     fallback = None
-    while lines and lines[0].startswith(("fallback ", "decision ", "fallback-reason ")):
+    while lines and lines[0].startswith(("fallback ", "decision ", "fallback-reason ", "lp-bound ")):
         line = lines.pop(0)
         if not line.endswith("\n"):
             break
@@ -56,6 +57,9 @@ def rust_trial(exe, work, output, model, costs, solver, budget):
             fallback = json.loads(data)
         elif event == "decision":
             row["decision"], row["reason"] = data.strip().split(" ", 1)
+        elif event == "lp-bound":
+            estimate, bound = data.split()
+            row["lp_estimate"], row["certified_miss_bound"] = float(estimate), int(bound)
         else:
             row["fallback_reason"] = json.loads(data)
     if code and code != 137:
@@ -69,6 +73,8 @@ def rust_trial(exe, work, output, model, costs, solver, budget):
             row["status"] = "fallback"
         elif solver == "exact" or row.get("decision") == "exact":
             row.update(status="optimal", proven_optimal=True)
+        elif solver == "lp" and row["objective"][0] == row.get("certified_miss_bound"):
+            row.update(status="miss-optimal", proven_miss_optimal=True)
     elif fallback is not None:
         row.update(status="fallback", fallback_reason="external safety deadline",
                    objective=score(model, costs, {}, fallback, True))
@@ -87,6 +93,8 @@ def reference(problem, rows):
     relaxed = [min(problem.coeffs[v] for v in group) for group in problem.groups]
     bounds = [tuple(sum(coeff[i] for coeff in relaxed) for i in range(3))]
     for row in rows:
+        if "certified_miss_bound" in row:
+            bounds.append((row["certified_miss_bound"], 0, 0))
         bound = row.get("best_bound")
         if bound and bound["unit"] == "weighted":
             cost, tail = divmod(bound["value"], problem.cost_base)
@@ -179,7 +187,7 @@ def main():
     parser.add_argument("--family", nargs="+", choices=(*universe.FAMILIES, "vcpkg", "spack"),
                         default=[*universe.FAMILIES, "vcpkg", "spack"])
     parser.add_argument("--cell", action="append", default=[], help="rerun GRAPH:SECONDS (repeatable)")
-    parser.add_argument("--solver", nargs="+", choices=SOLVERS, default=SOLVERS)
+    parser.add_argument("--solver", nargs="+", choices=(*SOLVERS, *EXPERIMENTAL), default=SOLVERS)
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or args.repeat < 1 or args.real_limit < 1:
         parser.error("requires Linux, a positive real-world limit and at least one repeat")

@@ -12,6 +12,15 @@ pub struct ExactSolver<'a> {
     pub variants: &'a dyn Fn(&Target, &PackageId) -> Vec<BuildVariant>,
 }
 
+#[derive(Default)]
+pub struct MissRelaxation {
+    pub weights: BTreeMap<PackageId, f64>,
+    pub estimate: f64,
+    pub lower_bound: u64,
+}
+
+type BoundObserver<'a> = dyn FnMut(u64, Option<MissRelaxation>) + 'a;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BuildVariant {
     pub options: BTreeMap<String, String>,
@@ -105,6 +114,34 @@ impl ExactSolver<'_> {
         registries: &Registries,
         mut component_bound: impl FnMut(u64, Option<f64>),
     ) -> Result<(), Error> {
+        self.visit_relaxation(req, registries, false, &mut |cheap, lp| {
+            component_bound(cheap, lp.map(|value| value.estimate));
+        })
+    }
+
+    pub fn miss_relaxation(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+    ) -> Result<MissRelaxation, Error> {
+        let mut result = MissRelaxation::default();
+        self.visit_relaxation(req, registries, true, &mut |_, lp| {
+            if let Some(value) = lp {
+                result.weights.extend(value.weights);
+                result.estimate += value.estimate;
+                result.lower_bound += value.lower_bound;
+            }
+        })?;
+        Ok(result)
+    }
+
+    fn visit_relaxation(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+        certify: bool,
+        component_bound: &mut BoundObserver<'_>,
+    ) -> Result<(), Error> {
         let catalog = Catalog {
             registries,
             entries: RefCell::default(),
@@ -134,7 +171,7 @@ impl ExactSolver<'_> {
                     target,
                     component,
                     &mut Vec::new(),
-                    Some(&mut component_bound),
+                    Some((certify, component_bound)),
                 )?;
             }
         }
@@ -237,7 +274,7 @@ impl ExactSolver<'_> {
         target: &Target,
         model: CandidateGraph<'_>,
         selected_variants: &mut Vec<SelectedVariant>,
-        component_bound: Option<&mut dyn FnMut(u64, Option<f64>)>,
+        component_bound: Option<(bool, &mut BoundObserver<'_>)>,
     ) -> Result<Selection, Error> {
         let CandidateGraph {
             roots,
@@ -262,6 +299,11 @@ impl ExactSolver<'_> {
             .sum::<u64>();
         let compile_weight = distance_weight.saturating_mul(1 + graph.len() as u64);
         let mut problem = Problem::new(OptimizationDirection::Minimize);
+        let certify = component_bound
+            .as_ref()
+            .is_some_and(|(certify, _)| *certify);
+        let mut rows = Vec::new();
+        let mut costs = Vec::new();
         let mut variables = BTreeMap::<_, BTreeMap<_, Variable>>::new();
         let mut blocked = Vec::new();
         let mut options = BTreeMap::new();
@@ -318,6 +360,9 @@ impl ExactSolver<'_> {
                         .and_modify(|v: &mut u64| *v = (*v).min(miss))
                         .or_insert(miss);
                     choices.insert(version.clone(), problem.add_var(miss as f64, (0.0, 1.0)));
+                    if certify {
+                        costs.push(miss);
+                    }
                     miss
                 } else {
                     let cost = miss
@@ -331,7 +376,13 @@ impl ExactSolver<'_> {
             }
             bound = bound.saturating_add(max);
             if !choices.is_empty() {
-                problem.add_constraint(choices.values().map(|&v| (v, 1.0)), ComparisonOp::Le, 1.0);
+                add_row(
+                    &mut problem,
+                    certify.then_some(&mut rows),
+                    choices.values().map(|&v| (v, 1.0)),
+                    ComparisonOp::Le,
+                    1.0,
+                );
             }
             variables.insert(key.clone(), choices);
         }
@@ -348,7 +399,9 @@ impl ExactSolver<'_> {
         };
         for key in &required {
             if !roots.iter().any(|dep| dep_key(dep) == *key) {
-                problem.add_constraint(
+                add_row(
+                    &mut problem,
+                    certify.then_some(&mut rows),
                     variables[key].values().map(|&var| (var, 1.0)),
                     ComparisonOp::Ge,
                     1.0,
@@ -356,7 +409,9 @@ impl ExactSolver<'_> {
             }
         }
         for dep in &roots {
-            problem.add_constraint(
+            add_row(
+                &mut problem,
+                certify.then_some(&mut rows),
                 allowed(dep).into_iter().map(|var| (var, 1.0)),
                 ComparisonOp::Ge,
                 1.0,
@@ -397,7 +452,9 @@ impl ExactSolver<'_> {
                             *terms.entry(parent).or_default() -= 1.0;
                         }
                     }
-                    problem.add_constraint(
+                    add_row(
+                        &mut problem,
+                        certify.then_some(&mut rows),
                         terms.into_iter().filter(|(_, coef)| *coef != 0.0),
                         ComparisonOp::Ge,
                         0.0,
@@ -417,7 +474,7 @@ impl ExactSolver<'_> {
                 0.0,
             );
         }
-        if let Some(emit) = component_bound {
+        if let Some((certify, emit)) = component_bound {
             let mut forced = required.clone();
             let mut pending: Vec<_> = required.into_iter().collect();
             while let Some(key) = pending.pop() {
@@ -447,7 +504,33 @@ impl ExactSolver<'_> {
             let lp = problem
                 .solve()
                 .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
-            emit(0, Some(lp.objective()));
+            let weights = if certify {
+                graph
+                    .iter()
+                    .flat_map(|(key, releases)| {
+                        variables[key]
+                            .iter()
+                            .map(|(version, &var)| (releases[version].id.clone(), lp[var]))
+                    })
+                    .collect()
+            } else {
+                BTreeMap::new()
+            };
+            let certified = if certify && lp.objective() > cheap as f64 {
+                certify_bound(&costs, &rows, &lp)
+                    .unwrap_or(cheap)
+                    .max(cheap)
+            } else {
+                cheap
+            };
+            emit(
+                0,
+                Some(MissRelaxation {
+                    weights,
+                    estimate: lp.objective(),
+                    lower_bound: certified,
+                }),
+            );
             return Ok(Selection::new());
         }
         let solution = problem
@@ -480,6 +563,90 @@ impl ExactSolver<'_> {
         }
         Ok(selected)
     }
+}
+
+type Row = (Vec<(Variable, f64)>, ComparisonOp, f64);
+
+fn add_row(
+    problem: &mut Problem,
+    rows: Option<&mut Vec<Row>>,
+    terms: impl Iterator<Item = (Variable, f64)>,
+    op: ComparisonOp,
+    rhs: f64,
+) {
+    if let Some(rows) = rows {
+        let terms: Vec<_> = terms.collect();
+        problem.add_constraint(terms.iter().copied(), op, rhs);
+        rows.push((terms, op, rhs));
+    } else {
+        problem.add_constraint(terms, op, rhs);
+    }
+}
+
+fn certify_bound(costs: &[u64], rows: &[Row], primal: &microlp::Solution) -> Option<u64> {
+    let mut dual = Problem::new(OptimizationDirection::Maximize);
+    let mut columns = vec![Vec::new(); costs.len()];
+    let mut objective = Vec::new();
+    for (terms, op, rhs) in rows {
+        let value: f64 = terms.iter().map(|&(var, coef)| primal[var] * coef).sum();
+        if (value - rhs).abs() > 1e-6 {
+            continue;
+        }
+        let sign = match op {
+            ComparisonOp::Ge => 1.0,
+            ComparisonOp::Le => -1.0,
+            ComparisonOp::Eq => return None,
+        };
+        let price = dual.add_var(sign * rhs, (0.0, f64::INFINITY));
+        objective.push((price, (sign * rhs) as i128));
+        for &(var, coefficient) in terms {
+            columns[var.idx()].push((price, sign * coefficient));
+        }
+    }
+    for (column, &cost) in columns.iter().zip(costs) {
+        if !column.is_empty() {
+            dual.add_constraint(column.iter().copied(), ComparisonOp::Le, cost as f64);
+        }
+    }
+    let solution = dual.solve().ok()?;
+    const SCALE: i128 = 1 << 24;
+    let price = |var: Variable| {
+        let value = (solution[var].max(0.0) * SCALE as f64).round();
+        (value.is_finite() && value <= i64::MAX as f64).then_some(value as i128)
+    };
+    let mut bound = 0i128;
+    for (var, coef) in objective {
+        bound += coef * price(var)?;
+    }
+    // Minimize each reduced cost independently over x in [0, 1], using exact arithmetic.
+    for (column, &cost) in columns.iter().zip(costs) {
+        let mut reduced = i128::from(cost) * SCALE;
+        for &(var, coef) in column {
+            reduced -= coef as i128 * price(var)?;
+        }
+        bound += reduced.min(0);
+    }
+    u64::try_from((bound + SCALE - 1).div_euclid(SCALE).max(0)).ok()
+}
+
+#[cfg(test)]
+#[test]
+fn fractional_lp_certificate_rounds_up_for_integer_miss_cost() {
+    let mut problem = Problem::new(OptimizationDirection::Minimize);
+    let vars = [(); 3].map(|()| problem.add_var(1.0, (0.0, 1.0)));
+    let mut rows = Vec::new();
+    for (a, b) in [(0, 1), (1, 2), (0, 2)] {
+        add_row(
+            &mut problem,
+            Some(&mut rows),
+            [(vars[a], 1.0), (vars[b], 1.0)].into_iter(),
+            ComparisonOp::Ge,
+            1.0,
+        );
+    }
+    let primal = problem.solve().unwrap();
+    assert_eq!(primal.objective(), 1.5);
+    assert_eq!(certify_bound(&[1; 3], &rows, &primal), Some(2));
 }
 
 fn mandatory_dependencies<'a>(

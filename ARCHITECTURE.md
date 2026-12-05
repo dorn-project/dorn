@@ -294,6 +294,18 @@ incumbent on these three fixtures within the 5 s end-to-end budget.
 Warm starts improved quality on lock-compatible manifest edits, but did not
 reduce median wall time or RSS. They remain benchmark-only.
 
+The LP-guided hybrid experiment charges primal relaxation, dual certification
+and seed repair to the same wall budget as search. It rounds each package's
+largest positive release weight (newer release breaks ties), then asks Resolvo
+for a feasible lock preferring those releases. Search frees packages with a
+more strongly supported LP release and the choices blocking that release.
+An exact-arithmetic lower bound derived from dual multipliers can certify the
+integer miss objective; it does not certify ABI or version tie-breaks.
+The [315-trial follow-up](bench/compare/results/2026-12-05-linux-x86_64-solver-lp.md)
+certified miss-optimal locks on diamonds at 5 s and hubs at 30 s, but fell back
+on hubs and modular at 5 s and on chains even at 30 s. Keep it benchmark-only:
+the measured gains are not consistent enough to replace production hybrid.
+
 #### Solver research and recommendation
 
 The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)

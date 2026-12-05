@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     time::Duration,
     time::Instant,
 };
@@ -44,6 +44,7 @@ struct CdclProvider {
     pool: Pool<Range, PackageKey>,
     candidates: HashMap<NameId, Vec<SolvableId>>,
     requirements: HashMap<SolvableId, Vec<ConditionalRequirement>>,
+    favored: HashMap<NameId, SolvableId>,
 }
 
 impl CdclProvider {
@@ -116,6 +117,7 @@ impl DependencyProvider for CdclProvider {
     async fn get_candidates(&self, name: NameId) -> Option<Candidates> {
         Some(Candidates {
             candidates: self.candidates.get(&name)?.clone(),
+            favored: self.favored.get(&name).copied(),
             hint_dependencies_available: HintDependenciesAvailable::All,
             ..Candidates::default()
         })
@@ -150,15 +152,28 @@ impl ResolvoSolver {
         req: &ResolveRequest,
         registries: &Registries,
     ) -> Result<(Lockfile, ResolvoStats), Error> {
+        self.solve_preferring(req, registries, &BTreeMap::new())
+    }
+
+    pub fn solve_preferring(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+        preferred: &BTreeMap<PackageKey, Version>,
+    ) -> Result<(Lockfile, ResolvoStats), Error> {
         let mut stats = ResolvoStats::default();
         let lock = solve(req, registries, |provider| {
-            select(provider, &mut stats).map(Some)
+            select(provider, preferred, &mut stats).map(Some)
         })?;
         Ok((lock, stats))
     }
 }
 
-fn select(provider: &Provider<'_>, stats: &mut ResolvoStats) -> Result<Selection, Error> {
+fn select(
+    provider: &Provider<'_>,
+    preferred: &BTreeMap<PackageKey, Version>,
+    stats: &mut ResolvoStats,
+) -> Result<Selection, Error> {
     let start = Instant::now();
     let mut cdcl = CdclProvider::default();
     let roots: Vec<_> = provider
@@ -200,6 +215,9 @@ fn select(provider: &Provider<'_>, stats: &mut ResolvoStats) -> Result<Selection
                     return Err(Error::Unimplemented("Resolvo resolution with features"));
                 }
                 let id = cdcl.pool.intern_solvable(name, summary.id.version.clone());
+                if preferred.get(&key) == Some(&summary.id.version) {
+                    cdcl.favored.insert(name, id);
+                }
                 let mut requirements = Vec::new();
                 for dep in
                     active(&summary.dependencies, provider.target).filter(|dep| !dep.optional)
