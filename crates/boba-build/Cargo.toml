@@ -19,6 +19,7 @@ boba-cas.workspace = true
 boba-cache.workspace = true
 boba-planner.workspace = true
 flate2.workspace = true
+shlex.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true

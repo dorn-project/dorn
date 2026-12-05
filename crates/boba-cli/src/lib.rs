@@ -73,6 +73,9 @@ struct Cli {
     /// Use cached registry metadata and fetched sources; do not request HTTP resources.
     #[arg(long, global = true)]
     offline: bool,
+    /// Allow recipe steps without a sandbox when bubblewrap is unavailable.
+    #[arg(long, global = true)]
+    allow_unsandboxed: bool,
     /// Increase logging verbosity.
     #[arg(short, long, global = true, action = ArgAction::Count)]
     verbose: u8,
@@ -95,6 +98,9 @@ enum Command {
         /// Fail if the lockfile is missing or would need to change.
         #[arg(long)]
         locked: bool,
+        /// Compare newest and cache-preferred resolutions for the selected target.
+        #[arg(long)]
+        prefer_cached: bool,
     },
     /// Fetch locked package sources.
     Fetch,
@@ -194,6 +200,10 @@ pub fn run() -> ExitCode {
         })
     };
     let manifest_path = || commands::lock::workspace_manifest(&cli.manifest_path);
+    let build_policy = commands::build::BuildPolicy {
+        offline: cli.offline,
+        allow_unsandboxed: cli.allow_unsandboxed,
+    };
     let result = match cli.command {
         Command::Init { path } => commands::init::run(&path),
         Command::Publish {
@@ -208,11 +218,15 @@ pub fn run() -> ExitCode {
             cli.target.as_ref().unwrap_or(&host),
             timestamp,
         ),
-        Command::Lock { locked } => commands::lock::run(
+        Command::Lock {
+            locked,
+            prefer_cached,
+        } => commands::lock::run(
             &manifest_path(),
             locked,
             cache_paths().as_ref(),
             cli.offline,
+            prefer_cached.then(|| cli.target.as_ref().unwrap_or(&host)),
         ),
         Command::Fetch => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::fetch::run(
@@ -231,7 +245,7 @@ pub fn run() -> ExitCode {
                 cli.target.clone().unwrap_or_else(|| host.clone()),
                 profile.as_str(),
                 &paths,
-                cli.offline,
+                build_policy,
                 compile_commands,
             )
         }),
@@ -247,7 +261,7 @@ pub fn run() -> ExitCode {
                 cli.target.unwrap_or(host),
                 profile.as_str(),
                 verify,
-                cli.offline,
+                build_policy,
             )
         }),
         Command::Uninstall { package, prefix } => {

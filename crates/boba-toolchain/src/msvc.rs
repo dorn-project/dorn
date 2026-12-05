@@ -239,6 +239,7 @@ mod discovery {
                         debug: false,
                     }),
                     cxx_stdlib: None,
+                    apple_sdk: None,
                 },
                 vc_tools_version: vc_tools_version.clone(),
                 environment: environment(
@@ -530,6 +531,7 @@ pub(super) mod tests {
             target,
             runtime: None,
             cxx_stdlib: None,
+            apple_sdk: None,
         };
         let mut installation = MsvcInstallation {
             toolchain: toolchain.clone(),

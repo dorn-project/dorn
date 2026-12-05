@@ -56,7 +56,7 @@ pub(crate) fn run(
     target: Target,
     profile: &str,
     verify: bool,
-    offline: bool,
+    policy: build::BuildPolicy,
 ) -> Result<(), Error> {
     let prefix = prefix(manifest, explicit, paths)?;
     if verify {
@@ -71,7 +71,7 @@ pub(crate) fn run(
         cas: &cas,
     };
     let mut packages = Vec::new();
-    for unit in build::build(manifest, target, profile, paths, &cache, offline)? {
+    for unit in build::build(manifest, target, profile, paths, &cache, policy)? {
         let manifest = cache
             .lookup(&unit.key)
             .map_err(boba_build::Error::from)

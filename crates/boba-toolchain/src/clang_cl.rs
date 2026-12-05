@@ -84,6 +84,7 @@ mod discovery {
                     debug: false,
                 }),
                 cxx_stdlib: None,
+                apple_sdk: None,
             });
         }
         Ok(candidates)

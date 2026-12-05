@@ -23,6 +23,7 @@ pub struct ExecutionContext<'a> {
     pub abi: &'a AbiProfile,
     pub env: &'a ProbeEnv,
     pub jobs: usize,
+    pub allow_unsandboxed: bool,
 }
 
 pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
@@ -89,6 +90,7 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
             dependency_prefixes: prefixes,
             env: ctx.env.clone(),
             jobs: ctx.jobs,
+            allow_unsandboxed: ctx.allow_unsandboxed,
         };
         let backend = ctx
             .backends

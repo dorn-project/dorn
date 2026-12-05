@@ -2,10 +2,8 @@
 
 ## Remaining implementation tasks
 
-- Wire native install: universal solve, target projection, planning, cached or staged
-  builds, and verified prefix materialization.
-- Add registry adapters and trust, remote cache and CAS maintenance, and richer planning.
-- Add cross-compilation, remote execution, provenance, publishing, and IDE output.
+The Linux build/install pipeline is working. Remaining portability, adapter,
+planning, remote execution, and IDE work is tracked in the unchecked rows below.
 
 ## Phase 0 — Architectural foundation
 
@@ -25,41 +23,41 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [ ] **M1** Lock inputs | manifest, lockfile | F1 | Any | **Ready.** Integration fixtures for manifest targets, cfg forks, and deterministic v2 projection. |
+| [x] **M1** Lock inputs | manifest, lockfile | F1 | Any | Fixtures cover manifest targets, cfg forks, deterministic v3 locks, and target projection. |
 | [x] **R1** PubGrub baseline | resolver | F1 | Any | Resolve all requested targets with version reuse, lock preferences, and conflict reports. |
 | [x] **G1** Local registry | registry | F1 | Any | Read the v1 local index and import archives using expected CAS digests. |
 | [x] **T1** Environment probe | toolchain | F1 | Any | Resolve CC/CXX names and paths using the probe environment. |
 | [x] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | Discover versioned drivers and compiler targets; CLI lists candidates. |
-| [ ] **T3** Apple clang | toolchain | F1 | macOS | **Ready.** Implement `AppleProbe` with xcrun and SDK discovery. |
-| [x] **T4** MSVC | toolchain | F1 | Windows | Discover VC tools via vswhere and derive a build environment. Native x64 host tested locally; ARM64 host covered by the `windows-11-arm` CI runner. |
-| [x] **T5** clang-cl | toolchain | F1 | Windows | Discover MSVC-compatible clang-cl and pair it with the matching MSVC environment. Native x64 host tested locally; ARM64 host covered by the `windows-11-arm` CI runner. |
+| [x] **T3** Apple clang | toolchain | F1 | macOS | `AppleProbe` discovers the macOS SDK and tools via xcrun. Native verification: macOS arm64. |
+| [x] **T4** MSVC | toolchain | F1 | Windows | Discover VC tools via vswhere and derive a build environment. Native x64 host tested; ARM64 host verification pending. |
+| [x] **T5** clang-cl | toolchain | F1 | Windows | Discover MSVC-compatible clang-cl and pair it with the matching MSVC environment. Native x64 host tested; ARM64 host verification pending. |
 | [x] **A1** ABI derivation | abi, toolchain | F1 | Any | Derive `AbiProfile` for known runtimes; test glibc, musl, CRT, and Darwin inputs. |
 | [x] **P1** Cache root | cli | F1 | Any | Compute platform roots and subpaths with CLI and environment overrides. |
 | [x] **K1** Local cache | cache | F1 | Any | Capture staging artifacts in CAS and publish canonical manifests in a no-clobber index. |
 | [x] **P2** Greedy planner | planner | F1 | Any | Project the target graph and select cache hits or source builds in dependency order. |
-| [x] **B1** CMake | build | F1 | Any | Configure, build and stage with per-phase logs; Windows fixture awaits native MSVC detection. |
+| [x] **B1** CMake | build | F1 | Any | Configure, build and stage with per-phase logs; shared zlib fixtures verified on Windows x64 and macOS arm64. |
 | [x] **B2** Meson | build | F1 | Any | Staged setup, compile, and install; pinned inih consumer fixture. Native macOS and Windows validation pending. |
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
 | [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v1 parsing and target tests plus the pinned LZ4 source fixture. |
-| [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; sandboxing remains N6. |
+| [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; see N6 for isolation. |
 | [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GNU flags implemented; extend native validation beyond the static LZ4 fixture. |
-| [ ] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang flags, SDK, and deployment target. |
+| [x] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang architecture, SDK and deployment flags for compile and link; shared LZ4 and its installed consumer verified on macOS arm64. |
 | [ ] **N5** Windows compile driver | build | N2, T4 | Windows | MSVC/clang-cl flags, libraries, and exports. |
 | [x] **I1** Destination validation | install | F1 | Any | Validate absolute prefixes, cache exclusions, collisions, and package ownership before writes. |
 | [x] **I2** Copy and receipts | install | I1 | Any | Verify source blobs, materialize private copies, and record post-relocation digests. |
 | [x] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only. Windows falls back to safe copies. |
 | [x] **I4** Reflink | install | I2 | Ubuntu | Verified Linux FICLONE via rustix with fallback to Copy. |
-| [ ] **I5** Reflink | install | I2 | macOS | Use clonefile; fall back to Copy by default. |
+| [x] **I5** Reflink | install | I2 | macOS | Clone with fclonefileat, verify before publication, and fall back to copy when unsupported. Natively verified on macOS arm64/APFS. |
 | [x] **I6** Reflink | install | I2 | Windows | ReFS/Dev Drive block clone via `reflink-copy`, with verified Copy fallback. NTFS fallback verified; ReFS execution unverified. |
 | [x] **I7** ELF relocation | install | I2 | Ubuntu | Set origin-relative RUNPATH at build time; verify shared zlib consumer. |
-| [ ] **I8** Mach-O relocation | install | I2 | macOS | Rewrite install names/rpaths on private files; account for signing. |
+| [x] **I8** Mach-O relocation | install | I2 | macOS | Use dyld-relative paths, check load commands at capture, and preserve signatures on install. Natively verified on macOS arm64. |
 | [x] **I9** DLL placement | install, cli | I2 | Windows | Install DLLs in prefix `bin/` with a PATH hint; shared zlib consumer verified on x64. |
 | [x] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
 | [x] **C1** Lock command | cli | G1, R1 | Any | Resolve local registries; safely replace the universal lock or check it with `--locked`. |
 | [x] **C2** Fetch command | cli | C1, P1 | Any | Project the selected target and fetch against locked digests. |
 | [x] **C3** Build command | cli | A1, B4, C2, T1 | Any | Select the toolchain and profile, plan and execute; zlib fixture checks source build and binary cache reuse. |
-| [x] **C4** Install command | cli | C3, I2 | Any | Build/cache → prefix with receipts. Linux static zlib consumer fixture; native macOS and Windows e2e still to verify. |
+| [x] **C4** Install command | cli | C3, I2 | Any | Build/cache → prefix with receipts. Static zlib consumer fixture on Linux; shared zlib consumer fixtures on macOS arm64 and Windows x64. |
 
 ### Phase 2 — Distribution and richer planning
 
@@ -74,11 +72,11 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; Linux libogg consumer verified, macOS unverified. |
 | [ ] **B6** MSBuild | build | B4, T4 | Windows | Deferred: project builds have no standard install target. Define explicit artifact/header staging and verify x64 and ARM64 configurations. |
-| [ ] **N6** Recipe steps | build, cache | N2 | Any | Declared argv steps run with filtered environment and non-hermetic metadata; isolate filesystem and network access. |
+| [ ] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap isolates filesystem and network; macOS and Windows lack a sandbox and require `--allow-unsandboxed`. |
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |
 | [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |
-| [ ] **P3** Joint solver | planner | R1, P2, K1 | Any | Compare `Cost` and score locks by ABI, config, compile cost, and cache reuse; planner may depend on resolver. |
+| [x] **P3** Joint solver | planner, cli | R1, P2, K1 | Any | `lock --prefer-cached` compares two resolver policies with deterministic greedy-plan costs; coupling lives in the CLI. |
 
 ### Phase 3 — Cross-platform workflows and ecosystem
 

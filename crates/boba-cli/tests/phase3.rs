@@ -123,6 +123,77 @@ fn empty_local_build_exports_an_empty_database() {
 }
 
 #[test]
+#[ignore = "requires a native toolchain supported by Boba"]
+fn lock_can_prefer_a_cached_compatible_version() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (project, registry) = publisher(root);
+    let consumer = root.join("consumer");
+    fs::create_dir(&consumer).unwrap();
+    let target = boba_core::Target::host().to_string();
+    fs::write(
+        consumer.join("boba.toml"),
+        format!(
+            "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n\
+             [dependencies]\n\"test/lib\" = {{ version = '^1.2', registry = 'local' }}\n\
+             [registries.local]\nurl = '../registry'\n"
+        ),
+    )
+    .unwrap();
+    let publish = |version| {
+        fs::write(
+            project.join("boba.toml"),
+            format!(
+                "[package]\nname = 'test/lib'\nversion = '{version}'\n[build]\nbackend = 'recipe'\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            project.join("recipe.toml"),
+            format!(
+                "recipe = 1\n[package]\nname = 'test/lib'\nversion = '{version}'\n\
+             [source]\nurl = 'https://publish.test/source.tar.gz'\nchecksum = '{}'\n\
+             [[install]]\nfrom = 'lib.c'\nto = 'include/lib.c'\n",
+                boba_core::Digest::of(b"test source")
+            ),
+        )
+        .unwrap();
+        success(boba(
+            &project,
+            &["publish", "--registry", registry.to_str().unwrap()],
+        ));
+    };
+    let lock_path = consumer.join("boba.lock");
+    let selected = || {
+        boba_lockfile::Lockfile::from_str(&fs::read_to_string(&lock_path).unwrap())
+            .unwrap()
+            .packages
+            .into_iter()
+            .find(|pkg| pkg.name.to_string() == "test/lib")
+            .unwrap()
+            .version
+            .to_string()
+    };
+    publish("1.2.0");
+    success(boba(&consumer, &["lock"]));
+    assert!(success(boba(&consumer, &["build"])).contains("built test/lib 1.2.0"));
+    publish("1.3.0");
+
+    fs::remove_file(&lock_path).unwrap();
+    success(boba(&consumer, &["lock"]));
+    assert_eq!(selected(), "1.3.0");
+    assert!(
+        !boba(&consumer, &["lock", "--prefer-cached", "--locked"])
+            .status
+            .success()
+    );
+    assert_eq!(selected(), "1.3.0");
+    success(boba(&consumer, &["lock", "--prefer-cached"]));
+    assert_eq!(selected(), "1.2.0");
+    success(boba(&consumer, &["lock", "--prefer-cached", "--locked"]));
+}
+
+#[test]
 fn deterministic_signed_publish_refuses_duplicates() {
     let temp = tempfile::tempdir().unwrap();
     let (project, registry) = publisher(temp.path());

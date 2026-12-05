@@ -110,6 +110,7 @@ pub(crate) fn identify_with(
         target,
         runtime,
         cxx_stdlib,
+        apple_sdk: None,
     }))
 }
 

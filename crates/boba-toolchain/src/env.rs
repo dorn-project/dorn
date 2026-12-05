@@ -70,6 +70,7 @@ mod tests {
                 target: Target::host(),
                 runtime: None,
                 cxx_stdlib: None,
+                apple_sdk: None,
             }))
         };
         let found = probe(&env, identify).unwrap();

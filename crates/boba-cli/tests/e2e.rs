@@ -104,10 +104,7 @@ fn run_consumer(command: &mut Command, prefix: &Path) -> String {
 }
 
 fn native_consumer_compiler() -> (boba_toolchain::Toolchain, boba_toolchain::ProbeEnv) {
-    let mut env = boba_toolchain::ProbeEnv::from_process();
-    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
-        env.vars.insert("CC".into(), "/usr/bin/clang".into());
-    }
+    let env = boba_toolchain::ProbeEnv::from_process();
     let target = boba_core::Target::host();
     let toolchain = boba_toolchain::detect(&env)
         .0
@@ -117,6 +114,64 @@ fn native_consumer_compiler() -> (boba_toolchain::Toolchain, boba_toolchain::Pro
         .expect("native compiler");
     let env = boba_toolchain::msvc_build_env(env, &toolchain).unwrap();
     (toolchain, env)
+}
+
+#[cfg(target_os = "macos")]
+fn assert_dylib_paths(prefix: &Path, name: &str) {
+    let library = prefix.join("lib").join(name);
+    let id = command_output(Command::new("otool").arg("-D").arg(&library));
+    assert_eq!(
+        id.lines().nth(1).unwrap().strip_prefix("@rpath/"),
+        Some(name),
+        "{id}"
+    );
+    let commands = command_output(Command::new("otool").arg("-l").arg(&library));
+    assert!(
+        commands.contains("path @loader_path/../lib (offset "),
+        "{commands}"
+    );
+    println!("{name} has an @rpath install name and an @loader_path-relative rpath");
+    assert_macho_paths(&library);
+}
+
+#[cfg(target_os = "macos")]
+fn assert_macho_paths(image: &Path) {
+    let loads = command_output(Command::new("otool").arg("-L").arg(image));
+    let commands = command_output(Command::new("otool").arg("-l").arg(image));
+    let mut paths = Vec::new();
+    for line in loads.lines().skip(1).map(str::trim) {
+        paths.push(line.split_once(" (compatibility version ").unwrap().0);
+    }
+    for line in commands.lines().map(str::trim) {
+        if let Some((path, _)) = line
+            .strip_prefix("path ")
+            .or_else(|| line.strip_prefix("name "))
+            .and_then(|line| line.rsplit_once(" (offset "))
+        {
+            paths.push(path);
+        }
+    }
+    let name = image.file_name().unwrap().to_string_lossy();
+    assert!(!paths.is_empty(), "{name}: {loads}");
+    for path in &paths {
+        assert!(
+            [
+                "@rpath/",
+                "@loader_path/",
+                "@executable_path/",
+                "/usr/lib/",
+                "/System/Library/"
+            ]
+            .iter()
+            .any(|prefix| path.starts_with(prefix)),
+            "{name}: unexpected Mach-O load path {path}"
+        );
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    println!("otool -L/-l {name}: {}", paths.join(", "));
+    command_output(Command::new("codesign").arg("-v").arg(image));
+    println!("codesign -v {name}: OK");
 }
 
 fn compile_consumer(root: &Path, prefix: &Path, shared: bool, dll_dir: Option<&Path>) {
@@ -186,7 +241,10 @@ int main(void) {
         std::env::consts::EXE_SUFFIX
     );
     let mut consumer = Command::new(root.join(program));
-    consumer.env_remove("LD_LIBRARY_PATH");
+    consumer
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("DYLD_LIBRARY_PATH")
+        .env_remove("DYLD_FALLBACK_LIBRARY_PATH");
     let version = if let Some(dir) = dll_dir {
         command_output(consumer.env("PATH", dir))
     } else {
@@ -313,10 +371,10 @@ fn zlib_shared_windows_installs_and_loads_dll() {
     run(&["install", "--verify"]);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 #[ignore = "requires network access, curl, CMake, and a native C compiler"]
-fn zlib_shared_elf_has_origin_runpath() {
+fn zlib_shared_library_is_relocatable() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fixture(root);
@@ -341,21 +399,91 @@ fn zlib_shared_elf_has_origin_runpath() {
     run(&["lock"]);
     run(&["install"]);
     let prefix = root.join(".boba/prefix");
-    let library = prefix.join("lib/libz.so");
-    assert!(library.is_file());
-    let cas = boba_cas::LocalCas::open(root.join("cache/cas")).unwrap();
-    let artifact = boba_cache::ArtifactManifest::capture(&cas, &prefix).unwrap();
-    assert!(
-        !artifact
-            .files
-            .iter()
-            .find(|file| file.path == "lib/libz.so")
-            .unwrap()
-            .needs_relocation
-    );
-    println!("zlib shared library has an origin-relative RUNPATH");
+    #[cfg(target_os = "linux")]
+    {
+        let library = prefix.join("lib/libz.so");
+        assert!(library.is_file());
+        let cas = boba_cas::LocalCas::open(root.join("cache/cas")).unwrap();
+        let artifact = boba_cache::ArtifactManifest::capture(&cas, &prefix).unwrap();
+        assert!(
+            !artifact
+                .files
+                .iter()
+                .find(|file| file.path == "lib/libz.so")
+                .unwrap()
+                .needs_relocation
+        );
+        println!("zlib shared library has an origin-relative RUNPATH");
+    }
+    #[cfg(target_os = "macos")]
+    assert_dylib_paths(&prefix, "libz.dylib");
     compile_consumer(root, &prefix, true, None);
     run(&["install", "--verify"]);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires network access, curl, CMake, and the macOS SDK"]
+fn zlib_macos_targets_build_distinct_architectures() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(root);
+    let run = |args: &[&str]| {
+        let output = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env_remove("CC")
+                .env_remove("CXX")
+                .args(["--cache-dir", "cache"])
+                .args(args),
+        );
+        print!("{output}");
+        output
+    };
+    run(&["lock"]);
+
+    let keys = [("aarch64-macos", "arm64"), ("x86_64-macos", "x86_64")].map(|(target, arch)| {
+        let output = run(&["--target", target, "build"]);
+        let short_key = output
+            .strip_prefix("built madler/zlib 1.3.1 ")
+            .unwrap()
+            .trim();
+        assert_eq!(short_key.len(), 12);
+        assert_eq!(
+            run(&["--target", target, "build"]),
+            format!("cached madler/zlib 1.3.1 {short_key}\n")
+        );
+        let build = fs::read_dir(root.join("cache/build"))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(short_key))
+            .unwrap();
+        let library = build.path().join("install/lib/libz.dylib");
+        let platform = fs::read_dir(build.path().join("build/CMakeFiles"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .find_map(|entry| fs::read_to_string(entry.path().join("CMakeSystem.cmake")).ok())
+            .unwrap();
+        let cross = if arch == "x86_64" { "TRUE" } else { "FALSE" };
+        assert!(
+            platform.contains(&format!("set(CMAKE_CROSSCOMPILING \"{cross}\")")),
+            "{platform}"
+        );
+        assert!(
+            platform.contains(&format!("set(CMAKE_SYSTEM_PROCESSOR \"{arch}\")")),
+            "{platform}"
+        );
+        let actual = command_output(Command::new("lipo").arg("-archs").arg(library));
+        assert_eq!(actual.trim(), arch);
+        let key = build.file_name();
+        println!(
+            "{target}: lipo -archs = {}; build key = {}",
+            actual.trim(),
+            key.to_string_lossy()
+        );
+        key
+    });
+    assert_ne!(keys[0], keys[1]);
 }
 
 #[test]
@@ -484,6 +612,251 @@ int main(void) {
     print!("{result}");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires Meson, Ninja, and the macOS SDK"]
+fn meson_dylibs_load_from_the_installed_prefix() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let registry = root.join("registry");
+    let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    for (name, contents) in [
+        (
+            "probe/meson.build",
+            concat!(
+                "project('probe', 'c', 'objc', 'objcpp', default_options: ['c_args=-DBOBA_PROJECT_DEFAULT=42', 'objc_link_args=-Wl,-dead_strip'])\n",
+                "message('Boba Meson host CPU: ' + host_machine.cpu_family())\n",
+                "if meson.is_cross_build()\n",
+                "  assert(not dependency('boba-host-only', method: 'pkg-config', required: false).found(), 'host pkg-config paths leaked')\n",
+                "  assert(dependency('boba-host-only', method: 'pkg-config', native: true).found())\n",
+                "endif\n",
+                "assert(get_option('objc_link_args') == ['-Wl,-dead_strip'], 'project linker defaults lost')\n",
+                "subdir('lib')\n",
+                "library('probe', 'probe.m', 'helper.mm', link_with: base, install: true)\n",
+                "extra = library('extra', 'extra.c', link_with: base, install: true, install_dir: 'plugins')\n",
+                "nested = library('nested', 'extra.c', link_with: base, install: true, install_dir: 'lib/plugins')\n",
+                "subdir('bin')\n",
+            ),
+        ),
+        (
+            "probe/lib/base.c",
+            "int base(void) { return BOBA_PROJECT_DEFAULT; }\n",
+        ),
+        (
+            "probe/lib/meson.build",
+            "base = library('base', 'base.c', install: true)\n",
+        ),
+        (
+            "probe/bin/meson.build",
+            "executable('boba-probe', 'main.c', link_with: [base, extra], install: true)\n",
+        ),
+        (
+            "probe/probe.m",
+            "#include <TargetConditionals.h>\nint base(void); int probe(void) { return base(); }\n",
+        ),
+        (
+            "probe/helper.mm",
+            "#include <TargetConditionals.h>\nint helper() { return TARGET_CPU_X86_64; }\n",
+        ),
+        (
+            "probe/extra.c",
+            "int base(void); int extra(void) { return base(); }\n",
+        ),
+        (
+            "probe/bin/main.c",
+            "int base(void); int extra(void); int main(void) { return base() != 42 || extra() != 42; }\n",
+        ),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(contents.len() as u64);
+        archive
+            .append_data(&mut header, name, contents.as_bytes())
+            .unwrap();
+    }
+    let archive = archive.into_inner().unwrap().finish().unwrap();
+    let digest = Digest::of(&archive);
+    fs::create_dir_all(registry.join("index/local")).unwrap();
+    fs::write(registry.join("probe.tar.gz"), archive).unwrap();
+    fs::write(
+        registry.join("config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://meson.fixture.invalid/'\n",
+    )
+    .unwrap();
+    fs::write(
+        registry.join("index/local/probe.toml"),
+        format!(
+            r#"
+[[version]]
+version = "1.0.0"
+checksum = "{digest}"
+archive = "probe.tar.gz"
+build = {{ backend = "meson", options = {{ shared = "ON", "meson.c_link_args" = """['-Wl,-dead_strip', '-DBOBA_QUOTED=\\'x\\'']""", "meson.objcpp_link_args" = "-Wl,-dead_strip" }} }}
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("boba.toml"),
+        r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+[registries]
+fixture = { url = "registry" }
+[dependencies]
+"local/probe" = { registry = "fixture", version = "1" }
+"#,
+    )
+    .unwrap();
+    for args in [["lock"].as_slice(), ["install"].as_slice()] {
+        print!(
+            "{}",
+            command_output(
+                Command::new(env!("CARGO_BIN_EXE_boba"))
+                    .current_dir(root)
+                    .env_remove("CC")
+                    .env_remove("CXX")
+                    .env("SDKROOT", root.join("not-the-selected.sdk"))
+                    .args(["--cache-dir", "cache"])
+                    .args(args)
+            )
+        );
+    }
+    let prefix = root.join(".boba/prefix");
+    assert_dylib_paths(&prefix, "libbase.dylib");
+    assert_dylib_paths(&prefix, "libprobe.dylib");
+    let nested = prefix.join("lib/plugins/libnested.dylib");
+    let commands = command_output(Command::new("otool").arg("-l").arg(&nested));
+    assert!(
+        commands.contains("path @loader_path/.. (offset "),
+        "{commands}"
+    );
+    assert!(
+        !commands.contains("path @loader_path/../lib (offset "),
+        "{commands}"
+    );
+    assert_macho_paths(&nested);
+    let plugin = prefix.join("plugins/libextra.dylib");
+    assert_macho_paths(&plugin);
+    let id = command_output(Command::new("otool").arg("-D").arg(&plugin));
+    assert_eq!(
+        id.lines().nth(1),
+        Some("@rpath/plugins/libextra.dylib"),
+        "{id}"
+    );
+    let probe = prefix.join("lib/libprobe.dylib");
+    let loads = command_output(Command::new("otool").arg("-L").arg(&probe));
+    assert!(loads.contains("@rpath/libbase.dylib"), "{loads}");
+    fs::write(root.join("consumer.c"), "#include <stdio.h>\nint probe(void); int main(void) { int value = probe(); printf(\"Meson shared consumer: %d\\n\", value); return value != 42; }").unwrap();
+    command_output(
+        Command::new("xcrun")
+            .current_dir(root)
+            .args(["--sdk", "macosx", "clang", "consumer.c"])
+            .arg(probe)
+            .args(["-Wl,-rpath,@loader_path/.boba/prefix/lib", "-o", "consumer"]),
+    );
+    let loads = command_output(
+        Command::new("otool")
+            .current_dir(root)
+            .args(["-L", "consumer"]),
+    );
+    assert!(loads.contains("@rpath/libprobe.dylib"), "{loads}");
+    let cc = root.join("SDK's clang");
+    let clang = command_output(Command::new("xcrun").args(["--sdk", "macosx", "--find", "clang"]));
+    let sdk = command_output(Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]));
+    std::os::unix::fs::symlink(clang.trim(), &cc).unwrap();
+    let quoted = command_output(
+        Command::new(env!("CARGO_BIN_EXE_boba"))
+            .current_dir(root)
+            .env("CC", &cc)
+            .env_remove("CXX")
+            .env("SDKROOT", sdk.trim())
+            .env("MACOSX_DEPLOYMENT_TARGET", "12.3")
+            .args(["--cache-dir", "quoted-cache", "build"]),
+    );
+    assert!(quoted.starts_with("built local/probe 1.0.0 "), "{quoted}");
+    let build = fs::read_dir(root.join("quoted-cache/build"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let ninja = fs::read_to_string(build.join("build/build.ninja")).unwrap();
+    assert!(ninja.contains("SDK'\"'\"'s$ clang"), "{ninja}");
+    println!(
+        "Meson built with compiler {}",
+        cc.file_name().unwrap().to_string_lossy()
+    );
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let pkg_config = root.join("pkg-config");
+        fs::write(
+            &pkg_config,
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 1.0;;\n*) case \"${PKG_CONFIG_PATH-}:${PKG_CONFIG_LIBDIR-default-search-path}\" in\n*homebrew*|*default-search-path*) test \"$1\" != --modversion || echo 1.0;;\n*) exit 1;;\nesac;;\nesac\n",
+        ).unwrap();
+        fs::set_permissions(pkg_config, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(root.to_path_buf())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let output = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env_remove("CC")
+                .env_remove("CXX")
+                .env("PATH", path)
+                .env("PKG_CONFIG_PATH", "/opt/homebrew/share/pkgconfig")
+                .env("PKG_CONFIG_LIBDIR", "/opt/homebrew/lib/pkgconfig")
+                .env_remove("PKG_CONFIG_PATH_FOR_BUILD")
+                .args(["--cache-dir", "cache", "--target", "x86_64-macos", "build"]),
+        );
+        let key = output
+            .strip_prefix("built local/probe 1.0.0 ")
+            .unwrap()
+            .trim();
+        let build = fs::read_dir(root.join("cache/build"))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(key))
+            .unwrap()
+            .path();
+        let log = fs::read_to_string(build.join("build/boba-configure.log")).unwrap();
+        assert!(log.contains("Boba Meson host CPU: x86_64"), "{log}");
+        assert!(
+            log.contains("Run-time dependency boba-host-only found: NO"),
+            "{log}"
+        );
+        let arch = command_output(
+            Command::new("lipo")
+                .arg("-archs")
+                .arg(build.join("install/lib/libprobe.dylib")),
+        );
+        assert_eq!(arch.trim(), "x86_64");
+        println!("Boba Meson host CPU: x86_64; lipo -archs = {}", arch.trim());
+    }
+    fs::remove_dir_all(root.join("cache/build")).unwrap();
+    let executable = prefix.join("bin/boba-probe");
+    assert_macho_paths(&executable);
+    command_output(
+        Command::new(&executable)
+            .env_remove("DYLD_LIBRARY_PATH")
+            .env_remove("DYLD_FALLBACK_LIBRARY_PATH"),
+    );
+    let output = command_output(
+        Command::new(root.join("consumer"))
+            .env_remove("DYLD_LIBRARY_PATH")
+            .env_remove("DYLD_FALLBACK_LIBRARY_PATH"),
+    );
+    assert_eq!(output.trim(), "Meson shared consumer: 42");
+    print!("{output}");
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "requires network access, curl, make, and a native C compiler"]
@@ -557,8 +930,10 @@ trusted-keys = ["ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="]
         .collect();
     fs::write(root.join("test-seed"), seed).unwrap();
     let mut env = boba_toolchain::ProbeEnv::from_process();
-    if cfg!(target_os = "macos") && !env.vars.contains_key("CC") {
-        env.vars.insert("CC".into(), "/usr/bin/clang".into());
+    if cfg!(target_os = "macos") {
+        for name in ["CC", "CXX", "MACOSX_DEPLOYMENT_TARGET"] {
+            env.vars.remove(name);
+        }
     }
     let toolchain = boba_toolchain::detect(&env)
         .0
@@ -567,9 +942,14 @@ trusted-keys = ["ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="]
         .expect("native compiler");
     let command = |cache: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_boba"));
-        cmd.current_dir(root)
-            .env("CC", &toolchain.cc)
-            .args(["--cache-dir", cache]);
+        cmd.current_dir(root).args(["--cache-dir", cache]);
+        if cfg!(target_os = "macos") {
+            cmd.env_remove("CC")
+                .env_remove("CXX")
+                .env_remove("MACOSX_DEPLOYMENT_TARGET");
+        } else {
+            cmd.env("CC", &toolchain.cc);
+        }
         cmd
     };
     command_output(command("cache").arg("lock"));
@@ -627,9 +1007,34 @@ int main(void) {
     .unwrap();
     let prefix = root.join(".boba/prefix");
     let consumer = root.join("consumer");
+    let mut cc = Command::new(&toolchain.cc);
+    #[cfg(target_os = "macos")]
+    {
+        let sdk = toolchain.apple_sdk.as_ref().unwrap();
+        cc.arg("-isysroot").arg(&sdk.path);
+        let archive = prefix.join("lib/libogg.a");
+        let commands = command_output(Command::new("otool").arg("-l").arg(&archive));
+        let mins: Vec<_> = commands
+            .lines()
+            .filter_map(|line| {
+                let (field, value) = line.trim().split_once(char::is_whitespace)?;
+                (field == "minos").then(|| boba_toolchain::macos_version(value))
+            })
+            .collect();
+        assert!(
+            !mins.is_empty()
+                && mins
+                    .iter()
+                    .all(|min| min.as_ref() == Some(&sdk.deployment_target)),
+            "{commands}"
+        );
+        println!(
+            "libogg.a: SDK default deployment minimum {}",
+            sdk.deployment_target
+        );
+    }
     command_output(
-        Command::new(toolchain.cc)
-            .current_dir(root)
+        cc.current_dir(root)
             .arg("-I")
             .arg(prefix.join("include"))
             .arg("consumer.c")
@@ -641,6 +1046,22 @@ int main(void) {
     assert_eq!(output.trim(), "libogg stream initialized and cleared");
     print!("{output}");
 }
+
+const LZ4_CONSUMER: &str = r#"
+#include <lz4.h>
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    const char input[] = "boba lz4 round trip";
+    char packed[128], output[sizeof input];
+    int size = LZ4_compress_default(input, packed, (int)sizeof input, (int)sizeof packed);
+    if (size <= 0 || LZ4_decompress_safe(packed, output, size, (int)sizeof output) != sizeof input ||
+        memcmp(input, output, sizeof input) != 0)
+        return 1;
+    puts(LZ4_versionString());
+    return 0;
+}
+"#;
 
 fn lz4_fixture(root: &Path) {
     let output = Command::new("curl")
@@ -677,7 +1098,12 @@ fn lz4_fixture(root: &Path) {
             archives.append_data(&mut header, path, &mut entry).unwrap();
         }
     }
-    let recipe = format!(
+    let kind = if cfg!(target_os = "macos") {
+        "shared"
+    } else {
+        "static"
+    };
+    let mut recipe = format!(
         r#"
 recipe = 1
 [package]
@@ -688,7 +1114,7 @@ url = "{LZ4_ARCHIVE}"
 checksum = "{upstream}"
 [[library]]
 name = "lz4"
-kind = "static"
+kind = "{kind}"
 sources = ["lib/lz4.c", "lib/lz4hc.c", "lib/lz4frame.c", "lib/xxhash.c"]
 public-include-dirs = ["lib"]
 [[install]]
@@ -702,6 +1128,21 @@ from = "lib/lz4frame.h"
 to = "include/lz4frame.h"
 "#
     );
+    if cfg!(target_os = "macos") {
+        recipe.push_str(
+            "\n[[executable]]\nname = 'lz4-consumer'\nsources = ['consumer.c']\ninclude-dirs = ['lib']\nlink = ['lz4']\n",
+        );
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(LZ4_CONSUMER.len() as u64);
+        archives
+            .append_data(
+                &mut header,
+                "lz4-1.10.0/consumer.c",
+                LZ4_CONSUMER.as_bytes(),
+            )
+            .unwrap();
+    }
     let mut header = tar::Header::new_gnu();
     header.set_mode(0o644);
     header.set_size(recipe.len() as u64);
@@ -831,15 +1272,36 @@ fn lz4_recipe_builds_and_links_without_cmake() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     lz4_fixture(root);
+    #[cfg(not(target_os = "macos"))]
     let (toolchain, env) = native_consumer_compiler();
+    #[cfg(target_os = "macos")]
+    let (toolchain, env) = {
+        let mut env = boba_toolchain::ProbeEnv::from_process();
+        if cfg!(target_os = "macos") {
+            env.vars.remove("CC");
+            env.vars.remove("CXX");
+            env.vars
+                .insert("MACOSX_DEPLOYMENT_TARGET".into(), "12.3".into());
+        }
+        let toolchain = boba_toolchain::detect(&env)
+            .0
+            .into_iter()
+            .find(|tc| tc.target == boba_core::Target::host())
+            .expect("native compiler");
+        (toolchain, env)
+    };
     let run = |args: &[&str]| {
-        let output = command_output(
-            Command::new(env!("CARGO_BIN_EXE_boba"))
-                .current_dir(root)
-                .env("CC", &toolchain.cc)
-                .args(["--cache-dir", "cache"])
-                .args(args),
-        );
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_boba"));
+        cmd.current_dir(root);
+        if cfg!(target_os = "macos") {
+            cmd.env_remove("CC")
+                .env_remove("CXX")
+                .env("SDKROOT", root.join("not-the-selected.sdk"))
+                .env("MACOSX_DEPLOYMENT_TARGET", "12.3");
+        } else {
+            cmd.env("CC", &toolchain.cc);
+        }
+        let output = command_output(cmd.args(["--cache-dir", "cache"]).args(args));
         print!("{output}");
         output
     };
@@ -849,27 +1311,13 @@ fn lz4_recipe_builds_and_links_without_cmake() {
     let db: Vec<serde_json::Value> =
         serde_json::from_slice(&fs::read(root.join(".boba/compile_commands.json")).unwrap())
             .unwrap();
-    assert_eq!(db.len(), 4);
+    assert_eq!(db.len(), if cfg!(target_os = "macos") { 5 } else { 4 });
     for pair in db.windows(2) {
         assert!(pair[0]["file"].as_str().unwrap() < pair[1]["file"].as_str().unwrap());
     }
     assert_eq!(db[0]["arguments"][0].as_str(), toolchain.cc.to_str());
     assert!(run(&["install"]).starts_with("installed lz4/lz4 1.10.0 -> "));
-    fs::write(root.join("consumer.c"), r#"
-#include <lz4.h>
-#include <stdio.h>
-#include <string.h>
-int main(void) {
-    const char input[] = "boba lz4 round trip";
-    char packed[128], output[sizeof input];
-    int size = LZ4_compress_default(input, packed, (int)sizeof input, (int)sizeof packed);
-    if (size <= 0 || LZ4_decompress_safe(packed, output, size, (int)sizeof output) != sizeof input ||
-        memcmp(input, output, sizeof input) != 0)
-        return 1;
-    puts(LZ4_versionString());
-    return 0;
-}
-"#).unwrap();
+    fs::write(root.join("consumer.c"), LZ4_CONSUMER).unwrap();
     let prefix = root.join(".boba/prefix");
     let out = root.join(format!("consumer{}", std::env::consts::EXE_SUFFIX));
     let mut cc = Command::new(&toolchain.cc);
@@ -885,14 +1333,99 @@ int main(void) {
             .arg(prefix.join("lib/lz4.lib"))
             .arg(format!("/Fe{}", out.display()));
     } else {
-        cc.arg("-I")
-            .arg(prefix.join("include"))
-            .arg("consumer.c")
-            .arg(prefix.join("lib/liblz4.a"))
-            .arg("-o")
-            .arg(&out);
+        cc.arg("-I").arg(prefix.join("include")).arg("consumer.c");
+        if cfg!(target_os = "macos") {
+            cc.arg("-isysroot")
+                .arg(&toolchain.apple_sdk.as_ref().unwrap().path)
+                .arg(prefix.join("lib/liblz4.dylib"))
+                .arg("-Wl,-rpath,@loader_path/.boba/prefix/lib");
+        } else {
+            cc.arg(prefix.join("lib/liblz4.a"));
+        }
+        cc.arg("-o").arg(&out);
     }
     command_output(&mut cc);
+    #[cfg(target_os = "macos")]
+    {
+        assert_dylib_paths(&prefix, "liblz4.dylib");
+        let sdk = toolchain
+            .apple_sdk
+            .as_ref()
+            .expect("SDK-backed Apple compiler");
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x86_64"
+        };
+        for entry in &db {
+            let args: Vec<_> = entry["arguments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| arg.as_str().unwrap())
+                .collect();
+            assert!(
+                args.windows(2).any(|pair| pair == ["-arch", arch]),
+                "{args:?}"
+            );
+            assert!(args.contains(&"-mmacosx-version-min=12.3.0"), "{args:?}");
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["-isysroot", sdk.path.to_str().unwrap()]),
+                "{args:?}"
+            );
+        }
+        println!(
+            "LZ4 compile flags: -arch {arch} -mmacosx-version-min=12.3.0 -isysroot {}",
+            sdk.path.display()
+        );
+        for file in ["lib/liblz4.dylib", "bin/lz4-consumer"] {
+            let image = prefix.join(file);
+            if file.starts_with("bin/") {
+                assert_macho_paths(&image);
+            }
+            let actual = command_output(Command::new("lipo").arg("-archs").arg(&image));
+            assert_eq!(actual.trim(), arch);
+            let version = command_output(
+                Command::new("xcrun")
+                    .args(["vtool", "-show-build"])
+                    .arg(&image),
+            );
+            assert!(
+                version.lines().any(|line| line.trim() == "minos 12.3"),
+                "{version}"
+            );
+            assert!(
+                version.lines().any(|line| line
+                    .trim()
+                    .strip_prefix("sdk ")
+                    .and_then(boba_toolchain::macos_version)
+                    .as_ref()
+                    == Some(&sdk.version)),
+                "{version}"
+            );
+            println!(
+                "{file}: architecture {arch}, min macOS 12.3, SDK {}",
+                sdk.version
+            );
+        }
+        fs::remove_dir_all(root.join("cache/build")).unwrap();
+        let cas = boba_cas::LocalCas::open(root.join("cache/cas")).unwrap();
+        let artifact = boba_cache::ArtifactManifest::capture(&cas, &prefix).unwrap();
+        for path in ["lib/liblz4.dylib", "bin/lz4-consumer"] {
+            assert!(
+                !artifact
+                    .files
+                    .iter()
+                    .find(|file| file.path == path)
+                    .unwrap()
+                    .needs_relocation
+            );
+        }
+        let installed = command_output(&mut Command::new(prefix.join("bin/lz4-consumer")));
+        assert_eq!(installed.trim(), "1.10.0");
+        print!("installed lz4-consumer: {installed}");
+    }
     let version = run_consumer(&mut Command::new(out), &prefix);
     assert_eq!(version.trim(), "1.10.0");
     print!("consumer LZ4_versionString(): {version}");

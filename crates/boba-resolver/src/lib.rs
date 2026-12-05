@@ -57,11 +57,12 @@ pub struct ResolveRoot {
     pub targets: Vec<Target>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VersionPolicy {
     Newest,
     PreferLocked,
     Minimal,
+    PreferVersions(BTreeMap<PackageKey, BTreeSet<Version>>),
 }
 
 pub type Registries = BTreeMap<SourceId, Box<dyn Registry>>;
@@ -203,6 +204,14 @@ impl DependencyProvider for Provider<'_> {
         self.catalog.with_versions(key, |versions| {
             let allowed =
                 |version: &Version| range.contains(version) && versions.contains_key(version);
+            if let VersionPolicy::PreferVersions(preferred) = &self.req.policy {
+                if let Some(version) = preferred
+                    .get(key)
+                    .and_then(|versions| versions.iter().rev().find(|version| allowed(version)))
+                {
+                    return Some(version.clone());
+                }
+            }
             let locked = self.locked.get(key).filter(|version| allowed(version));
             if let Some(reused) = self.reused.get(key) {
                 if let Some(locked) = locked.filter(|version| reused.contains(*version)) {

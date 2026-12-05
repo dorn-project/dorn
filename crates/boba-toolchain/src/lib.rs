@@ -1,6 +1,7 @@
 //! Discovers toolchains and derives ABI profiles. Does not select a toolchain or build packages.
 
 mod abi;
+mod apple;
 mod clang_cl;
 mod env;
 mod gnu;
@@ -14,6 +15,7 @@ use std::{
 use boba_abi::{CRuntime, CompilerId, CxxStdlib};
 use boba_core::Target;
 
+pub use apple::{AppleProbe, AppleSdk, macos_version};
 pub use clang_cl::ClangClProbe;
 pub use env::EnvProbe;
 pub use gnu::{ClangProbe, GccProbe};
@@ -41,6 +43,8 @@ pub enum Error {
         probe: &'static str,
         message: String,
     },
+    #[error("Apple clang probe: {0}")]
+    Apple(&'static str),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -53,6 +57,7 @@ pub struct Toolchain {
     pub target: Target,
     pub runtime: Option<CRuntime>,
     pub cxx_stdlib: Option<CxxStdlib>,
+    pub apple_sdk: Option<AppleSdk>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -98,31 +103,14 @@ pub trait ToolchainProbe {
     fn probe(&self, env: &ProbeEnv) -> Result<Vec<Toolchain>, Error>;
 }
 
-macro_rules! stub_probe {
-    ($probe:ident, $name:literal) => {
-        pub struct $probe;
-
-        impl ToolchainProbe for $probe {
-            fn name(&self) -> &'static str {
-                $name
-            }
-            fn probe(&self, _env: &ProbeEnv) -> Result<Vec<Toolchain>, Error> {
-                Err(Error::Unimplemented(self.name()))
-            }
-        }
-    };
-}
-
-stub_probe!(AppleProbe, "apple (xcrun)");
-
 pub fn default_probes() -> Vec<Box<dyn ToolchainProbe>> {
     vec![
         Box::new(EnvProbe),
+        Box::new(AppleProbe),
+        Box::new(MsvcProbe),
         Box::new(GccProbe),
         Box::new(ClangProbe),
-        Box::new(MsvcProbe),
         Box::new(ClangClProbe),
-        Box::new(AppleProbe),
     ]
 }
 
@@ -165,6 +153,24 @@ mod tests {
     }
 
     #[test]
+    fn probes_explicit_compilers_then_platform_sdks_then_path_compilers() {
+        assert_eq!(
+            default_probes()
+                .iter()
+                .map(|probe| probe.name())
+                .collect::<Vec<_>>(),
+            [
+                "env-vars (CC/CXX)",
+                "apple (xcrun)",
+                "msvc (vswhere)",
+                "gcc",
+                "clang",
+                "clang-cl"
+            ]
+        );
+    }
+
+    #[test]
     fn aggregates_candidates_and_errors_without_short_circuiting() {
         let env = ProbeEnv {
             vars: BTreeMap::from([("CC".into(), "cc".into())]),
@@ -182,6 +188,7 @@ mod tests {
             target: Target::host(),
             runtime: None,
             cxx_stdlib: None,
+            apple_sdk: None,
         };
         let (found, errors) = detect_with(
             &env,
@@ -194,7 +201,7 @@ mod tests {
         ));
         let (found, errors) = detect(&env);
         assert!(found.is_empty());
-        assert_eq!(errors.len(), 2);
+        assert_eq!(errors.len(), 1);
         assert!(
             errors
                 .iter()

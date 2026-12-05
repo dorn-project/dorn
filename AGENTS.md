@@ -53,7 +53,7 @@ To run the networked zlib build/cache fixture, use
 3. Update ARCHITECTURE.md for public `boba-core` type changes and encoding changes.
    Changing an encoding requires bumping its version and updating compatibility tests
    and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v3, recipe v1,
-   artifact manifest v3.
+   artifact manifest v3, registry index v1.
 4. Mark the ROADMAP checkbox only after the behavior and checks are complete; record
    unverified platforms explicitly. Split unrelated work rather than absorbing its scope.
 
@@ -78,10 +78,13 @@ To run the networked zlib build/cache fixture, use
 - The workspace is MIT OR Apache-2.0. Per-file license headers are not required.
 - Keep local-registry test fixtures offline and check both lock determinism and CAS
   digest failures when changing resolver or registry behavior.
-- Test sparse HTTP behavior with a loopback listener. Recipe steps are not sandboxed;
-  `--offline` disables registry requests, not build-time network access.
+- Test sparse HTTP behavior with a loopback listener. Recipe steps use bubblewrap on
+  Linux; require explicit opt-in if unavailable. Never fall back after a sandbox failure.
+  Keep the CLI command list in ARCHITECTURE.md aligned with `boba --help`.
 - Keep CAS publication and removal in `boba-cas`. CLI operations that use or publish
   cache references must hold the shared CAS GC lock; the collector holds it exclusively.
+- Keep joint resolution and planning orchestration in the CLI; planners accept
+  candidate locks and do not depend on the resolver.
 - Local publication must refuse duplicate versions and must re-sign a signed index.
   The SBOM reads provenance from the lock; it must not query mutable registry metadata.
 - Cross builds derive runtime from target headers and never invoke a target test or emulator.

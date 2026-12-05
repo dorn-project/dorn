@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, Metadata},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -7,7 +7,7 @@ use std::{
 
 use boba_abi::{AbiProfile, CRuntime};
 use boba_cas::LocalCas;
-use boba_core::{Digest, SourceId};
+use boba_core::{Digest, PackageId, PackageKey, SourceId, Version};
 use serde::{Deserialize, Serialize};
 
 use crate::{ArtifactFile, ArtifactManifest, BinaryCache, BuildKey, BuildKeyInput, Error};
@@ -98,13 +98,45 @@ impl LocalBinaryCache<'_> {
     }
 
     pub fn record_abi(&self, input: &BuildKeyInput, abi: &AbiProfile) -> Result<(), Error> {
+        let key = BuildKey::compute(input).hex();
         let dir = self.candidates(input);
         fs::create_dir_all(&dir)?;
         let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
         temp.write_all(toml::to_string(abi)?.as_bytes())?;
-        temp.persist(dir.join(BuildKey::compute(input).hex()))
-            .map_err(|err| err.error)?;
+        temp.persist(dir.join(&key)).map_err(|err| err.error)?;
+        let dir = self.root.join("versions-v1");
+        fs::create_dir_all(&dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+        temp.write_all(toml::to_string(&input.package)?.as_bytes())?;
+        temp.persist(dir.join(key)).map_err(|err| err.error)?;
         Ok(())
+    }
+
+    pub fn cached_versions(&self) -> Result<BTreeMap<PackageKey, BTreeSet<Version>>, Error> {
+        let mut versions = BTreeMap::<_, BTreeSet<_>>::new();
+        let entries = match fs::read_dir(self.root.join("versions-v1")) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(versions),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let Some(key) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse().ok())
+            else {
+                continue;
+            };
+            if entry.file_type()?.is_file() && self.lookup(&key)?.is_some() {
+                let package: PackageId = toml::from_str(&fs::read_to_string(entry.path())?)?;
+                versions
+                    .entry(package.key())
+                    .or_default()
+                    .insert(package.version);
+            }
+        }
+        Ok(versions)
     }
 
     pub(super) fn publish(&self, key: &BuildKey, digest: Digest) -> Result<(), Error> {
@@ -400,18 +432,90 @@ fn binary(path: &Path) -> io::Result<bool> {
         let bytes = fs::read(path)?;
         return Ok(!origin_runpath(&bytes));
     }
-    Ok(header.starts_with(b"MZ")
-        || matches!(
-            header.as_slice(),
-            b"\xfe\xed\xfa\xce"
-                | b"\xce\xfa\xed\xfe"
-                | b"\xfe\xed\xfa\xcf"
-                | b"\xcf\xfa\xed\xfe"
-                | b"\xca\xfe\xba\xbe"
-                | b"\xbe\xba\xfe\xca"
-                | b"\xca\xfe\xba\xbf"
-                | b"\xbf\xba\xfe\xca"
-        ))
+    if matches!(
+        header.as_slice(),
+        b"\xfe\xed\xfa\xce"
+            | b"\xce\xfa\xed\xfe"
+            | b"\xfe\xed\xfa\xcf"
+            | b"\xcf\xfa\xed\xfe"
+            | b"\xca\xfe\xba\xbe"
+            | b"\xbe\xba\xfe\xca"
+            | b"\xca\xfe\xba\xbf"
+            | b"\xbf\xba\xfe\xca"
+    ) {
+        return Ok(!relocatable_mach(&fs::read(path)?));
+    }
+    Ok(header.starts_with(b"MZ"))
+}
+
+fn relocatable_mach(bytes: &[u8]) -> bool {
+    use goblin::mach::{Mach, SingleArch};
+
+    match Mach::parse(bytes) {
+        Ok(Mach::Binary(image)) => relocatable_mach_image(&image, bytes),
+        Ok(Mach::Fat(fat)) => {
+            fat.narches != 0
+                && fat.iter_arches().enumerate().all(|(index, arch)| {
+                    let Ok(arch) = arch else { return false };
+                    match fat.get(index) {
+                        Ok(SingleArch::MachO(image)) => {
+                            relocatable_mach_image(&image, arch.slice(bytes))
+                        }
+                        _ => false,
+                    }
+                })
+        }
+        Err(_) => false,
+    }
+}
+
+fn relocatable_mach_image(image: &goblin::mach::MachO<'_>, bytes: &[u8]) -> bool {
+    use goblin::mach::{header::*, load_command::CommandVariant::*};
+
+    let mut next: usize = if image.is_64 { 32 } else { 28 };
+    let Some(end) = next.checked_add(image.header.sizeofcmds as usize) else {
+        return false;
+    };
+    if !matches!(image.header.filetype, MH_EXECUTE | MH_DYLIB | MH_BUNDLE) || end > bytes.len() {
+        return false;
+    }
+    image.load_commands.iter().all(|load| {
+        let size = load.command.cmdsize();
+        if load.offset != next || size < 8 || size > end - next {
+            return false;
+        }
+        next += size;
+        let (offset, minimum, allow_system) = match &load.command {
+            IdDylib(cmd) => (cmd.dylib.name, 24, false),
+            LoadDylib(cmd) | LoadWeakDylib(cmd) | ReexportDylib(cmd) | LoadUpwardDylib(cmd)
+            | LazyLoadDylib(cmd) => (cmd.dylib.name, 24, true),
+            PreboundDylib(cmd) => (cmd.name, 20, true),
+            LoadDylinker(cmd) | IdDylinker(cmd) => (cmd.name, 12, true),
+            Rpath(cmd) => (cmd.path, 12, false),
+            DyldEnvironment(_) | LoadFvmlib(_) | IdFvmlib(_) | Fvmfile(_) => return false,
+            _ => return true,
+        };
+        let offset = offset as usize;
+        if !(minimum..size).contains(&offset) {
+            return false;
+        }
+        let name = &bytes[load.offset + offset..next];
+        let Some(length) = name.iter().position(|&byte| byte == 0) else {
+            return false;
+        };
+        let Ok(name) = std::str::from_utf8(&name[..length]) else {
+            return false;
+        };
+        ["@rpath/", "@loader_path/", "@executable_path/"]
+            .iter()
+            .any(|prefix| {
+                name.strip_prefix(prefix)
+                    .is_some_and(|relative| !relative.is_empty())
+            })
+            || (allow_system
+                && (name.starts_with("/usr/lib/") || name.starts_with("/System/Library/"))
+                && !name.split('/').any(|component| component == ".."))
+    }) && next == end
 }
 
 fn origin_runpath(bytes: &[u8]) -> bool {
