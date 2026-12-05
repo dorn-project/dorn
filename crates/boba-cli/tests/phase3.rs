@@ -252,9 +252,15 @@ fn publisher(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
 fn empty_local_build_exports_an_empty_database() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
+    let host = boba_core::Target::host();
+    let target = if host.os == boba_core::Os::Windows {
+        "x86_64-linux-gnu"
+    } else {
+        "x86_64-windows-msvc"
+    };
     fs::write(
         dir.join("boba.toml"),
-        "[package]\nname = 'empty'\nversion = '1.0.0'\n",
+        format!("[package]\nname = 'empty'\nversion = '1.0.0'\ntargets = ['{host}', '{target}']\n"),
     )
     .unwrap();
     success(boba(dir, &["lock"]));
@@ -263,6 +269,23 @@ fn empty_local_build_exports_an_empty_database() {
         fs::read_to_string(dir.join(".boba/compile_commands.json")).unwrap(),
         "[]\n"
     );
+    let host_flags_path = dir.join(".boba/compile_flags.txt");
+    let host_flags = fs::read_to_string(&host_flags_path).unwrap();
+    assert_eq!(
+        Path::new(host_flags.lines().last().unwrap()),
+        dir.join(".boba/prefix/include")
+    );
+    success(boba(
+        dir,
+        &["build", "--target", target, "--compile-commands"],
+    ));
+    let target_dir = dir.join(".boba/targets").join(target);
+    let flags = fs::read_to_string(target_dir.join("compile_flags.txt")).unwrap();
+    assert_eq!(
+        Path::new(flags.lines().last().unwrap()),
+        target_dir.join("prefix/include")
+    );
+    assert_eq!(fs::read_to_string(host_flags_path).unwrap(), host_flags);
 }
 
 #[test]

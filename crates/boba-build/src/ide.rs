@@ -8,7 +8,7 @@ use std::{
 };
 
 use boba_abi::{CRuntime, CompilerFamily};
-use boba_core::{Os, Target};
+use boba_core::{Digest, Os, Target};
 use boba_toolchain::{ProbeEnv, Toolchain};
 
 use crate::{
@@ -170,8 +170,15 @@ fn preset_name(target: &Target) -> String {
 }
 
 /// CMake presets (version 4, CMake 3.23+) using the `toolchain.cmake` next to this file.
-pub fn cmake_presets(target: &Target, profile: &str) -> String {
+pub fn cmake_presets(host: &Target, target: &Target, profile: &str, prefix: &Path) -> String {
     let name = preset_name(target);
+    let mut binary_dir = format!("${{sourceDir}}/build/{name}");
+    if target != host {
+        // CMake caches library paths across configure runs.
+        let digest = Digest::of(prefix.as_os_str().as_encoded_bytes()).hex();
+        binary_dir.push('-');
+        binary_dir.push_str(&digest[..12]);
+    }
     let build_type = if profile.eq_ignore_ascii_case("debug") {
         "Debug"
     } else {
@@ -182,7 +189,7 @@ pub fn cmake_presets(target: &Target, profile: &str) -> String {
         "configurePresets": [{
             "name": name,
             "displayName": format!("Boba {target} ({profile})"),
-            "binaryDir": format!("${{sourceDir}}/build/{name}"),
+            "binaryDir": binary_dir,
             "toolchainFile": "${fileDir}/toolchain.cmake",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": build_type,
@@ -312,8 +319,9 @@ End of search list.
     #[test]
     fn presets_reference_the_sibling_toolchain() {
         let target = "aarch64-linux-gnu".parse().unwrap();
+        let prefix = Path::new("/p/.boba/prefix");
         let presets: serde_json::Value =
-            serde_json::from_str(&cmake_presets(&target, "debug")).unwrap();
+            serde_json::from_str(&cmake_presets(&target, &target, "debug", prefix)).unwrap();
         let preset = &presets["configurePresets"][0];
         assert_eq!(presets["version"], 4);
         assert_eq!(preset["name"], "boba-aarch64-linux-gnu");
@@ -327,6 +335,25 @@ End of search list.
             cmake_preset_index(&[]),
             "{\n  \"include\": [],\n  \"version\": 4\n}\n"
         );
+    }
+
+    #[test]
+    fn cross_preset_binary_dir_changes_with_the_install_prefix() {
+        let host = "x86_64-linux-gnu".parse().unwrap();
+        let target = "aarch64-linux-gnu".parse().unwrap();
+        let dir = |prefix| {
+            let presets: serde_json::Value =
+                serde_json::from_str(&cmake_presets(&host, &target, "release", prefix)).unwrap();
+            presets["configurePresets"][0]["binaryDir"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let prefix = Path::new("/p/.boba/targets/aarch64-linux-gnu/prefix");
+        let binary_dir = dir(prefix);
+        assert!(binary_dir.starts_with("${sourceDir}/build/boba-aarch64-linux-gnu-"));
+        assert_eq!(binary_dir, dir(prefix));
+        assert_ne!(binary_dir, dir(Path::new("/p/.boba/prefix")));
     }
 
     #[cfg(unix)]

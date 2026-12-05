@@ -33,14 +33,26 @@ fn display_path(path: &Path) -> Cow<'_, str> {
     text
 }
 
+pub(super) fn default_prefix(boba_dir: &Path, target: &Target) -> PathBuf {
+    if *target == Target::host() {
+        boba_dir.join("prefix")
+    } else {
+        boba_dir
+            .join("targets")
+            .join(target.to_string())
+            .join("prefix")
+    }
+}
+
 pub(crate) fn prefix(
     manifest: &Path,
     explicit: Option<PathBuf>,
     paths: &CachePaths,
+    target: &Target,
 ) -> Result<PathBuf, Error> {
     let prefix = match explicit {
         Some(path) => path,
-        None => std::path::absolute(project_dir(manifest).join(".boba/prefix"))
+        None => std::path::absolute(default_prefix(&project_dir(manifest).join(".boba"), target))
             .map_err(boba_install::Error::Io)
             .map_err(Box::new)?,
     };
@@ -115,13 +127,11 @@ pub(crate) fn run(
 }
 
 pub(crate) fn uninstall(
-    manifest: &Path,
-    explicit: Option<PathBuf>,
+    prefix: &Path,
     paths: &CachePaths,
     package: &PackageName,
 ) -> Result<(), Error> {
-    let prefix = prefix(manifest, explicit, paths)?;
-    let modified = boba_install::uninstall(&prefix, &paths.root, package).map_err(Box::new)?;
+    let modified = boba_install::uninstall(prefix, &paths.root, package).map_err(Box::new)?;
     if modified.is_empty() {
         Ok(())
     } else {

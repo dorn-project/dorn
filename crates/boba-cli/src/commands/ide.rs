@@ -70,7 +70,7 @@ pub(crate) fn export(
     database.push(b'\n');
     let root = super::lock::project_dir(manifest).join(".boba");
     let root = std::path::absolute(&root).map_err(|error| io_error("resolve", &root, error))?;
-    let prefix = root.join("prefix");
+    let prefix = super::install::default_prefix(&root, target);
     let include = prefix.join("include");
     let host = Target::host();
     if *target == host {
@@ -105,7 +105,7 @@ pub(crate) fn export(
     publish(
         &dir,
         "CMakePresets.json",
-        ide::cmake_presets(target, profile).as_bytes(),
+        ide::cmake_presets(&host, target, profile, &prefix).as_bytes(),
     )?;
     let mut includes = Vec::new();
     for entry in fs::read_dir(&targets).map_err(|error| io_error("read", &targets, error))? {
