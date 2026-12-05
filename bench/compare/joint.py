@@ -166,7 +166,10 @@ def main():
                 print(row, flush=True)
                 entries.append({"workload": label, "solver": solver, "brute_force_optimum": optimum,
                                 "samples": samples, "timeouts": timeouts})
-    suite = "joint-lns" if args.lns else "joint-scaling" if args.scaling else "joint-abi"
+    if args.lns:
+        suite = "joint-lns-scaling" if args.scaling else "joint-lns"
+    else:
+        suite = "joint-scaling" if args.scaling else "joint-abi"
     stem = args.results / f"{date.today()}-{SYSTEM}-{ARCH}-{suite}"
     universe.save(stem.with_suffix(".json"), {"platform": platform.platform(), "seed": seed,
                   "repeat": args.repeat, "timeout_seconds": timeout, "entries": entries})
