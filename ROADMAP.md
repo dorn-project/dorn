@@ -98,7 +98,7 @@ reference oracle. This is a benchmark decision, not a change to production
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
 | [x] **X1** Cross-compilation (Linux baseline) | toolchain, build | A1, B1, B2, C4 | Linux | Compiler-managed sysroots; x86-64 → AArch64 verified with zlib and LZ4. Other OSes deferred. |
-| [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Deferred until worker inputs (host tools and sysroots), isolation, and trust are specified. |
+| [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Deferred; specification drafted in [docs/remote-execution.md](docs/remote-execution.md) (pending owner decisions and implementation). |
 | [x] **S1** SBOM | cli, lockfile | G3, C4 | Any | Deterministic target-specific CycloneDX 1.5 with locked provenance. |
 | [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, atomic index append, and optional signatures. HTTP publishing is deferred. |
 | [x] **G8** Static migration | migrate, cli | G4 | Any | Import Conan and vcpkg metadata into native manifests and reviewed local registry entries; no foreign runtime. |
