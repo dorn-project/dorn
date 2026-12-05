@@ -477,6 +477,7 @@ fn native_git_registry() {
                     .collect(),
                 features: Default::default(),
                 build: Build {
+                    source_subdir: None,
                     backend: Backend::Cmake,
                     options: options["options"].clone().try_into().unwrap(),
                     recipe: None,

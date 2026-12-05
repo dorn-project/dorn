@@ -874,6 +874,9 @@ single-directory chain, and applies the `-p1` patches in order with `git apply` 
 fuzz, no paths outside the tree, no repository config from the archive). The extracted
 tree never aliases CAS content. A sidecar `recipe.toml` replaces any recipe in the
 archive. Strip count, recipe and patch digests are part of the build key.
+Signed build metadata may also specify a relative `source_subdir` within
+the staged tree; omission means the staged root. Backends using this
+field must confine it to that tree and include it in the build key.
 
 ### SBOM, compiler commands, and local publication
 
