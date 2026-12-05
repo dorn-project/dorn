@@ -381,6 +381,9 @@ fn missing_ports_and_unreadable_metadata_are_reported() {
     );
     assert_eq!(
         conan.unsupported(&gone).unwrap(),
-        ["conan/gone 1.0.0: missing recipes/gone/all/conanfile.py"]
+        [
+            "conan/gone 1.0.0: missing recipes/gone/all/conanfile.py",
+            "conan/gone 1.1.0: duplicates version 1.1",
+        ]
     );
 }

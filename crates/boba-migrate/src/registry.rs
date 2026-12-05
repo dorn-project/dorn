@@ -169,6 +169,7 @@ impl ForeignIndex for ConanCenter {
         };
         let config: Config = serde_yaml_ng::from_str(&config).map_err(index)?;
         let mut folders = BTreeMap::new();
+        let mut seen = BTreeMap::new();
         let mut releases = Vec::new();
         for (raw, Folder { folder }) in config.versions {
             if !folders.contains_key(&folder) {
@@ -184,7 +185,15 @@ impl ForeignIndex for ConanCenter {
             let release = folders[&folder]
                 .as_ref()
                 .map_err(Clone::clone)
-                .and_then(|folder| conan_release(&raw, folder));
+                .and_then(|folder| conan_release(&raw, folder))
+                .and_then(|release| match seen.get(&release.version) {
+                    // Equivalent spellings such as `1.2` and `1.2.0`: keep the first.
+                    Some(first) => Err(format!("duplicates version {first}")),
+                    None => {
+                        seen.insert(release.version.clone(), raw.clone());
+                        Ok(release)
+                    }
+                });
             releases.push((raw, release));
         }
         Ok(releases)
