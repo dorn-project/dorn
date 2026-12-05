@@ -250,6 +250,23 @@ Use repeatable `--cell GRAPH:SECONDS` and `--solver hybrid auto` to rerun
 selected cells without rewriting the full baseline. Set `BOBA_BENCH_PROFILE=1`
 for the example's phase timings on stderr. The `features` mode prints model
 features for use with `calibrate_auto.py` and the historical gap samples.
+
+To reproduce the 4,000-package, 5 s follow-up, reuse the scratch directory
+containing `hubs-4000`, `modular-4000` and `diamonds-4000` from
+`solver_gap.py`:
+
+```sh
+for stage in bounds neighborhoods incremental; do
+    "$venv/bin/python" -B bench/compare/solver_bounds.py \
+        target/release/examples/joint_bench "$HOME/gap-trials" \
+        "$HOME/gap-$stage" --stage "$stage"
+done
+```
+
+The neighborhood runner reproduces the retained blocker operator but not the
+discarded adaptive prototype. The incremental runner pins selected direct
+dependencies to the prior lock's versions, then compares a cold hybrid seed
+to a PubGrub-revalidated prior lock under the same budget.
 The process deadline includes startup and I/O; timed-out hybrid/auto trials
 can only return a fallback if the worker completed that lock before the deadline.
 Native solver cancellation can reserve time inside the process deadline.

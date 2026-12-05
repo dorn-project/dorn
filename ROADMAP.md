@@ -98,6 +98,14 @@ family-held-out calibration and size-bounded hybrid neighborhoods. Validate on
 more real graphs, extend feature support and cache modeling, and verify native Windows/macOS
 before considering a default change.
 
+The 4,000-package, 5 s follow-up found tight component LP bounds, but no
+comparable incumbent quality from local search. Keep the bounds as a benchmark
+diagnostic and prioritize miss-cost blocker neighborhoods over adaptive
+operator mixing on the measured families; validate on real graphs before
+changing the production policy.
+Test warm starts with invalidated incumbents and real manifest edits; the
+lock-compatible prototype improved quality but not re-lock latency or RSS.
+
 ### Phase 3 — Cross-platform workflows and ecosystem
 
 | Item | Crates | Needs | Agent OS | Notes |

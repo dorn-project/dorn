@@ -20,7 +20,7 @@ from verify_exact import load
 
 
 HERE = Path(__file__).resolve().parent
-PACKAGES = {"clingo": "clingo", "rc2": "python-sat", "pb-exact": "exact",
+PACKAGES = {"clingo": "clingo", "clingo-bb": "clingo", "rc2": "python-sat", "pb-exact": "exact",
             "z3": "z3-solver", "cp-sat": "ortools"}
 
 

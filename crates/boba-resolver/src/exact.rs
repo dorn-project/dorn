@@ -98,6 +98,49 @@ impl ExactSolver<'_> {
         self.solve_mode(req, registries, true, &BTreeSet::new())
     }
 
+    /// Measure separable and component LP lower bounds on compile-miss cost.
+    pub fn miss_bounds(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+        mut component_bound: impl FnMut(u64, Option<f64>),
+    ) -> Result<(), Error> {
+        let catalog = Catalog {
+            registries,
+            entries: RefCell::default(),
+        };
+        let targets: BTreeMap<_, _> = req
+            .roots
+            .iter()
+            .flat_map(|root| &root.targets)
+            .map(|target| (target.to_string(), target))
+            .collect();
+        for target in targets.into_values() {
+            let roots: Vec<_> = req
+                .roots
+                .iter()
+                .filter(|root| root.targets.contains(target))
+                .collect();
+            let mut model = CandidateGraph::load(target, &roots, &catalog, &BTreeSet::new())?;
+            if !model.unsupported.is_empty() || !model.missing_registries.is_empty() {
+                return Err(Error::Request(
+                    "bounds require a complete feature-free model",
+                ));
+            }
+            model.reduce_domains(target)?;
+            let components = model.components(target);
+            for component in model.split(components) {
+                self.select(
+                    target,
+                    component,
+                    &mut Vec::new(),
+                    Some(&mut component_bound),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn solve_mode(
         &self,
         req: &ResolveRequest,
@@ -111,15 +154,19 @@ impl ExactSolver<'_> {
                 CandidateGraph::load(provider.target, &provider.roots, provider.catalog, required)?;
             model.reduce_domains(provider.target)?;
             if !decompose || !model.unsupported.is_empty() || !model.missing_registries.is_empty() {
-                return self.select(provider.target, model, &mut variants).map(Some);
+                return self
+                    .select(provider.target, model, &mut variants, None)
+                    .map(Some);
             }
             let components = model.components(provider.target);
             if components.len() <= 1 {
-                return self.select(provider.target, model, &mut variants).map(Some);
+                return self
+                    .select(provider.target, model, &mut variants, None)
+                    .map(Some);
             }
             let mut selected = Selection::new();
             for component in model.split(components) {
-                selected.extend(self.select(provider.target, component, &mut variants)?);
+                selected.extend(self.select(provider.target, component, &mut variants, None)?);
             }
             Ok(Some(selected))
         })?;
@@ -190,6 +237,7 @@ impl ExactSolver<'_> {
         target: &Target,
         model: CandidateGraph<'_>,
         selected_variants: &mut Vec<SelectedVariant>,
+        component_bound: Option<&mut dyn FnMut(u64, Option<f64>)>,
     ) -> Result<Selection, Error> {
         let CandidateGraph {
             roots,
@@ -217,6 +265,7 @@ impl ExactSolver<'_> {
         let mut variables = BTreeMap::<_, BTreeMap<_, Variable>>::new();
         let mut blocked = Vec::new();
         let mut options = BTreeMap::new();
+        let mut package_min = BTreeMap::new();
         let mut bound = 0u64;
         for (key, versions) in &graph {
             let mut choices = BTreeMap::new();
@@ -263,12 +312,22 @@ impl ExactSolver<'_> {
                         "exact solver requires at least one build variant per version",
                     ))?;
                 options.insert(&summary.id, config);
-                let cost = miss
-                    .saturating_mul(compile_weight)
-                    .saturating_add(relaxed.saturating_mul(distance_weight))
-                    .saturating_add(rank as u64);
+                let cost = if component_bound.is_some() {
+                    package_min
+                        .entry(key)
+                        .and_modify(|v: &mut u64| *v = (*v).min(miss))
+                        .or_insert(miss);
+                    choices.insert(version.clone(), problem.add_var(miss as f64, (0.0, 1.0)));
+                    miss
+                } else {
+                    let cost = miss
+                        .saturating_mul(compile_weight)
+                        .saturating_add(relaxed.saturating_mul(distance_weight))
+                        .saturating_add(rank as u64);
+                    choices.insert(version.clone(), problem.add_binary_var(cost as f64));
+                    cost
+                };
                 max = max.max(cost);
-                choices.insert(version.clone(), problem.add_binary_var(cost as f64));
             }
             bound = bound.saturating_add(max);
             if !choices.is_empty() {
@@ -357,6 +416,39 @@ impl ExactSolver<'_> {
                 ComparisonOp::Eq,
                 0.0,
             );
+        }
+        if let Some(emit) = component_bound {
+            let mut forced = required.clone();
+            let mut pending: Vec<_> = required.into_iter().collect();
+            while let Some(key) = pending.pop() {
+                let mut releases = graph[&key].values().filter(|s| visited.contains(&s.id));
+                let children = |s: &PackageSummary| {
+                    mandatory_dependencies(&s.dependencies, target)
+                        .map(dep_key)
+                        .collect::<BTreeSet<_>>()
+                };
+                if let Some(first) = releases.next() {
+                    let mut common = children(first);
+                    for release in releases {
+                        common.retain(|child| {
+                            mandatory_dependencies(&release.dependencies, target)
+                                .any(|dep| dep_key(dep) == *child)
+                        });
+                    }
+                    pending.extend(
+                        common
+                            .into_iter()
+                            .filter(|child| forced.insert(child.clone())),
+                    );
+                }
+            }
+            let cheap = forced.iter().filter_map(|key| package_min.get(key)).sum();
+            emit(cheap, None);
+            let lp = problem
+                .solve()
+                .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
+            emit(0, Some(lp.objective()));
+            return Ok(Selection::new());
         }
         let solution = problem
             .solve()

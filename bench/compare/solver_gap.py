@@ -40,7 +40,7 @@ def score(model, costs, variants, lock, default):
 
 def rust_trial(exe, work, output, model, costs, solver, budget):
     argv = [str(exe), solver]
-    if solver in ("hybrid", "auto"):
+    if solver in ("hybrid", "auto", "core", "warm"):
         argv.append(str(budget))
     code, wall, rss = measure_process(argv, output, budget, cwd=work)
     row = dict(status="timeout" if code == 137 else "error" if code else "feasible",

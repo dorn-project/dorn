@@ -301,6 +301,56 @@ fn exact_features_exclude_releases_ruled_out_by_combined_bounds() {
 }
 
 #[test]
+fn miss_bounds_use_required_domains_and_separate_components() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("miss bounds");
+    add(&mut registry, &source, "a", "1.0.0", vec![dep("b", "=2")]);
+    add(&mut registry, &source, "a", "2.0.0", vec![dep("b", "=1")]);
+    add(&mut registry, &source, "b", "1.0.0", vec![]);
+    add(&mut registry, &source, "b", "2.0.0", vec![]);
+    add(&mut registry, &source, "c", "1.0.0", vec![]);
+    let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let variants = |_: &Target, id: &PackageId| {
+        vec![from_source(match (id.name.leaf(), id.version.major) {
+            ("a", 1) | ("b", 1) => 0,
+            ("a", 2) => 3,
+            ("b", 2) => 5,
+            _ => 2,
+        })]
+    };
+    let solver = ExactSolver {
+        abis: &[],
+        variants: &variants,
+    };
+    let mut req = request(vec![dep("a", "*"), dep("c", "*")]);
+    req.roots[0].targets.truncate(1);
+    let mut events = vec![];
+    solver
+        .miss_bounds(&req, &registries, |cheap, lp| events.push((cheap, lp)))
+        .unwrap();
+    assert_eq!(
+        events,
+        [(0, None), (0, Some(3.0)), (2, None), (0, Some(2.0))]
+    );
+    let (lock, _) = solver.solve_with_variants(&req, &registries).unwrap();
+    assert_eq!(
+        graph_version(&lock, &req.roots[0].targets[0], "a"),
+        Some(version("2.0.0"))
+    );
+    req.roots[0].dependencies.clear();
+    solver
+        .miss_bounds(&req, &registries, |_, _| {
+            panic!("empty model emitted a bound")
+        })
+        .unwrap();
+    req.roots[0].dependencies = vec![dep("a", "=3")];
+    assert!(matches!(
+        solver.miss_bounds(&req, &registries, |_, _| {}),
+        Err(Error::Conflict(_))
+    ));
+}
+
+#[test]
 fn exact_optimizes_variants_and_abi_relaxations_before_version_distance() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("exact");

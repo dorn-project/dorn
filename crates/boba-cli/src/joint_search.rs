@@ -29,6 +29,7 @@ pub struct Budget {
 pub enum Strategy {
     Random(u64),
     CostGuided,
+    Core,
 }
 
 type Choice = (Version, BTreeMap<String, String>);
@@ -137,7 +138,7 @@ pub fn search(
             let variants = variants_for(&package);
             let variant = match budget.strategy {
                 Strategy::Random(_) => variants.into_iter().next(),
-                Strategy::CostGuided => variants
+                _ => variants
                     .into_iter()
                     .min_by_key(|variant| (variant_cost(variant, abi), variant.options.clone())),
             }
@@ -272,6 +273,27 @@ pub fn search(
         .collect();
     let mut order: Vec<_> = incumbent.keys().cloned().collect();
     let mut strategy = budget.strategy;
+    let cheapest: BTreeMap<_, _> = if matches!(strategy, Strategy::Core) {
+        releases
+            .iter()
+            .filter_map(|(name, versions)| {
+                versions
+                    .values()
+                    .filter(|s| reachable.contains(&s.id))
+                    .filter_map(|s| {
+                        models[&s.id]
+                            .iter()
+                            .map(|v| variant_cost(v, abi).0)
+                            .min()
+                            .map(|cost| (cost, Reverse(&s.id.version), s))
+                    })
+                    .min_by_key(|(cost, version, _)| (*cost, *version))
+                    .map(|(cost, _, summary)| (name.clone(), (cost, summary)))
+            })
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     let mut attempted = BTreeSet::new();
     let mut changed = false;
     if profile {
@@ -293,7 +315,7 @@ pub fn search(
                     order.swap(i, ((*random >> 32) as usize) % (i + 1));
                 }
             }
-            Strategy::CostGuided => {
+            _ => {
                 let costs = order
                     .iter()
                     .map(|name| {
@@ -305,7 +327,8 @@ pub fn search(
                                 &models,
                                 abi,
                             )?
-                            .0,
+                            .0
+                            .saturating_sub(cheapest.get(name).map_or(0, |&(cost, _)| cost)),
                         ))
                     })
                     .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?;
@@ -334,9 +357,32 @@ pub fn search(
                     }
                     (free, 0)
                 }
-                Strategy::CostGuided => {
+                Strategy::CostGuided | Strategy::Core => {
                     let (free, work) = if deterministic {
-                        bounded_neighborhood(center, &neighbors, &sizes)
+                        match strategy {
+                            Strategy::Core => {
+                                let Some(&(lower, best)) = cheapest.get(center) else {
+                                    continue;
+                                };
+                                let present = score(
+                                    std::iter::once((center, &incumbent[center])),
+                                    &releases,
+                                    &models,
+                                    abi,
+                                )?
+                                .0;
+                                if present <= lower {
+                                    continue;
+                                }
+                                let Some(neighborhood) = blocker_neighborhood(
+                                    best, &parents, &incumbent, &releases, &sizes,
+                                ) else {
+                                    continue;
+                                };
+                                neighborhood
+                            }
+                            _ => bounded_neighborhood(center, &neighbors, &sizes),
+                        }
                     } else {
                         (direct_neighborhood(center, &neighbors), 0)
                     };
@@ -466,9 +512,41 @@ fn bounded_neighborhood(
     neighbors: &BTreeMap<PackageName, BTreeSet<PackageName>>,
     sizes: &BTreeMap<PackageName, NeighborhoodSize>,
 ) -> (BTreeSet<PackageName>, u64) {
+    sized_neighborhood(center, neighbors.get(center).into_iter().flatten(), sizes)
+}
+
+fn blocker_neighborhood(
+    best: &PackageSummary,
+    parents: &BTreeMap<PackageName, BTreeSet<PackageName>>,
+    incumbent: &Choices,
+    releases: &Releases,
+    sizes: &BTreeMap<PackageName, NeighborhoodSize>,
+) -> Option<(BTreeSet<PackageName>, u64)> {
+    let center = &best.id.name;
+    let outgoing = best
+        .dependencies
+        .iter()
+        .filter(|dep| !dep.req.matches(&incumbent[&dep.name].0))
+        .map(|dep| &dep.name);
+    let incoming = parents.get(center).into_iter().flatten().filter(|parent| {
+        releases[*parent][&incumbent[*parent].0]
+            .dependencies
+            .iter()
+            .any(|dep| dep.name == *center && !dep.req.matches(&best.id.version))
+    });
+    let blockers: BTreeSet<_> = outgoing.chain(incoming).collect();
+    let (free, work) = sized_neighborhood(center, blockers.iter().copied(), sizes);
+    (!free.is_empty() && blockers.iter().all(|name| free.contains(*name))).then_some((free, work))
+}
+
+fn sized_neighborhood<'a>(
+    center: &'a PackageName,
+    neighbors: impl IntoIterator<Item = &'a PackageName>,
+    sizes: &BTreeMap<PackageName, NeighborhoodSize>,
+) -> (BTreeSet<PackageName>, u64) {
     let mut free = BTreeSet::new();
     let (mut variables, mut edges) = (0, 0);
-    for name in std::iter::once(center).chain(neighbors.get(center).into_iter().flatten()) {
+    for name in std::iter::once(center).chain(neighbors) {
         if free.contains(name) {
             continue;
         }
@@ -813,9 +891,40 @@ mod tests {
         let incumbent = Choices::from([
             (a.clone(), (v1.clone(), BTreeMap::new())),
             (b.clone(), (v2.clone(), BTreeMap::new())),
-            (c, (v1.clone(), BTreeMap::new())),
+            (c.clone(), (v1.clone(), BTreeMap::new())),
         ]);
-        let parents = BTreeMap::from([(b.clone(), BTreeSet::from([a]))]);
+        let parents = BTreeMap::from([(b.clone(), BTreeSet::from([a.clone()]))]);
+        let sizes = [&a, &b, &c]
+            .into_iter()
+            .map(|name| {
+                (
+                    name.clone(),
+                    NeighborhoodSize {
+                        variables: 1,
+                        edges: 0,
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let blocker = |version: &Version, sizes: &BTreeMap<PackageName, NeighborhoodSize>| {
+            blocker_neighborhood(
+                &releases[&b][version],
+                &parents,
+                &incumbent,
+                &releases,
+                sizes,
+            )
+            .map(|(free, _)| free)
+        };
+        assert_eq!(blocker(&v1, &sizes), Some(BTreeSet::from([a, b.clone()])));
+        assert_eq!(blocker(&v2, &sizes), Some(BTreeSet::from([b.clone()])));
+        assert_eq!(
+            blocker(&v3, &sizes),
+            Some(BTreeSet::from([b.clone(), c.clone()]))
+        );
+        let mut oversized = sizes;
+        oversized.get_mut(&c).unwrap().variables = 128;
+        assert_eq!(blocker(&v3, &oversized), None);
         let reachable = releases
             .values()
             .flat_map(BTreeMap::values)

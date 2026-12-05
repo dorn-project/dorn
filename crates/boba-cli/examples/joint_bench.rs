@@ -11,6 +11,7 @@ use boba_abi::{AbiProfile, CRuntime, CompilerFamily, CompilerId, CxxStdlib};
 use boba_cache::{ArtifactManifest, BinaryCache, BuildKey, BuildKeyInput};
 use boba_cli::joint_search as lns;
 use boba_core::{PackageId, SourceId, Version};
+use boba_lockfile::Lockfile;
 use boba_manifest::Manifest;
 use boba_planner::{BuildConfig, CostModel, JointPlanner, PlanRequest, PlannedUnit};
 use boba_registry::LocalRegistry;
@@ -143,7 +144,8 @@ impl CostModel for Model {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, hybrid, auto, or resolvo";
+    const MODES: &str =
+        "expected pubgrub, exact, lns, guided-lns, hybrid, auto, resolvo, bounds, core, or warm";
     let started = Instant::now();
     let mut args = env::args().skip(1);
     let mode = args.next().ok_or(MODES)?;
@@ -243,6 +245,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             .map(|entry| entry.variant(&abi))
             .collect()
     };
+    if mode == "bounds" {
+        ExactSolver {
+            abis: std::slice::from_ref(&abi),
+            variants: &|_, id| variants_for(id),
+        }
+        .miss_bounds(&request, &registries, |cheap, lp| match lp {
+            Some(value) => println!("lp {value}"),
+            None => println!("cheap {cheap}"),
+        })?;
+        println!("done");
+        return Ok(());
+    }
     if mode == "features" {
         let extract = Instant::now();
         let features = ExactSolver {
@@ -277,7 +291,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 deterministic: false,
             },
         )?,
-        "pubgrub" | "lns" | "hybrid" | "auto" => {
+        "pubgrub" | "lns" | "hybrid" | "auto" | "core" | "warm" => {
             let newest = PubGrubSolver.solve(&request, &registries)?;
             let mut preferences = BTreeMap::new();
             let mut configs = BTreeMap::new();
@@ -330,7 +344,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .ok_or("no candidate")?
                     .clone()
             };
-            if matches!(mode.as_str(), "hybrid" | "auto") {
+            if matches!(mode.as_str(), "hybrid" | "auto" | "core" | "warm") {
                 let seconds = args.next().ok_or("expected optimization budget")?.parse()?;
                 println!("fallback {}", serde_json::to_string(&lock.to_string()?)?);
                 io::stdout().flush()?;
@@ -362,6 +376,34 @@ fn main() -> Result<(), Box<dyn Error>> {
                     exact
                         .solve_decomposed(&request, &registries)
                         .map_err(Into::into)
+                } else if matches!(mode.as_str(), "core" | "warm") {
+                    let seed: Result<Lockfile, Box<dyn Error>> = (|| {
+                        if mode != "warm" {
+                            return Ok(ResolvoSolver.solve(&request, &registries)?);
+                        }
+                        let previous = Lockfile::from_str(&fs::read_to_string("previous.lock")?)?;
+                        request.policy = VersionPolicy::PreferLocked;
+                        request.locked = Some(previous);
+                        Ok(PubGrubSolver.solve(&request, &registries)?)
+                    })();
+                    seed.and_then(|seed| {
+                        lns::search(
+                            &request.roots[0],
+                            &registries,
+                            seed,
+                            &variants_for,
+                            &abi,
+                            lns::Budget {
+                                started,
+                                seconds,
+                                strategy: match mode.as_str() {
+                                    "core" => lns::Strategy::Core,
+                                    _ => lns::Strategy::CostGuided,
+                                },
+                                deterministic: true,
+                            },
+                        )
+                    })
                 } else {
                     lns::hybrid(&request, &registries, &variants_for, &abi, started, seconds)
                 };

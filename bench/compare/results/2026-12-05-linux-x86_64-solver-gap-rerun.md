@@ -1,5 +1,88 @@
 # Hybrid and auto: equal-budget rerun
 
+## Five-second bounds and search follow-up
+
+The same three 4,000-package Linux x86-64 fixtures were measured with a
+5 s process deadline and three serial repeats per cell. Each cell reports
+medians. Bounds use only the first objective (compile-miss cost).
+
+| Family | Proven miss cost | Cheap bound (ratio) | Component LP (ratio) | LP wall s / RSS MiB |
+|---|---:|---:|---:|---:|
+| Hubs | 1,863 | 1,594 (85.56%) | 1,863 (100%) | 2.839 / 227.73 |
+| Modular | 10,562 | 1,472 (13.94%) | 10,045.737 (95.11%) | 1.794 / 148.36 |
+| Diamonds | 2,582 | 1,819 (70.45%) | 2,582 (100%) | 0.714 / 106.60 |
+
+The cheap bound sums cheapest reachable, reduced-domain releases only for
+mandatory packages (including dependencies common to every surviving release
+of a mandatory package). Nonnegative costs make skipping other packages safe.
+The LP preserves release exclusivity, root constraints and dependency
+constraints, replaces binary choices by variables in [0,1], and sums
+independent component optima. It drops ABI and version-distance objectives.
+The fractional values are microlp estimates, not certified dual bounds.
+The incumbent-minus-bound column estimates an upper bound on compile-miss
+suboptimality; it is not the observed gap to the proven optimum on modular.
+
+| Family | Search | Median objective (miss, ABI, distance) | Excess above LP | Wall s | RSS MiB | Outcomes |
+|---|---|---|---:|---:|---:|---|
+| Hubs | Hybrid | (71,382, 356, 961) | 69,519 | 3.492 | 184.5 | 2 feasible, 1 fallback |
+| Hubs | Blocker | (36,330, 402, 2,843) | 34,467 | 4.030 | 184.7 | 3 feasible |
+| Hubs | Adaptive | (68,016, 340, 1,517) | 66,153 | 3.381 | 184.4 | 3 feasible |
+| Hubs | Clingo USC / BB / RC2 | — | — | 5.034 / 5.037 / 5.010 | 603.4 / 540.3 / 122.3 | 3 timeouts each |
+| Modular | Hybrid | (77,983, 387, 682) | 67,937.263 | 3.426 | 183.9 | 3 feasible |
+| Modular | Blocker | (67,670, 396, 916) | 57,624.263 | 3.484 | 183.4 | 3 feasible |
+| Modular | Adaptive | (74,830, 400, 814) | 64,784.263 | 3.517 | 183.9 | 3 feasible |
+| Modular | Clingo USC / BB / RC2 | — | — | 5.041 / 5.040 / 5.013 | 605.3 / 606.3 / 149.9 | 3 timeouts each |
+| Diamonds | Hybrid | (39,935, 388, 3,551) | 37,353 | 2.494 | 162.5 | 3 feasible |
+| Diamonds | Blocker | (27,499, 476, 3,673) | 24,917 | 2.609 | 162.5 | 3 feasible |
+| Diamonds | Adaptive | (37,035, 400, 3,923) | 34,453 | 2.490 | 162.7 | 3 feasible |
+| Diamonds | Clingo USC / BB / RC2 | — | — | 5.032 / 5.030 / 5.009 | 463.8 / 464.0 / 116.1 | 3 timeouts each |
+
+The blocker operator tries the cheapest reachable release of a package and
+frees it with the adjacent incumbent choices that prevent that release.
+It uses the same size limits, work charges and wall guard as guided hybrid.
+It searches local dependency blockers, not unsatisfiable cores. Adaptive
+selection uses seed 20261204 and rewards operators for strict improvements.
+It beat guided search on cost but lost to blockers on every family. No
+5 s trial proved full optimality.
+
+Clingo's [solver guide](https://potassco.org/guide/) describes optimization
+over the grounded program: branch-and-bound tightens the incumbent objective,
+whereas USC can learn which sets of objective literals cannot all be
+satisfied. [RC2](https://pysathq.github.io/docs/html/api/examples/rc2.html)
+relaxes conflicting weighted soft clauses and accumulates a lower bound; its
+stratified variant prioritizes heavier weights. The measurements here use
+the repo's existing RC2 adapter, not the stratified variant. RC2 emitted
+partial weighted bounds before all nine timeouts, while neither Clingo
+strategy emitted an incumbent or bound within the outer deadline. These
+timeouts do not rank their eventual solution quality.
+
+### Incremental re-lock
+
+For each family, one completed hybrid lock seeded a warm re-lock. Seeded
+edits pinned about 1% or 5% of the manifest's direct dependencies to their
+previously locked versions, leaving the previous assignment feasible. The warm
+path revalidated it with PubGrub's locked-version preference before starting
+the same guided LNS. Every cell finished 3/3 with feasible locks. No proof
+was attempted for the changed graphs; the original optima are not treated as
+their optima.
+
+| Family / edit | Pins | Cold → warm miss cost | Cold → warm wall s | Cold → warm RSS MiB |
+|---|---:|---:|---:|---:|
+| Hubs / 1% | 37 | 71,382 → 53,352 | 3.676 → 4.059 | 184.4 → 187.3 |
+| Hubs / 5% | 188 | 70,946 → 54,083 | 3.780 → 3.782 | 184.3 → 187.1 |
+| Modular / 1% | 1 | 77,983 → 67,613 | 3.529 → 3.656 | 183.9 → 187.4 |
+| Modular / 5% | 5 | 77,983 → 67,613 | 3.425 → 3.556 | 184.0 → 186.2 |
+| Diamonds / 1% | 10 | 39,747 → 13,307 | 2.599 → 2.607 | 162.6 → 163.6 |
+| Diamonds / 5% | 50 | 39,506 → 13,930 | 2.550 → 2.590 | 162.5 → 163.7 |
+
+Warm starts improved quality, not median latency or RSS. These edits were
+deliberately compatible with the old lock; changes that invalidate the
+incumbent need separate evaluation. Retain the warm path as a research mode,
+not as a production policy. See the [raw follow-up trials](2026-12-05-linux-x86_64-solver-bounds.json)
+for the full objective tuples, times, RSS, outcomes and proof flags.
+
+## Earlier hybrid and auto rerun
+
 The [original report](2026-12-05-linux-x86_64-solver-gap.md) and
 [756 original trials](2026-12-05-linux-x86_64-solver-gap.json) are unchanged.
 The [rerun](2026-12-05-linux-x86_64-solver-gap-rerun.json) contains 66 new Linux

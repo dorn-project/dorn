@@ -280,6 +280,20 @@ selector: crossing it discards the optimizer result and returns the baseline,
 so machines that hit the cap can differ from machines that complete the work.
 Unsupported inputs, errors, and a zero budget also explicitly fall back.
 
+The [bounds follow-up](bench/compare/results/2026-12-05-linux-x86_64-solver-gap-rerun.md#five-second-bounds-and-search-follow-up)
+compares mandatory-package minima and independent component LP relaxations.
+The LP bounds are stronger, but they do not provide a lock or prove the
+secondary ABI and version objectives. Keep their calculation out of the CLI's
+wall budget. Deterministic miss-cost blocker neighborhoods improve the tested
+5 s incumbents, but are still far from the reference optima; mixing guided,
+blocker and random-walk operators did not beat the blocker operator alone.
+Clingo's conflict learning plus unsatisfiable-core optimization and RC2's
+weighted core relaxation provide stronger global search than these local
+neighborhoods. Neither Clingo optimization strategy nor RC2 returned an
+incumbent on these three fixtures within the 5 s end-to-end budget.
+Warm starts improved quality on lock-compatible manifest edits, but did not
+reduce median wall time or RSS. They remain benchmark-only.
+
 #### Solver research and recommendation
 
 The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)
