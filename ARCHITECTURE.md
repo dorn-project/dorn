@@ -639,6 +639,10 @@ uses CAS for previously fetched HTTP archives. Both adapters verify archive dige
 Use `build = { backend = "recipe" }` for an embedded recipe. The pinned LZ4 fixture
 builds and installs a static library and links its round-trip consumer directly with the
 C compiler, without CMake.
+MSVC and clang-cl recipes link bare dependency names as `name.lib` (or accept the
+`.lib` suffix explicitly). A shared library must export its public symbols in its
+sources, typically via `__declspec(dllexport)` guarded by a recipe library define;
+the build requires an import library and stages it separately from the DLL.
 
 **Per-user cache root:** `--cache-dir` takes precedence over `BOBA_HOME`; otherwise
 Linux uses `$XDG_CACHE_HOME/boba` (fallback `~/.cache/boba`), macOS uses
