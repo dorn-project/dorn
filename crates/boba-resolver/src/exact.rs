@@ -1,4 +1,5 @@
 use boba_abi::AbiProfile;
+use boba_core::VersionReq;
 use microlp::{ComparisonOp, OptimizationDirection, Problem, Variable};
 
 use super::*;
@@ -177,7 +178,7 @@ impl ExactSolver<'_> {
         let CandidateGraph {
             roots,
             graph,
-            visited,
+            mut visited,
             unsupported,
             missing_registries,
         } = model;
@@ -197,6 +198,9 @@ impl ExactSolver<'_> {
             .map(|v| v.len().saturating_sub(1) as u64)
             .sum::<u64>();
         let compile_weight = distance_weight.saturating_mul(1 + graph.len() as u64);
+        if unsupported.is_empty() && missing_registries.is_empty() {
+            reduce_required_domains(target, &roots, &graph, &mut visited)?;
+        }
         let mut problem = Problem::new(OptimizationDirection::Minimize);
         let mut variables = BTreeMap::<_, BTreeMap<_, Variable>>::new();
         let mut blocked = Vec::new();
@@ -366,6 +370,68 @@ fn mandatory_dependencies<'a>(
     target: &'a Target,
 ) -> impl Iterator<Item = &'a DependencySpec> {
     active(deps, target).filter(|dep| !dep.optional)
+}
+
+fn reduce_required_domains(
+    target: &Target,
+    roots: &[&DependencySpec],
+    graph: &BTreeMap<PackageKey, Versions>,
+    visited: &mut BTreeSet<PackageId>,
+) -> Result<(), Error> {
+    let mut required: BTreeSet<_> = roots.iter().map(|dep| dep_key(dep)).collect();
+    loop {
+        let mut next = required.clone();
+        let mut removed = false;
+        for key in &required {
+            let mut candidates = BTreeMap::new();
+            for summary in graph[key].values().filter(|s| visited.contains(&s.id)) {
+                let mut children = BTreeMap::<_, Vec<_>>::new();
+                for dep in mandatory_dependencies(&summary.dependencies, target) {
+                    children.entry(dep_key(dep)).or_default().push(&dep.req);
+                }
+                candidates.insert(&summary.id, children);
+            }
+            if candidates.is_empty() {
+                return Err(Error::Conflict(format!(
+                    "{target}: no version of {}",
+                    key.name
+                )));
+            }
+            let children: BTreeSet<_> = candidates.values().flat_map(BTreeMap::keys).collect();
+            for child in children {
+                let mandatory = candidates.values().all(|deps| deps.contains_key(child));
+                if mandatory {
+                    next.insert(child.clone());
+                }
+                let support = |deps: &BTreeMap<PackageKey, Vec<&VersionReq>>, version: &Version| {
+                    deps.get(child)
+                        .is_none_or(|reqs| reqs.iter().all(|r| r.matches(version)))
+                };
+                let domain: Vec<_> = graph[child]
+                    .values()
+                    .filter(|s| visited.contains(&s.id))
+                    .collect();
+                for (&id, deps) in &candidates {
+                    if deps.contains_key(child)
+                        && !domain.iter().any(|s| support(deps, &s.id.version))
+                    {
+                        removed |= visited.remove(id);
+                    }
+                }
+                if required.contains(child) || mandatory {
+                    for s in domain {
+                        if !candidates.values().any(|deps| support(deps, &s.id.version)) {
+                            removed |= visited.remove(&s.id);
+                        }
+                    }
+                }
+            }
+        }
+        if !removed && next == required {
+            return Ok(());
+        }
+        required = next;
+    }
 }
 
 impl<'a> CandidateGraph<'a> {

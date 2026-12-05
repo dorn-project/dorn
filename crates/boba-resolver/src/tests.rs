@@ -133,6 +133,55 @@ fn resolvo_handles_empty_and_infeasible_universes() {
 }
 
 #[test]
+fn exact_solves_dense_conflicts_without_a_false_infeasible() {
+    // Reduced conflicts-250 graph: root indexes, then one row per package with
+    // ascending releases and child:minmax constraints (major versions only).
+    let mut fixture = include_str!("testdata/conflicts.txt").lines();
+    let name = |idx: &str| format!("bench-lib{:04}", idx.parse::<usize>().unwrap());
+    let roots = fixture
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|idx| dep(&name(idx), ">=1.0.0"))
+        .collect();
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("dense conflicts");
+    let mut count = 0;
+    for (idx, row) in fixture.enumerate() {
+        count += 1;
+        for (rank, release) in row.split_whitespace().enumerate() {
+            let dependencies = release
+                .split(',')
+                .filter_map(|edge| edge.split_once(':'))
+                .map(|(child, bounds)| {
+                    let (lo, hi) = bounds.split_at(1);
+                    dep(&name(child), &format!(">={lo}.0.0, <={hi}.0.0"))
+                })
+                .collect();
+            add(
+                &mut registry,
+                &source,
+                &format!("bench-lib{idx:04}"),
+                &format!("{}.0.0", rank + 1),
+                dependencies,
+            );
+        }
+    }
+    let mut req = request(roots);
+    req.roots[0].targets.truncate(1);
+    let abi = exact_abi(&req.roots[0].targets[0]);
+    let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let lock = ExactSolver {
+        abis: &[abi],
+        variants: &|_, _| vec![from_source(0)],
+    }
+    .solve(&req, &registries)
+    .unwrap();
+    assert_eq!(lock.packages.len(), count + 1);
+    assert!(lock.packages.iter().all(|pkg| pkg.version.major <= 1));
+}
+
+#[test]
 fn exact_minimizes_miss_cost_before_version_distance() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("exact");
