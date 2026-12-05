@@ -10,6 +10,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -65,8 +66,23 @@ class Session:
         started = time.perf_counter()
         try:
             with prefix.with_suffix(".stdout").open("wb") as out, prefix.with_suffix(".stderr").open("wb") as err:
-                proc = subprocess.run(argv, cwd=cwd or self.work, env=self.env, stdout=out, stderr=err,
-                                      check=False, timeout=TIMEOUT)
+                with subprocess.Popen(argv, cwd=cwd or self.work, env=self.env, stdout=out, stderr=err,
+                                      start_new_session=os.name == "posix") as proc:
+                    try:
+                        proc.wait(timeout=TIMEOUT)
+                    except subprocess.TimeoutExpired:
+                        if os.name == "nt":
+                            try:
+                                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                                               stdout=out, stderr=err, check=False)
+                            finally:
+                                proc.kill()
+                        else:
+                            try:
+                                os.killpg(proc.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        raise
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Failed(f"{Path(argv[0]).name}: {exc.__class__.__name__} (see scratch logs)") from exc
         wall = time.perf_counter() - started
