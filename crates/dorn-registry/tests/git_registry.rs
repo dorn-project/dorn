@@ -238,21 +238,6 @@ fn rejects_untrusted_stale_and_tampered_heads() {
         .at_time(NOW);
     assert!(matches!(replayed.snapshot(), Err(Error::Signature(_))));
 
-    // Replaying a lock seeds a fresh cache's checkpoint, so relocking cannot roll back.
-    upstream.publish(9, |_, _| {});
-    let pin = open(&upstream, cache.path(), false, None)
-        .snapshot()
-        .unwrap();
-    let fresh = tempfile::tempdir().unwrap();
-    open(&upstream, fresh.path(), false, Some(pin.clone()))
-        .snapshot()
-        .unwrap();
-    let offline = open(&upstream, fresh.path(), true, None);
-    assert_eq!(offline.snapshot().unwrap(), pin);
-    upstream.publish(8, |_, _| {});
-    let rolled = open(&upstream, fresh.path(), false, None);
-    assert!(matches!(rolled.snapshot(), Err(Error::Signature(_))));
-
     // A shard edited after signing fails its manifest digest on first read.
     let shard = upstream.work.join(dorn_index::package_index_path(
         &"demo/base".parse().unwrap(),

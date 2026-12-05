@@ -374,20 +374,6 @@ impl GitRegistry {
         signatures
             .verify(&manifest, &self.config.identity, &self.config.trusted_keys)
             .map_err(trust)?;
-        {
-            // A replayed lock is authenticated, so it also floors later updates from this cache.
-            let _guard = self.state_lock()?;
-            let previous = self.state()?;
-            if previous.is_none_or(|state| state.checkpoint.sequence < pin.sequence) {
-                self.persist(&Checkpoint {
-                    revision,
-                    sequence: pin.sequence,
-                    manifest: pin.manifest,
-                })?;
-                // Offline updates then start from the snapshot the checkpoint now names.
-                self.git(&["update-ref", "refs/dorn/head", &pin.revision])?;
-            }
-        }
         self.retain(&pin)?;
         Ok(Loaded {
             snapshot: pin,

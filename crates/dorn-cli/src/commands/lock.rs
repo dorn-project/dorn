@@ -88,6 +88,10 @@ fn lock_with(
         Err(error) => return Err(io_error("read", error)),
     };
     let old_lock = previous.as_deref().map(Lockfile::from_str).transpose()?;
+    let floors = old_lock
+        .as_ref()
+        .map(|lock| lock.registries.clone())
+        .unwrap_or_default();
     let profile = std::env::var_os("DORN_BENCH_PROFILE").is_some();
     let started = Instant::now();
     let pins = match (&old_lock, replay) {
@@ -193,6 +197,7 @@ fn lock_with(
     let mut lock = lock;
     pin_foreign_archives(&mut lock, &registries)?;
     pin_git_releases(&mut lock, &git)?;
+    no_registry_rollback(&floors, &lock)?;
     let updated = lock.to_string()?;
     if previous.as_deref() == Some(&updated) {
         return register_roots(rooted, manifest_path, &lock);
@@ -831,6 +836,26 @@ fn pinned(lock: &Lockfile, registries: &Registries) -> Result<Lockfile, Error> {
     Ok(lock)
 }
 
+/// A relock never moves a Git registry to a lower signed sequence than the old lock pinned.
+fn no_registry_rollback(
+    floors: &[dorn_lockfile::LockedRegistry],
+    new: &Lockfile,
+) -> Result<(), Error> {
+    for registry in &new.registries {
+        if let Some(locked) = floors
+            .iter()
+            .find(|locked| locked.source == registry.source && locked.sequence > registry.sequence)
+        {
+            return Err(dorn_registry::Error::Signature(format!(
+                "{} head sequence {} is older than locked sequence {}; delete dorn.lock to rebootstrap",
+                registry.source, registry.sequence, locked.sequence
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
 /// Snapshots recorded by a lock, replayed instead of the current head.
 pub(super) fn git_pins(lock: &Lockfile) -> BTreeMap<SourceId, GitSnapshot> {
     lock.registries
@@ -1156,6 +1181,28 @@ fn registries(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relock_rejects_registry_rollback() {
+        let snapshot = |sequence| dorn_lockfile::LockedRegistry {
+            source: dorn_core::SourceId::default_registry(),
+            format: dorn_lockfile::REGISTRY_FORMAT,
+            revision: "a".repeat(64),
+            sequence,
+            manifest: dorn_core::Digest::of(b"m"),
+        };
+        let lock = |sequence| Lockfile {
+            version: dorn_lockfile::FORMAT_VERSION,
+            targets: Vec::new(),
+            roots: Vec::new(),
+            registries: vec![snapshot(sequence)],
+            packages: Vec::new(),
+        };
+        let floor = |sequence| [snapshot(sequence)];
+        assert!(super::no_registry_rollback(&floor(9), &lock(9)).is_ok());
+        assert!(super::no_registry_rollback(&floor(8), &lock(9)).is_ok());
+        assert!(super::no_registry_rollback(&floor(9), &lock(8)).is_err());
+    }
+
     use super::*;
     use crate::joint_search::auto_choice;
     use dorn_resolver::ModelFeatures;
