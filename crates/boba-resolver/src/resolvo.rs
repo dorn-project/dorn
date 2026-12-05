@@ -168,15 +168,22 @@ fn select(provider: &Provider<'_>, stats: &mut ResolvoStats) -> Result<Selection
         .map(|dep| cdcl.requirement(dep))
         .collect::<Result<Vec<_>, _>>()?;
     stats.requirements += requirements.len();
-    let mut pending: Vec<_> = roots.into_iter().map(dep_key).collect();
+    let mut pending: Vec<_> = roots.iter().map(|&dep| dep.clone()).collect();
     let mut visited = BTreeSet::new();
-    while let Some(key) = pending.pop() {
-        if !visited.insert(key.clone()) {
-            continue;
-        }
+    while let Some(dep) = pending.pop() {
+        let key = dep_key(&dep);
         let name = cdcl.pool.intern_package_name(key.clone());
+        cdcl.candidates.entry(name).or_default();
         provider.catalog.with_versions(&key, |versions| {
             for summary in versions.values() {
+                if !dep.req.matches(&summary.id.version)
+                    || roots
+                        .iter()
+                        .any(|root| dep_key(root) == key && !root.req.matches(&summary.id.version))
+                    || !visited.insert(summary.id.clone())
+                {
+                    continue;
+                }
                 if !summary.features.is_empty() {
                     return Err(Error::Unimplemented("Resolvo resolution with features"));
                 }
@@ -185,7 +192,7 @@ fn select(provider: &Provider<'_>, stats: &mut ResolvoStats) -> Result<Selection
                 for dep in
                     active(&summary.dependencies, provider.target).filter(|dep| !dep.optional)
                 {
-                    pending.push(dep_key(dep));
+                    pending.push(dep.clone());
                     requirements.push(cdcl.requirement(dep)?);
                 }
                 stats.releases += 1;

@@ -427,6 +427,47 @@ fn exact_and_auto_lock_default_targets_without_a_toolchain() {
 }
 
 #[test]
+fn hybrid_ignores_out_of_range_releases() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (_, registry) = publisher(dir);
+    fs::create_dir(registry.join("index")).unwrap();
+    let digest = boba_core::Digest::of(b"offline archive");
+    for (req, versions) in [
+        ("^1", vec!["1.0.0", "2.0.0", "3.0.0"]),
+        ("=1", vec!["1.0.0", "2.0.0", "3.0.0"]),
+    ] {
+        let target = boba_core::Target::host();
+        fs::write(
+            dir.join("boba.toml"),
+            format!(
+                "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n\
+                 [dependencies]\na = {{ version = '{req}', registry = 'local' }}\n\
+                 [registries.local]\nurl = 'registry'\n"
+            ),
+        )
+        .unwrap();
+        let mut index = String::new();
+        for version in versions {
+            use std::fmt::Write;
+            writeln!(
+                index,
+                "[[version]]\nversion = '{version}'\nchecksum = '{digest}'\narchive = 'lib.tar'"
+            )
+            .unwrap();
+            match version {
+                "2.0.0" => index.push_str("[version.features]\nextra = []\n"),
+                "3.0.0" => index.push_str("[[version.dependency]]\nname = 'omitted'\nreq = '*'\n"),
+                _ => {}
+            }
+        }
+        fs::write(registry.join("index/a.toml"), index).unwrap();
+        let output = success(boba(dir, &["--offline", "lock", "--solver", "hybrid"]));
+        assert!(output.contains("solver: hybrid ("), "{output}");
+    }
+}
+
+#[test]
 fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

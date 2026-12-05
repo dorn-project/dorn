@@ -115,13 +115,39 @@ pub fn search(
             .get(&p.source)
             .ok_or("missing hybrid registry")?
             .versions(&p.name)?;
-        for s in &versions {
+        releases.insert(
+            p.name.clone(),
+            versions
+                .into_iter()
+                .map(|s| (s.id.version.clone(), s))
+                .collect(),
+        );
+    }
+    let mut pending: Vec<_> = root.dependencies.iter().collect();
+    let mut reachable = BTreeSet::new();
+    while let Some(dep) = pending.pop() {
+        if Instant::now() >= deadline {
+            return if deterministic {
+                Err("hybrid safety deadline exceeded".into())
+            } else {
+                finish(lock, incumbent)
+            };
+        }
+        for s in releases[&dep.name].values() {
+            if !dep.req.matches(&s.id.version)
+                || root.dependencies.iter().any(|root_dep| {
+                    root_dep.name == dep.name && !root_dep.req.matches(&s.id.version)
+                })
+                || !reachable.insert(s.id.clone())
+            {
+                continue;
+            }
             if !s.features.is_empty() {
                 return Err("hybrid requires feature-free releases".into());
             }
             for dep in &s.dependencies {
                 if sources.get(&dep.name) != Some(&&dep.source)
-                    || dep.source != p.source
+                    || dep.source != s.id.source
                     || unsupported(dep)
                 {
                     return Err(
@@ -131,24 +157,18 @@ pub fn search(
                 parents
                     .entry(dep.name.clone())
                     .or_default()
-                    .insert(p.name.clone());
+                    .insert(s.id.name.clone());
                 neighbors
-                    .entry(p.name.clone())
+                    .entry(s.id.name.clone())
                     .or_default()
                     .insert(dep.name.clone());
                 neighbors
                     .entry(dep.name.clone())
                     .or_default()
-                    .insert(p.name.clone());
+                    .insert(s.id.name.clone());
+                pending.push(dep);
             }
         }
-        releases.insert(
-            p.name.clone(),
-            versions
-                .into_iter()
-                .map(|s| (s.id.version.clone(), s))
-                .collect(),
-        );
     }
 
     let models: BTreeMap<_, _> = releases
@@ -230,7 +250,8 @@ pub fn search(
                 break 'search;
             }
             rounds += 1;
-            let (request, registry) = project(root, &releases, &parents, &incumbent, &free)?;
+            let (request, registry) =
+                project(root, &releases, &parents, &incumbent, &free, &reachable)?;
             let entries: BTreeMap<_, _> = free
                 .iter()
                 .flat_map(|name| releases[name].values())
@@ -328,6 +349,7 @@ fn project(
     parents: &BTreeMap<PackageName, BTreeSet<PackageName>>,
     incumbent: &Choices,
     free: &BTreeSet<PackageName>,
+    reachable: &BTreeSet<PackageId>,
 ) -> Result<(ResolveRequest, MemoryRegistry), Box<dyn Error>> {
     let mut registry = MemoryRegistry::new("LNS neighborhood");
     let mut subroot = root.clone();
@@ -361,8 +383,11 @@ fn project(
         }
         for s in releases[name].values() {
             let mut s = s.clone();
-            let mut feasible = true;
+            let mut feasible = reachable.contains(&s.id);
             s.dependencies.retain(|dep| {
+                if !feasible {
+                    return false;
+                }
                 if free.contains(&dep.name) {
                     true
                 } else {
@@ -599,7 +624,20 @@ mod tests {
             (c, (v1.clone(), BTreeMap::new())),
         ]);
         let parents = BTreeMap::from([(b.clone(), BTreeSet::from([a]))]);
-        let (empty, _) = project(&root, &releases, &parents, &incumbent, &BTreeSet::new()).unwrap();
+        let reachable = releases
+            .values()
+            .flat_map(BTreeMap::values)
+            .map(|s| s.id.clone())
+            .collect();
+        let (empty, _) = project(
+            &root,
+            &releases,
+            &parents,
+            &incumbent,
+            &BTreeSet::new(),
+            &reachable,
+        )
+        .unwrap();
         assert!(empty.roots[0].dependencies.is_empty());
 
         let (request, registry) = project(
@@ -608,6 +646,7 @@ mod tests {
             &parents,
             &incumbent,
             &BTreeSet::from([b.clone()]),
+            &reachable,
         )
         .unwrap();
         use boba_registry::Registry;
