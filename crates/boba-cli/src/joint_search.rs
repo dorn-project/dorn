@@ -99,12 +99,13 @@ fn exact_estimate(features: &ModelFeatures) -> f64 {
     let spread = f64::from(features.cost_spread);
     let coefficient =
         0.10 * (density.max(0.25) / 0.5).sqrt() * (0.6 + 0.4 * spread / (8.0 + spread));
-    setup
-        + features
-            .component_variables
-            .iter()
-            .map(|&variables| coefficient * (variables as f64 / 2000.0).powf(1.5))
-            .sum::<f64>()
+    let component_work = features
+        .component_variables
+        .iter()
+        .map(|&variables| coefficient * (variables as f64 / 2000.0).powf(1.5))
+        .sum::<f64>();
+    let row_work = 14e-6 * (features.variables as f64 + features.edges as f64);
+    setup + component_work.min(row_work)
 }
 
 fn binding_density(features: &ModelFeatures) -> f64 {

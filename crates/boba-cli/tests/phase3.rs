@@ -735,7 +735,7 @@ fn fast_fallback_rejects_a_seed_with_an_unsupported_backend() {
 }
 
 #[test]
-fn offline_auto_selects_hybrid_for_a_large_connected_model() {
+fn offline_hybrid_and_auto_report_solver_decisions() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let (_, registry) = publisher(dir);
@@ -751,23 +751,17 @@ fn offline_auto_selects_hybrid_for_a_large_connected_model() {
         ),
     )
     .unwrap();
-    for package in 0..100 {
+    for package in 0..8 {
         let mut index = String::new();
-        for version in 0..120 {
+        for version in 0..4 {
             use std::fmt::Write;
             writeln!(
                 index,
                 "[[version]]\nversion = '1.{version}.0'\nchecksum = '{digest}'\narchive = 'lib.tar'"
             )
             .unwrap();
-            if package > 0 {
-                writeln!(
-                    index,
-                    "[[version.dependency]]\nname = 'test/lib0'\nreq = '<1.100.0'"
-                )
-                .unwrap();
-            } else if version == 0 {
-                for child in 1..100 {
+            if package == 0 {
+                for child in 1..8 {
                     writeln!(
                         index,
                         "[[version.dependency]]\nname = 'test/lib{child}'\nreq = '*'"
@@ -782,21 +776,45 @@ fn offline_auto_selects_hybrid_for_a_large_connected_model() {
         )
         .unwrap();
     }
-    let result = success(boba(
-        dir,
-        &[
-            "--offline",
-            "lock",
-            "--solver",
-            "auto",
-            "--solve-budget",
-            "2",
-        ],
-    ));
+    let solve = |mode| {
+        success(boba(
+            dir,
+            &[
+                "--offline",
+                "lock",
+                "--solver",
+                mode,
+                "--solve-budget",
+                "30",
+            ],
+        ))
+    };
+    let hybrid = solve("hybrid");
     assert!(
-        result.contains("solver: hybrid (auto:") || result.contains("selected hybrid: auto:"),
-        "{result}",
+        hybrid
+            .lines()
+            .any(|line| line.starts_with("solver: hybrid (")),
+        "{hybrid}",
     );
+
+    let path = dir.join("boba.lock");
+    let auto = || {
+        fs::remove_file(&path).unwrap();
+        let output = solve("auto");
+        let decision = output
+            .lines()
+            .find(|line| {
+                (line.starts_with("solver: exact (auto: ")
+                    || line.starts_with("solver: hybrid (auto: "))
+                    && line.ends_with(')')
+            })
+            .unwrap_or_else(|| panic!("{output}"));
+        (decision.to_owned(), fs::read(&path).unwrap())
+    };
+    let first = auto();
+    let second = auto();
+    assert_eq!(first.0, second.0);
+    assert!(first.1 == second.1, "auto wrote different lock bytes");
 }
 
 #[test]

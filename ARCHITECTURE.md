@@ -278,8 +278,11 @@ dependency edge count, compile-cost spread, and connected component sizes.
 The solve term uses the density of edges that exclude at least one release
 from a target with multiple live releases; the setup term still counts all
 edges. Live releases and components use the exact solver's required-domain
-reduction. The size and density terms are calibrated on the Linux gap
-benchmarks, with leave-one-family-out validation.
+reduction. The solve term is also capped by a linear estimate based on
+live releases plus dependency edges, a proxy for the number of rows in the
+root LP. Both initial routing and post-blocker refinement use this cap
+as an empirical estimate, not a runtime guarantee. The terms are calibrated
+on the Linux gap benchmarks with leave-one-family-out validation.
 Within 60% of the requested budget it uses exact per independent component;
 otherwise it chooses hybrid with miss-cost blocker neighborhoods. With a
 Resolvo seed and a complete single-target model, hybrid auto first spends up

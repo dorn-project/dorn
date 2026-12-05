@@ -945,7 +945,7 @@ mod tests {
         let mut features = ModelFeatures {
             candidates: 32_000,
             variables: 16_000,
-            edges: 32_000,
+            edges: 120_000,
             binding_edges: 32_000,
             cost_spread: 40,
             component_variables: vec![16_000],
@@ -965,7 +965,7 @@ mod tests {
         let mut features = ModelFeatures {
             candidates: 32_000,
             variables: 16_000,
-            edges: 32_000,
+            edges: 120_000,
             binding_edges: 32_000,
             cost_spread: 40,
             component_variables: vec![16_000],
@@ -974,5 +974,21 @@ mod tests {
         assert!(!auto_choice(&features, 5).0);
         features.binding_edges = 0;
         assert!(auto_choice(&features, 5).0);
+    }
+
+    #[test]
+    fn auto_limits_large_component_estimates_by_reduced_row_work() {
+        let mut features = ModelFeatures {
+            candidates: 60_000,
+            variables: 30_000,
+            edges: 90_000,
+            binding_edges: 60_000,
+            cost_spread: 40,
+            component_variables: vec![30_000],
+            path_transitions: None,
+        };
+        assert!(auto_choice(&features, 5).0);
+        features.edges += 20_000;
+        assert!(!auto_choice(&features, 5).0);
     }
 }
