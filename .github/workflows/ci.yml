@@ -92,7 +92,7 @@ jobs:
           git checkout --detach FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p boba-cli --test e2e -- --ignored
+      - run: cargo test -p dorn-cli --test e2e -- --ignored
 
   msrv:
     runs-on: ubuntu-latest

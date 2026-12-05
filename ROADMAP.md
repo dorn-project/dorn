@@ -1,4 +1,4 @@
-# Boba roadmap
+# Dorn roadmap
 
 ## Remaining implementation tasks
 
@@ -16,7 +16,7 @@ planning, remote execution, and IDE work is tracked in the unchecked rows below.
 ## Parallel assignment
 
 **Ready** means only F0/F1 is required. **Any** means assignment to any agent OS,
-not that native verification is optional. Crate names omit the `boba-` prefix.
+not that native verification is optional. Crate names omit the `dorn-` prefix.
 Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](AGENTS.md).
 
 ### Phase 1 — Local end-to-end
@@ -39,7 +39,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **B2** Meson | build | F1 | Any | Staged setup, compile, and install; pinned inih consumer verified natively on macOS arm64. macOS x86-64 and Windows validation pending. |
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
-| [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v1 parsing and target tests plus the pinned LZ4 source fixture. |
+| [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v2 parsing and target tests plus the pinned LZ4 source fixture. |
 | [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; see N6 for isolation. |
 | [x] **N3** ELF compile driver | build | N2, I7 | Ubuntu | Verified PIC, shared C/C++ recipes, SONAMEs, origin-relative RUNPATH, and a relocated installed consumer on Ubuntu x86-64 with GCC 11 and Clang 14. Linux ARM64, macOS, and Windows unverified. |
 | [x] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang architecture, SDK and deployment flags for compile and link; shared LZ4 and its installed consumer verified on macOS arm64. |
@@ -66,7 +66,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **G2** Sparse HTTP | registry | F1 | Any | HTTPS index v1 with ETag revalidation, offline cache, and verified archive streaming. |
 | [x] **G3** Registry trust | registry, cli | G2, C2 | Any | Manifest-pinned Ed25519 index signatures and overlapping rotation keys. |
 | [x] **G4** Foreign version mapping | registry | F1 | Any | Helpers for vcpkg SemVer plus numeric port-version and Conan recipe revision sources. |
-| [x] **G5** Conan adapter | registry, migrate | G4 | Any | `ForeignRegistry` + `ConanCenter` map static recipes to digest-verified summaries; reviewed overlays replace patched or imperative versions. Manifest `protocol = "conan"` aliases take `index`/`overlay`; `boba lock` pins selected archive BLAKE3 digests. Limitation: Conan `#rrev` not derived (archive digest pinned). Verified on Linux x86-64 only; Windows x86-64/ARM64, macOS x86-64/ARM64 and Linux ARM64 unverified. |
+| [x] **G5** Conan adapter | registry, migrate | G4 | Any | `ForeignRegistry` + `ConanCenter` map static recipes to digest-verified summaries; reviewed overlays replace patched or imperative versions. Manifest `protocol = "conan"` aliases take `index`/`overlay`; `dorn lock` pins selected archive BLAKE3 digests. Limitation: Conan `#rrev` not derived (archive digest pinned). Verified on Linux x86-64 only; Windows x86-64/ARM64, macOS x86-64/ARM64 and Linux ARM64 unverified. |
 | [x] **G6** vcpkg adapter | registry, migrate | G4 | Any | `ForeignRegistry` + `VcpkgFilesystem` map static filesystem-registry ports (newest port revision per version, locked as `+port.N`; older revisions not selectable); reviewed overlays cover imperative ports. Manifest `protocol = "vcpkg"` aliases take `index`/`overlay`; offline tests cover overlays and staging literal vcpkg copyright files. Limitation: Git-tree registries unsupported. Verified on Linux x86-64 only; Windows x86-64/ARM64, macOS x86-64/ARM64 and Linux ARM64 unverified. |
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
@@ -88,7 +88,7 @@ BatSat prototype did not improve on guided LNS or prove an optimum and was dropp
 The dominance presolve prototype was dropped after reducing neighborhood
 size without a repeatable time, memory, or equal-budget objective gain.
 
-Production `boba lock` and first-time `boba install` use one adaptive
+Production `dorn lock` and first-time `dorn install` use one adaptive
 engine without solver or budget flags. It estimates cost from model structure
 and can solve independent components separately. PubGrub is an internal
 fallback. Clingo remains the reference oracle.
@@ -139,4 +139,4 @@ A floating-point primal objective alone is not a proof of optimality.
 | [x] **S1** SBOM | cli, lockfile | G3, C4 | Any | Deterministic target-specific CycloneDX 1.5 with locked provenance. |
 | [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, atomic index append, and optional signatures. HTTP publishing is deferred. |
 | [x] **G8** Static migration | migrate, cli | G4 | Any | Import Conan and vcpkg metadata into native manifests and reviewed local registry entries; no foreign runtime. |
-| [x] **E1** IDE output | build, cli | C3, X1 | Any | Per-target compile commands, consumer flags (target, sysroot, system headers) and CMake toolchain/presets. Host installs keep `.boba/prefix`; non-host installs and consumer settings use `.boba/targets/<triple>/prefix`. x86-64 → AArch64 consumer preset verified on Linux with both targets installed. Windows and macOS unverified; Meson/Autotools command export deferred. |
+| [x] **E1** IDE output | build, cli | C3, X1 | Any | Per-target compile commands, consumer flags (target, sysroot, system headers) and CMake toolchain/presets. Host installs keep `.dorn/prefix`; non-host installs and consumer settings use `.dorn/targets/<triple>/prefix`. x86-64 → AArch64 consumer preset verified on Linux with both targets installed. Windows and macOS unverified; Meson/Autotools command export deferred. |

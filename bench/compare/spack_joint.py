@@ -117,8 +117,8 @@ def trials(command, work, size, bounded, seed, repeat, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tools", type=Path, default=Path.home() / "boba-compare-tools")
-    parser.add_argument("--scratch", type=Path, default=Path.home() / "boba-compare-runs")
+    parser.add_argument("--tools", type=Path, default=Path.home() / "dorn-compare-tools")
+    parser.add_argument("--scratch", type=Path, default=Path.home() / "dorn-compare-runs")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--sizes", nargs="+", choices=universe.SIZES | universe.SCALING_SIZES,

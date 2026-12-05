@@ -28,7 +28,7 @@ PINS = tomllib.loads((HERE / "versions.toml").read_text(encoding="utf-8"))
 SYSTEM = platform.system().lower()
 ARCH = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
 TARGETS = {"linux": "linux-gnu", "darwin": "macos", "windows": "windows-msvc"}
-TOOLS = ("boba", "conan", "vcpkg", "spack")
+TOOLS = ("dorn", "conan", "vcpkg", "spack")
 TIMEOUT = 1800
 
 
@@ -121,8 +121,8 @@ class Session:
             raise failure
         return (stdout, sample) if measured else stdout
 
-    def boba(self, *args):
-        return ["--cache-dir", self.work / "boba-cache", "--offline", *args]
+    def dorn(self, *args):
+        return ["--cache-dir", self.work / "dorn-cache", "--offline", *args]
 
     def vcpkg(self, *args, install=None):
         return ["install", f"--triplet={triplet()}",
@@ -173,12 +173,12 @@ def command_for(tool, tools_dir):
     windows = SYSTEM == "windows"
     python = tools_dir / "venv" / ("Scripts/python.exe" if windows else "bin/python")
     defaults = {
-        "boba": [REPO / "target/release" / ("boba.exe" if windows else "boba")],
+        "dorn": [REPO / "target/release" / ("dorn.exe" if windows else "dorn")],
         "vcpkg": [tools_dir / "vcpkg" / ("vcpkg.exe" if windows else "vcpkg")],
         "conan": [tools_dir / "venv" / ("Scripts/conan.exe" if windows else "bin/conan")],
         "spack": [python, tools_dir / "spack/bin/spack"],
     }
-    override = os.environ.get("BOBA_COMPARE_" + tool.upper())
+    override = os.environ.get("DORN_COMPARE_" + tool.upper())
     command = [override] if override else list(map(str, defaults[tool]))
     if not Path(command[0]).is_file():
         installed = shutil.which(override or tool)
@@ -191,9 +191,9 @@ def command_for(tool, tools_dir):
 
 
 def normalize(tool, text, model, work):
-    if tool == "boba":
+    if tool == "dorn":
         entries = [(item["name"], item["version"])
-                   for item in tomllib.loads((work / "boba.lock").read_text())["package"]]
+                   for item in tomllib.loads((work / "dorn.lock").read_text())["package"]]
     elif tool == "conan":
         entries = []
         for item in json.loads(text)["graph"]["nodes"].values():
@@ -244,9 +244,9 @@ def conan_python(executable):
 def resolve(session, model, repeat):
     tool, work = session.tool, session.work
     universe.save(work / "universe.json", model)
-    if tool == "boba":
-        universe.boba(work, model, f"{ARCH}-{TARGETS[SYSTEM]}")
-        args = session.boba("lock")
+    if tool == "dorn":
+        universe.dorn(work, model, f"{ARCH}-{TARGETS[SYSTEM]}")
+        args = session.dorn("lock")
     elif tool == "conan":
         universe.conan(work, model)
         session.conan_profile()
@@ -260,7 +260,7 @@ def resolve(session, model, repeat):
         universe.spack(work, model)
         session.spack_config(repo=work / "repo")
         args = ["--no-env", "spec", "--json", universe.ROOT]
-    # Initialize tool/metadata state, but discard Boba's reusable solution.
+    # Initialize tool/metadata state, but discard Dorn's reusable solution.
     def rejection(error):
         return tool == "conan" and model["bounded"] and "Version conflict" in str(error)
 
@@ -271,7 +271,7 @@ def resolve(session, model, repeat):
             raise
     samples = []
     for i in range(repeat):
-        (work / "boba.lock").unlink(missing_ok=True)
+        (work / "dorn.lock").unlink(missing_ok=True)
         try:
             text, sample = session.call(args, measured=True)
         except Failed as error:
@@ -357,8 +357,8 @@ def main():
                         default=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
     parser.add_argument("--tools", nargs="+", choices=TOOLS, default=list(TOOLS))
     parser.add_argument("--sizes", nargs="+", choices=universe.SIZES, default=list(universe.SIZES))
-    parser.add_argument("--tools-dir", type=Path, default=Path.home() / "boba-compare-tools")
-    parser.add_argument("--scratch", type=Path, default=Path.home() / "boba-compare-runs")
+    parser.add_argument("--tools-dir", type=Path, default=Path.home() / "dorn-compare-tools")
+    parser.add_argument("--scratch", type=Path, default=Path.home() / "dorn-compare-runs")
     parser.add_argument("--results", type=Path, default=HERE / "results")
     args = parser.parse_args()
     if min(args.repeat, args.jobs) < 1:
@@ -406,7 +406,7 @@ def main():
                           "pins": PINS, "actual_tools": system_tools, "repeat": args.repeat, "jobs": args.jobs,
                           "entries": entries}
     universe.save(json_path, record)
-    lines = [f"# Boba comparative baseline — {host} {ARCH} ({date.today()})",
+    lines = [f"# Dorn comparative baseline — {host} {ARCH} ({date.today()})",
              "Values are median [min, max]. Numbers are not directly comparable where phases differ."]
     for name in ("resolve", "build"):
         if name in record:

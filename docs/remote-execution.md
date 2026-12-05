@@ -6,21 +6,21 @@ implemented yet.
 
 ## Scope and relationship to existing contracts
 
-Boba orchestrates existing build systems (`cmake`, `meson`, `autotools`, and
+Dorn orchestrates existing build systems (`cmake`, `meson`, `autotools`, and
 `recipe`); it is not a distributed action-graph build system
-([ARCHITECTURE.md](../ARCHITECTURE.md), Section 1–2). Remote execution in Boba
+([ARCHITECTURE.md](../ARCHITECTURE.md), Section 1–2). Remote execution in Dorn
 dispatches whole package `BuildUnit`s (source staging, configure, build, staged
 install, and artifact capture) rather than individual compiler invocations.
 
 This specification builds directly on existing contracts:
 
-- `boba-cas`: BLAKE3 `Digest` content-addressed storage (`objects/<2>/<62>`)
+- `dorn-cas`: BLAKE3 `Digest` content-addressed storage (`objects/<2>/<62>`)
   and `LocalCas::put_reader_expect` verification.
-- `boba-abi`: `abi-v1` canonical ABI fingerprints.
-- `boba-cache`: `buildkey-v2` dependency-aware build keys, `ArtifactManifest`
+- `dorn-abi`: `abi-v1` canonical ABI fingerprints.
+- `dorn-cache`: `buildkey-v3` dependency-aware build keys, `ArtifactManifest`
   schema 3 (`non_hermetic`, `relocation_prefixes`, sorted `ArtifactFile` list),
   and K2 `RemoteBinaryCache` pinned-key Ed25519 signing.
-- `boba-build`: `BuildUnit` execution, Linux `bubblewrap` sandboxing (N6), and
+- `dorn-build`: `BuildUnit` execution, Linux `bubblewrap` sandboxing (N6), and
   X1 Linux cross-compilation.
 
 ---
@@ -41,8 +41,8 @@ This specification builds directly on existing contracts:
 
 | Actor | Trust assumption |
 | --- | --- |
-| **Client (orchestrator)** | Trusted locally. Holds `boba.lock`, verified source digests, pinned registry keys, pinned cache/builder keys, and `LocalCas`. |
-| **Upstream build code** | **Untrusted.** Even when archive BLAKE3 digests match `boba.lock`, CMake/Meson/Autotools scripts and `boba-recipe` argv steps execute arbitrary code that may attempt network exfiltration, host reads, cross-job contamination, or nondeterminism. |
+| **Client (orchestrator)** | Trusted locally. Holds `dorn.lock`, verified source digests, pinned registry keys, pinned cache/builder keys, and `LocalCas`. |
+| **Upstream build code** | **Untrusted.** Even when archive BLAKE3 digests match `dorn.lock`, CMake/Meson/Autotools scripts and `dorn-recipe` argv steps execute arbitrary code that may attempt network exfiltration, host reads, cross-job contamination, or nondeterminism. |
 | **Remote worker / scheduler** | **Untrusted for integrity** unless its result attestation is signed by a client-pinned builder key. **Untrusted for confidentiality** of client-local secrets (never send credentials or signing seeds to workers). |
 | **Network and remote cache** | **Untrusted.** HTTPS is required for transport, but all integrity and authenticity checks rely on BLAKE3 digests and Ed25519 signatures, never transport security alone. |
 
@@ -56,18 +56,18 @@ This specification builds directly on existing contracts:
 | Cross-job contamination on reused workers | Ephemeral per-unit sandboxes with read-only input mounts and clean scratch directories torn down after each unit. |
 | Exfiltration or SSRF by upstream build scripts | Default-deny network isolation during execution (no outbound internet, loopback, or cloud metadata access). |
 | Resource exhaustion (fork bombs, disk/CPU/wall-clock DoS) | Worker-enforced CPU, memory, PID, disk, and timeout quotas; client-enforced artifact and log size limits. |
-| Replay / rollback of old signed outputs | Same limitation as G3 and K2: Ed25519 signatures prove authenticity and input binding, not freshness or revocation. Key rotation uses overlapping pins in `boba.toml`. |
+| Replay / rollback of old signed outputs | Same limitation as G3 and K2: Ed25519 signatures prove authenticity and input binding, not freshness or revocation. Key rotation uses overlapping pins in `dorn.toml`. |
 
 ---
 
 ## 2. Worker input declaration and content addressing
 
-### Why `abi-v1` and `buildkey-v2` are insufficient
+### Why `abi-v1` and `buildkey-v3` are insufficient
 
-`BuildKey::compute` (`buildkey-v2`) hashes `package`, `source_checksum`,
+`BuildKey::compute` (`buildkey-v3`) hashes `package`, `source_checksum`,
 `abi_fingerprint` (`abi-v1`), ordered `options`, and sorted `dependency_keys`.
 `abi-v1` records compilation target, compiler family and banner version, build
-profile, flags, C++ standard/stdlib, and C runtime (plus `boba.msvc-toolset` or
+profile, flags, C++ standard/stdlib, and C runtime (plus `dorn.msvc-toolset` or
 Apple SDK path/version in options). It does **not** pin:
 
 - the exact compiler binary tree and its internal headers/libraries,
@@ -84,7 +84,7 @@ different bytes if their patch-level headers, sysroots, or CMake versions differ
 
 Every remote build request must reference a canonical, content-addressed
 `WorkerEnv` descriptor hashed with BLAKE3 (`worker_env_digest`). Following
-`abi-v1` and `buildkey-v2` conventions (ADR-2, ADR-3), the descriptor is encoded
+`abi-v1` and `buildkey-v3` conventions (ADR-2, ADR-3), the descriptor is encoded
 as canonical line-oriented UTF-8 text beginning with `worker-env-v1\n`, with
 fixed field order, `escape_default()` values, and sorted collections (never
 serde or `Debug`):
@@ -111,22 +111,22 @@ serde or `Debug`):
    clients know the worker must pre-provision them and image provenance is part
    of worker trust.
 
-### Relationship to `buildkey-v2`
+### Relationship to `buildkey-v3`
 
-`buildkey-v2` remains unchanged for local builds. Remote execution defines an
+`buildkey-v3` remains unchanged for local builds. Remote execution defines an
 **execution key**:
 
 ```text
 exec-key-v1 = BLAKE3(
     "exec-key-v1\n"
-    "build-key=" <buildkey-v2> "\n"
+    "build-key=" <buildkey-v3> "\n"
     "worker-env=" <worker-env-v1-digest> "\n"
     "backend-rev=" <backend-revision> "\n"
 )
 ```
 
-Whether `worker_env_digest` stays separate from `buildkey-v2` (allowing verified
-remote builds to populate the K2 `buildkey-v2` cache) or triggers a `buildkey-v3`
+Whether `worker_env_digest` stays separate from `buildkey-v3` (allowing verified
+remote builds to populate the K2 `buildkey-v3` cache) or triggers a `buildkey-v4`
 bump is an open owner decision (Section 7, Q1).
 
 ---
@@ -140,11 +140,11 @@ bump is an open owner decision (Section 7, Q1).
    dependency artifacts are pre-staged from CAS before the sandbox starts.
 2. **Read-only inputs, ephemeral outputs:** Mount source tree, private
    dependency prefixes, toolchain, sysroot, and host tools read-only. Grant write
-   access only to per-unit ephemeral `BOBA_BUILD_DIR`, `BOBA_INSTALL_DIR`, and
-   scratch `TMPDIR`/`TMP`/`TEMP` (inside `BOBA_BUILD_DIR`).
+   access only to per-unit ephemeral `DORN_BUILD_DIR`, `DORN_INSTALL_DIR`, and
+   scratch `TMPDIR`/`TMP`/`TEMP` (inside `DORN_BUILD_DIR`).
 3. **Canonical virtual paths and clean environment:** Clear host environment
-   variables and mount inputs at fixed canonical paths (e.g. `/boba/src`,
-   `/boba/deps/<n>`, `/boba/build`, `/boba/install`) so host paths do not leak
+   variables and mount inputs at fixed canonical paths (e.g. `/dorn/src`,
+   `/dorn/deps/<n>`, `/dorn/build`, `/dorn/install`) so host paths do not leak
    into debug info, rpaths, or generated pkg-config/CMake files.
 4. **Process and resource limits:** Run unprivileged with PID/IPC isolation and
    hard limits on wall-clock time, CPU, memory, open files, and output size.
@@ -152,7 +152,7 @@ bump is an open owner decision (Section 7, Q1).
    to initialize or is unavailable, the worker **must fail the unit** and must
    never fall back to unsandboxed execution. There is no remote equivalent of
    `--allow-unsandboxed`.
-6. **Non-hermetic units:** Units marked `non_hermetic = true` (e.g. `boba-recipe`
+6. **Non-hermetic units:** Units marked `non_hermetic = true` (e.g. `dorn-recipe`
    with declared argv steps) are rejected by remote execution by default unless
    explicitly opted in by client policy and preserved in the attestation.
 
@@ -160,7 +160,7 @@ bump is an open owner decision (Section 7, Q1).
 
 | OS (x86-64 & ARM64) | Minimum single-tenant isolation | Multi-tenant / untrusted-code isolation | Platform notes |
 | --- | --- | --- | --- |
-| **Linux** | User, mount, net, PID, IPC, and UTS namespaces + seccomp-bpf + cgroups v2 + `--cap-drop ALL` + `PR_SET_NO_NEW_PRIVS` (extending `crates/boba-build/src/recipe/sandbox.rs` `bubblewrap`, or rootless OCI/crun). | MicroVM per unit (Firecracker, Cloud Hypervisor, or Kata Containers) with virtio-fs/CAS staging and no network device. | Full CAS-backed toolchains and sysroots (including X1 cross-compilers) are redistributable. |
+| **Linux** | User, mount, net, PID, IPC, and UTS namespaces + seccomp-bpf + cgroups v2 + `--cap-drop ALL` + `PR_SET_NO_NEW_PRIVS` (extending `crates/dorn-build/src/recipe/sandbox.rs` `bubblewrap`, or rootless OCI/crun). | MicroVM per unit (Firecracker, Cloud Hypervisor, or Kata Containers) with virtio-fs/CAS staging and no network device. | Full CAS-backed toolchains and sysroots (including X1 cross-compilers) are redistributable. |
 | **macOS** | Ephemeral `Virtualization.framework` macOS VM per build unit with read-only base OS + Xcode/SDK image, no external NIC (host-staged virtio-fs or vsock only), destroyed after each unit. | Same (VM boundary per unit). | `sandbox-exec` (Seatbelt) is deprecated and cannot isolate VFS roots or resources reliably. Apple's macOS SLA restricts virtualization to Apple hardware (max 2 VMs per host). |
 | **Windows** | Windows Process-isolated Container with Job Object quotas, HNS/firewall network block, read-only VC/SDK volume mounts, and ephemeral scratch volume. | Hyper-V–isolated Windows Container or ephemeral Windows VM per unit with no-network vSwitch. | Job Objects + AppContainer alone do not cleanly isolate registry/system state for CMake/MSVC. Canonicalize long paths (avoid 8.3 `%TEMP%` mismatches) and derive `INCLUDE`/`LIB`/`PATH` via `MsvcEnvironment`. |
 
@@ -171,25 +171,25 @@ bump is an open owner decision (Section 7, Q1).
 Result trust follows the K2 `RemoteBinaryCache` model
 ([ARCHITECTURE.md](../ARCHITECTURE.md), "Remote binary cache"): clients never
 trust keys advertised by a remote endpoint; all verification keys are pinned out
-of band in `boba.toml` as `ed25519:<base64>`, with overlapping pins for rotation.
+of band in `dorn.toml` as `ed25519:<base64>`, with overlapping pins for rotation.
 
-### Execution attestation (`boba-remote-exec-v1`)
+### Execution attestation (`dorn-remote-exec-v1`)
 
 Workers hold a dedicated Ed25519 builder signing key (separate from registry
 signing keys, and optionally separate from K2 cache-push keys). After capturing
-`BOBA_INSTALL_DIR` into an `ArtifactManifest` (schema 3), the worker produces a
+`DORN_INSTALL_DIR` into an `ArtifactManifest` (schema 3), the worker produces a
 canonical UTF-8 payload and signs it with standard Base64 Ed25519:
 
 ```text
-boba-remote-exec-v1
-build-key=<buildkey-v2>
+dorn-remote-exec-v1
+build-key=<buildkey-v3>
 worker-env=<worker-env-v1-digest>
 manifest-digest=<blake3-digest-of-artifact-manifest>
 isolation-profile=<profile-id>
 non-hermetic=<true|false>
 ```
 
-Build logs (`boba-<phase>.log`) and timing telemetry are stored as separate CAS
+Build logs (`dorn-<phase>.log`) and timing telemetry are stored as separate CAS
 blobs outside the signed `ArtifactManifest` so log differences never perturb
 artifact digests.
 
@@ -219,13 +219,13 @@ publisher (either the worker with a K2 signing key or a separate promotion servi
 after quorum verification) signs the existing K2 payload unchanged:
 
 ```text
-boba-remote-cache-v1
+dorn-remote-cache-v1
 index/<2>/<62>
 <exact-index-bytes>
 ```
 
 This keeps K2 cache consumers decoupled from whether an artifact was built
-locally (`boba cache push`) or remotely, while allowing stricter admission policy
+locally (`dorn cache push`) or remotely, while allowing stricter admission policy
 (e.g. quorum checks) before shared-cache publication.
 
 ---
@@ -240,7 +240,7 @@ locally (`boba cache push`) or remotely, while allowing stricter admission polic
 2. **CAS deduplication and GC safety:** Before dispatching a unit, the client
    checks which source and dependency CAS digests are missing from the remote CAS
    and uploads only missing blobs. Client downloads run under the shared CAS GC
-   lock so concurrent `boba cache gc` cannot sweep in-flight blobs.
+   lock so concurrent `dorn cache gc` cannot sweep in-flight blobs.
 3. **No-clobber immutability:** Remote workers and promotion services must upload
    blobs before index/signature files and use conditional writes
    (`If-None-Match: *` on HTTPS), refusing to overwrite differing manifests for
@@ -263,7 +263,7 @@ when multiple builders target the same `BuildKey`.
 
 ### Worker-side normalization
 
-- Fixed virtual mount paths (`/boba/src`, `/boba/build`, `/boba/install`).
+- Fixed virtual mount paths (`/dorn/src`, `/dorn/build`, `/dorn/install`).
 - Deterministic environment: `SOURCE_DATE_EPOCH=0`, `LC_ALL=C`, `TZ=UTC`,
   `ZERO_AR_DATE=1` (macOS), deterministic archive flags (`ar D` on GNU binutils).
 - Compiler/linker flags where supported by the toolchain:
@@ -295,12 +295,12 @@ when multiple builders target the same `BuildKey`.
 
 The following decisions are needed before implementing X2:
 
-1. **Keying model (`buildkey-v2` vs `buildkey-v3`):** Should `worker_env_digest`
+1. **Keying model (`buildkey-v3` vs `buildkey-v4`):** Should `worker_env_digest`
    remain in a separate `exec-key-v1` (so verified remote builds can populate the
-   existing `buildkey-v2` K2 cache for local builds), or be folded into a new
-   `buildkey-v3` (strictly isolating local and remote cache entries unless local
+   existing `buildkey-v3` K2 cache for local builds), or be folded into a new
+   `buildkey-v4` (strictly isolating local and remote cache entries unless local
    builds also declare a `worker-env-v1`)?
-2. **Worker protocol:** Should Boba define a minimal Boba-native HTTPS + CAS
+2. **Worker protocol:** Should Dorn define a minimal Dorn-native HTTPS + CAS
    worker protocol (matching K2's dependency-light HTTP model), or adopt Bazel's
    Remote Execution API (REAPI v2 over gRPC/protobuf)?
 3. **Platform rollout and proprietary SDKs:** Should X2 start Linux-only

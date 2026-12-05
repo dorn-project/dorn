@@ -1,0 +1,20 @@
+[package]
+name = "dorn-resolver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dorn-core.workspace = true
+dorn-abi.workspace = true
+dorn-registry.workspace = true
+dorn-lockfile.workspace = true
+thiserror.workspace = true
+pubgrub.workspace = true
+microlp.workspace = true
+resolvo.workspace = true

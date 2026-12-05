@@ -1,12 +1,12 @@
-# Working on Boba
+# Working on Dorn
 
 ## Layout and checks
 
-- `crates/boba-*`: one subsystem per crate. CLI commands live under
-  `crates/boba-cli/src/commands/`; CLI and cross-crate integration tests are under
-  `crates/boba-cli/tests/`. Unit tests live with their code.
-- Criterion benchmarks live in `crates/boba-cas/benches/cas.rs` and
-  `crates/boba-build/benches/graph.rs`.
+- `crates/dorn-*`: one subsystem per crate. CLI commands live under
+  `crates/dorn-cli/src/commands/`; CLI and cross-crate integration tests are under
+  `crates/dorn-cli/tests/`. Unit tests live with their code.
+- Criterion benchmarks live in `crates/dorn-cas/benches/cas.rs` and
+  `crates/dorn-build/benches/graph.rs`.
 - [ARCHITECTURE.md](ARCHITECTURE.md) owns contracts and accepted decisions.
   [ROADMAP.md](ROADMAP.md) owns work items and prerequisites. CI lives in
   `.github/workflows/ci.yml`.
@@ -28,20 +28,20 @@ The no-run benchmark command compiles targets; the last command measures them.
 Run the same Cargo commands on Ubuntu, Windows, and macOS with native toolchains.
 Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
 To run the networked zlib build/cache fixture, use
-`cargo test -p boba-cli --test e2e -- --ignored` with curl, CMake and a native C compiler.
+`cargo test -p dorn-cli --test e2e -- --ignored` with curl, CMake and a native C compiler.
 
 ## Crate ownership
 
 | Crates | Own |
 | --- | --- |
-| `boba-core` | Identities, targets, cfg, digests |
-| `boba-manifest`, `boba-lockfile`, `boba-recipe` | Project inputs, resolved graphs, and declarative recipe inputs, respectively |
-| `boba-registry`, `boba-resolver`, `boba-planner` | Source adapters, version selection, and build/fetch planning, respectively |
-| `boba-migrate` | Static Conan/vcpkg imports and upstream checksum verification; never execute foreign recipes |
-| `boba-toolchain`, `boba-abi` | Toolchain discovery and ABI derivation; ABI encoding and compatibility, respectively |
-| `boba-build`, `boba-install` | Source staging and build execution; user-prefix materialization, respectively |
-| `boba-cache`, `boba-cas` | Build keys, artifact capture and indexes; immutable blob storage, respectively |
-| `boba-cli` | Dispatch, lock/fetch/build/install orchestration, and reporting |
+| `dorn-core` | Identities, targets, cfg, digests |
+| `dorn-manifest`, `dorn-lockfile`, `dorn-recipe` | Project inputs, resolved graphs, and declarative recipe inputs, respectively |
+| `dorn-registry`, `dorn-resolver`, `dorn-planner` | Source adapters, version selection, and build/fetch planning, respectively |
+| `dorn-migrate` | Static Conan/vcpkg imports and upstream checksum verification; never execute foreign recipes |
+| `dorn-toolchain`, `dorn-abi` | Toolchain discovery and ABI derivation; ABI encoding and compatibility, respectively |
+| `dorn-build`, `dorn-install` | Source staging and build execution; user-prefix materialization, respectively |
+| `dorn-cache`, `dorn-cas` | Build keys, artifact capture and indexes; immutable blob storage, respectively |
+| `dorn-cli` | Dispatch, lock/fetch/build/install orchestration, and reporting |
 
 ## Parallel ownership
 
@@ -51,9 +51,9 @@ To run the networked zlib build/cache fixture, use
 2. Check callers and the direct dependency DAG before editing. Keep policy in its owning
    crate and wire public contracts at the CLI boundary. Coordinate interface changes with
    dependent-crate owners before editing.
-3. Update ARCHITECTURE.md for public `boba-core` type changes and encoding changes.
+3. Update ARCHITECTURE.md for public `dorn-core` type changes and encoding changes.
    Changing an encoding requires bumping its version and updating compatibility tests
-   and examples: ABI `abi-v1`, build key `buildkey-v2`, lockfile v3, recipe v1,
+   and examples: ABI `abi-v1`, build key `buildkey-v3`, lockfile v3, recipe v2,
    artifact manifest v3, registry index v1.
 4. Mark the ROADMAP checkbox only after the behavior and checks are complete; record
    unverified platforms explicitly. Split unrelated work rather than absorbing its scope.
@@ -81,8 +81,8 @@ To run the networked zlib build/cache fixture, use
   digest failures when changing resolver or registry behavior.
 - Test sparse HTTP behavior with a loopback listener. Recipe steps use bubblewrap on
   Linux; require explicit opt-in if unavailable. Never fall back after a sandbox failure.
-  Keep the CLI command list in ARCHITECTURE.md aligned with `boba --help`.
-- Keep CAS publication and removal in `boba-cas`. CLI operations that use or publish
+  Keep the CLI command list in ARCHITECTURE.md aligned with `dorn --help`.
+- Keep CAS publication and removal in `dorn-cas`. CLI operations that use or publish
   cache references must hold the shared CAS GC lock; the collector holds it exclusively.
 - Keep joint resolution and planning orchestration in the CLI; planners accept
   candidate locks and do not depend on the resolver.

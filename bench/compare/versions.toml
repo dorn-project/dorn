@@ -22,7 +22,7 @@ commit = "2bfcc69fa870d3c6919be87593f22647981b648a"
 commit = "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
 
 [baseline]
-boba_commit = "2a27764074109e8ae296362e3e4b9eb6c9203f1e8ae6cd638df226238ffff1ce"
+dorn_commit = "2a27764074109e8ae296362e3e4b9eb6c9203f1e8ae6cd638df226238ffff1ce"
 seed = 20261204
 
 [libraries.zlib]

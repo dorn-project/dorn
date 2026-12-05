@@ -45,7 +45,7 @@ def incremental(exe, fixtures, output):
     rows = []
     for family in FAMILIES:
         original = fixtures / f"{family}-4000"
-        [target] = tomllib.loads((original / "boba.toml").read_text())["package"]["targets"]
+        [target] = tomllib.loads((original / "dorn.toml").read_text())["package"]["targets"]
         model = json.loads((original / "universe.json").read_text())
         costs = json.loads((original / "costs.json").read_text())
         source = output / f"{family}-previous"
@@ -72,7 +72,7 @@ def incremental(exe, fixtures, output):
             if len(order) < changed:
                 raise ValueError(f"not enough direct dependencies for {family}")
             edited = dict(model, roots=roots)
-            universe.boba(work, edited, target)
+            universe.dorn(work, edited, target)
             (work / "costs.json").write_text(json.dumps(costs))
             (work / "previous.lock").write_text(lock)
             for repeat in range(3):

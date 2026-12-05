@@ -1,4 +1,4 @@
-recipe = 1
+recipe = 2
 
 [package]
 name = "zlib"

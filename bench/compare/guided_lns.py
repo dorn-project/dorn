@@ -49,7 +49,7 @@ def run(scratch, exe, sizes, repeat):
             model = universe.generate(size, seed, bounded)
             costs = generate_costs(model, seed, size)
             work = scratch / f"{size}-{int(bounded)}"
-            universe.boba(work, model, f"{ARCH}-{TARGETS[SYSTEM]}")
+            universe.dorn(work, model, f"{ARCH}-{TARGETS[SYSTEM]}")
             universe.save(work / "universe.json", model)
             universe.save(work / "costs.json", costs)
             sessions = {name: Session(name, [exe], work / name) for name in LNS}
@@ -69,7 +69,7 @@ def run(scratch, exe, sizes, repeat):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scratch", type=Path, default=Path.home() / "boba-compare-runs")
+    parser.add_argument("--scratch", type=Path, default=Path.home() / "dorn-compare-runs")
     parser.add_argument("--exe", type=Path, default=REPO / "target/release/examples/joint_bench")
     args = parser.parse_args()
     stamp = datetime.now(timezone.utc).strftime("guided-lns-%Y%m%dT%H%M%S%fZ")
