@@ -293,14 +293,17 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
 
 fn requirement(value: &str) -> Option<semver::VersionReq> {
     if let Some(range) = value.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        let parts = range.split_whitespace().collect::<Vec<_>>();
-        if parts.is_empty()
-            || parts
-                .iter()
-                .any(|part| !part.starts_with(['>', '<', '=', '~', '^']))
-        {
-            return None;
-        }
+        let parts = range
+            .split_whitespace()
+            .map(|part| {
+                let number = part.trim_start_matches(['>', '<', '=', '~', '^']);
+                let op = &part[..part.len() - number.len()];
+                if op.is_empty() {
+                    return None;
+                }
+                Some(format!("{op}{}", crate::numeric_semver(number)?))
+            })
+            .collect::<Option<Vec<_>>>()?;
         parts.join(", ").parse().ok()
     } else {
         let version = crate::numeric_semver(value)?;
@@ -311,6 +314,14 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_conan_range_bounds_compare_full_versions() {
+        let req = requirement("[>1.2 <2]").unwrap();
+        assert!(!req.matches(&"1.2.0".parse().unwrap()));
+        assert!(req.matches(&"1.2.1".parse().unwrap()));
+        assert!(!req.matches(&"2.0.0".parse().unwrap()));
+    }
 
     fn parse(text: &str) -> (Vec<Dependency>, Vec<String>) {
         let mut import = Import {
