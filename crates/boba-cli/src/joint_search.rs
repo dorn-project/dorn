@@ -84,6 +84,8 @@ type Choice = (Version, BTreeMap<String, String>);
 type Choices = BTreeMap<PackageName, Choice>;
 type Releases = BTreeMap<PackageName, BTreeMap<Version, PackageSummary>>;
 type Score = (u64, u64, u64);
+const EXACT_BUDGET_FRACTION: f64 = 0.6;
+const BLOCKER_UNITS_PER_MS: u64 = 800;
 
 fn exact_estimate(features: &ModelFeatures) -> f64 {
     let density = features.edges as f64 / features.candidates.max(1) as f64;
@@ -104,10 +106,10 @@ pub fn auto_choice(features: &ModelFeatures, seconds: u64) -> (bool, String) {
     let density = features.edges as f64 / features.candidates.max(1) as f64;
     let largest = features.component_variables.last().copied().unwrap_or(0);
     let estimate = exact_estimate(features);
-    let exact = estimate <= seconds as f64 * 0.6;
+    let allowance = seconds as f64 * EXACT_BUDGET_FRACTION;
+    let exact = estimate <= allowance;
     let reason = format!(
-        "auto: estimated exact {estimate:.3}s vs {:.3}s allowance; candidates={}, variables={}, edges/candidate={density:.2}, cost spread={}, components={}, largest component={largest} variables",
-        seconds as f64 * 0.6,
+        "auto: estimated exact {estimate:.3}s vs {allowance:.3}s allowance; candidates={}, variables={}, edges/candidate={density:.2}, cost spread={}, components={}, largest component={largest} variables",
         features.candidates,
         features.variables,
         features.cost_spread,
@@ -211,37 +213,31 @@ pub fn auto_hybrid(
     variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
     abi: Option<&AbiProfile>,
     budget: Budget,
-    (seed, prepared): (Lockfile, PreparedExact<'_>),
+    (seed, mut prepared): (Lockfile, PreparedExact<'_>),
     mut checkpoint: impl FnMut(&Lockfile, &[SelectedVariant]) -> Result<(), Box<dyn Error>>,
 ) -> Result<AutoHybrid, Box<dyn Error>> {
     let [root] = request.roots.as_slice() else {
         return Err("hybrid requires one root".into());
     };
-    let mut remaining = budget.seconds as f64 * 0.25;
+    let partial_budget = budget.seconds as f64 * 0.25;
+    let mut partial_remaining = partial_budget;
     let exact = ExactSolver {
         abis: abi.map_or(&[], std::slice::from_ref),
         variants: &|_, id| variants_for(id),
     };
     let started = Instant::now();
     let profile = std::env::var_os("BOBA_BENCH_PROFILE").is_some();
-    let (subset, prepared) = if prepared.features.component_variables.len() < 2 {
-        (None, Some(prepared))
-    } else {
-        (
-            exact.solve_prepared_subset(prepared, &seed, |releases, edges| {
-                let estimate = 1e-4
-                    + 8e-6 * releases as f64
-                    + 7e-6 * edges as f64
-                    + 0.23 * (releases as f64 / 2000.0).powf(1.5);
-                if estimate > remaining {
-                    return false;
-                }
-                remaining -= estimate;
-                true
-            })?,
-            None,
-        )
-    };
+    let subset = exact.solve_prepared_subset(&mut prepared, &seed, |releases, edges| {
+        let estimate = 1e-4
+            + 8e-6 * releases as f64
+            + 7e-6 * edges as f64
+            + 0.23 * (releases as f64 / 2000.0).powf(1.5);
+        if estimate > partial_remaining {
+            return false;
+        }
+        partial_remaining -= estimate;
+        true
+    })?;
     let (seed, frozen, fixed_variants) = if let Some(subset) = subset {
         if profile {
             eprintln!(
@@ -265,20 +261,29 @@ pub fn auto_hybrid(
         .started
         .checked_add(Duration::from_secs(budget.seconds))
         .ok_or("invalid optimization deadline")?;
-    let (lock, mut variants, exhausted) =
+    let remaining_estimate = exact
+        .remaining_features(&prepared)
+        .map(|features| exact_estimate(&features));
+    drop(prepared);
+    let (lock, mut variants, remaining_units) =
         search_unfrozen(root, registries, seed, variants_for, abi, budget, &frozen)?;
     variants.retain(|variant| !frozen.contains(&variant.package.key()));
     variants.extend(fixed_variants.iter().cloned());
-    if exhausted && Instant::now() < deadline {
+    let refine = remaining_units
+        .zip(remaining_estimate)
+        .is_some_and(|(units, estimate)| {
+            let allowance = refinement_allowance(units, partial_budget - partial_remaining);
+            if profile {
+                eprintln!("refinement estimate {estimate:.3}s vs {allowance:.3}s allowance");
+            }
+            estimate <= allowance
+        });
+    if refine && Instant::now() < deadline {
         checkpoint(&lock, &variants)?;
         let phase = Instant::now();
-        let refined = (|| {
-            let prepared = match prepared {
-                Some(prepared) => prepared,
-                None => exact.prepare(request, registries)?,
-            };
-            exact.refine_prepared(prepared, &lock, &frozen)
-        })();
+        let refined = exact
+            .prepare(request, registries)
+            .and_then(|prepared| exact.refine_prepared(prepared, &lock, &frozen));
         if profile {
             eprintln!(
                 "exact refinement {:.6}s ({})",
@@ -308,7 +313,7 @@ pub fn auto_hybrid(
     })
 }
 
-type SearchResult = (Lockfile, Vec<SelectedVariant>, bool);
+type SearchResult = (Lockfile, Vec<SelectedVariant>, Option<u64>);
 
 fn search_unfrozen(
     root: &ResolveRoot,
@@ -384,7 +389,7 @@ fn search_unfrozen(
             .sum::<Result<u64, _>>()?;
         if cost == lp.lower_bound && Instant::now() < deadline {
             return finish(lock, root, target, incumbent)
-                .map(|(lock, variants)| (lock, variants, false));
+                .map(|(lock, variants)| (lock, variants, None));
         }
         cost
     } else {
@@ -407,7 +412,7 @@ fn search_unfrozen(
     let mut parents = BTreeMap::<_, BTreeSet<_>>::new();
     let mut neighbors = BTreeMap::<_, BTreeSet<_>>::new();
     let finish = |lock, incumbent| {
-        finish(lock, root, target, incumbent).map(|(lock, variants)| (lock, variants, false))
+        finish(lock, root, target, incumbent).map(|(lock, variants)| (lock, variants, None))
     };
     for p in &lock.packages {
         if Instant::now() >= deadline {
@@ -567,15 +572,17 @@ fn search_unfrozen(
         } else {
             budget.seconds.saturating_mul(180_000)
         };
+    let unscaled_budget = work_left;
     if !frozen.is_empty() {
         work_left = work_left.saturating_mul(order.len() as u64) / incumbent.len().max(1) as u64;
     }
+    let search_budget = work_left;
     let root_dependencies = index_root_dependencies(root);
     if profile {
         eprintln!("neighborhood setup {:.6}s", prepare.elapsed().as_secs_f64());
         eprintln!("neighborhood work budget {work_left}");
     }
-    let mut exhausted = false;
+    let mut remaining_units = None;
     'search: loop {
         if Instant::now() >= deadline {
             if deterministic {
@@ -782,7 +789,9 @@ fn search_unfrozen(
             }
         }
         if !improved {
-            exhausted = work_left > 0;
+            if work_left > 0 {
+                remaining_units = Some(unscaled_budget - (search_budget - work_left));
+            }
             break;
         }
     }
@@ -792,11 +801,16 @@ fn search_unfrozen(
             return Err("hybrid candidate changed the reachable package set".into());
         }
     }
-    finish(lock, incumbent).map(|(lock, variants, _)| (lock, variants, exhausted))
+    finish(lock, incumbent).map(|(lock, variants, _)| (lock, variants, remaining_units))
 }
 
 fn unsupported(dep: &DependencySpec) -> bool {
     dep.optional || dep.cfg.is_some() || !dep.features.is_empty()
+}
+
+fn refinement_allowance(remaining_units: u64, partial_exact_seconds: f64) -> f64 {
+    let blocker_seconds = remaining_units as f64 / (1_000 * BLOCKER_UNITS_PER_MS) as f64;
+    (blocker_seconds - partial_exact_seconds).max(0.0) * EXACT_BUDGET_FRACTION
 }
 
 fn neighborhood_work_budget(
@@ -814,7 +828,7 @@ fn neighborhood_work_budget(
         .saturating_mul(1_000)
         .saturating_sub(setup_and_reserve_ms);
     if blocker {
-        available_ms.saturating_mul(800)
+        available_ms.saturating_mul(BLOCKER_UNITS_PER_MS)
     } else {
         available_ms
             .saturating_mul(320)
@@ -1133,6 +1147,14 @@ mod tests {
         assert_eq!(neighborhood_work_budget(5, 32_000, 1, true), 2_376_000);
         assert_eq!(neighborhood_work_budget(5, 32_000, 3_778, true), 2_225_600);
         assert_eq!(neighborhood_work_budget(5, u64::MAX, u64::MAX, true), 0);
+    }
+
+    #[test]
+    fn refinement_uses_sixty_percent_after_charging_partial_exact() {
+        let units = 4_000 * BLOCKER_UNITS_PER_MS;
+        assert!((refinement_allowance(units, 1.5) - 1.5).abs() < f64::EPSILON);
+        assert_eq!(refinement_allowance(units, 5.0), 0.0);
+        assert_eq!(refinement_allowance(0, 0.0), 0.0);
     }
 
     #[test]

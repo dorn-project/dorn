@@ -49,7 +49,7 @@ pub struct SelectedVariant {
     pub options: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ModelFeatures {
     pub candidates: usize,
     pub variables: usize,
@@ -230,7 +230,7 @@ impl ExactSolver<'_> {
     fn select_components(
         &self,
         target: &Target,
-        model: CandidateGraph<'_>,
+        mut model: CandidateGraph<'_>,
         components: Vec<BTreeSet<PackageKey>>,
         variants: &mut Vec<SelectedVariant>,
     ) -> Result<Selection, Error> {
@@ -277,7 +277,7 @@ impl ExactSolver<'_> {
     /// Optimize a statically budgeted subset of independent components over a valid seed.
     pub fn solve_prepared_subset(
         &self,
-        prepared: PreparedExact<'_>,
+        prepared: &mut PreparedExact<'_>,
         seed: &Lockfile,
         mut take: impl FnMut(usize, usize) -> bool,
     ) -> Result<Option<ExactSubset>, Error> {
@@ -319,7 +319,7 @@ impl ExactSolver<'_> {
     /// Prove a strict improvement on the components not already solved exactly.
     pub fn refine_prepared(
         &self,
-        prepared: PreparedExact<'_>,
+        mut prepared: PreparedExact<'_>,
         incumbent: &Lockfile,
         frozen: &BTreeSet<PackageKey>,
     ) -> Result<Option<ExactSubset>, Error> {
@@ -338,12 +338,12 @@ impl ExactSolver<'_> {
                     .then_some(index)
             })
             .collect();
-        self.replace_components(prepared, incumbent, &chosen, true)
+        self.replace_components(&mut prepared, incumbent, &chosen, true)
     }
 
     fn replace_components(
         &self,
-        prepared: PreparedExact<'_>,
+        prepared: &mut PreparedExact<'_>,
         seed: &Lockfile,
         chosen: &BTreeSet<usize>,
         refine: bool,
@@ -360,16 +360,19 @@ impl ExactSolver<'_> {
         if chosen.is_empty() {
             return Ok(None);
         }
-        let mut model = targets
-            .into_iter()
-            .next()
-            .ok_or(Error::Request("missing exact target"))?;
-        let components: Vec<_> = model
-            .components
-            .drain(..)
-            .enumerate()
-            .filter_map(|(index, keys)| chosen.contains(&index).then_some(keys))
-            .collect();
+        let [model] = targets.as_mut_slice() else {
+            return Err(Error::Request("missing exact target"));
+        };
+        let mut components = Vec::new();
+        let mut index = 0;
+        model.components.retain(|keys| {
+            let take = chosen.contains(&index);
+            index += 1;
+            if take {
+                components.push(keys.clone());
+            }
+            !take
+        });
         let frozen: BTreeSet<_> = components.iter().flatten().cloned().collect();
         let prior: Selection = seed
             .graph_for(model.target)?
@@ -406,12 +409,76 @@ impl ExactSolver<'_> {
             return Ok(None);
         }
         let mut selection = Some(chosen_versions);
-        let lock = solve_catalog(request, &catalog, |_| Ok(selection.take()))?;
+        let lock = solve_catalog(request, catalog, |_| Ok(selection.take()))?;
         Ok(Some(ExactSubset {
             lock,
             frozen,
             variants,
         }))
+    }
+
+    /// Features of the unsolved, root-reachable components in a complete single-target model.
+    pub fn remaining_features(&self, prepared: &PreparedExact<'_>) -> Option<ModelFeatures> {
+        let [model] = prepared.targets.as_slice() else {
+            return None;
+        };
+        if !model.graph.complete() {
+            return None;
+        }
+        let components = model
+            .components
+            .iter()
+            .filter(|keys| !keys.is_disjoint(&model.graph.required));
+        if prepared.features.component_variables.len() == 1 {
+            return (components.count() == 1).then(|| prepared.features.clone());
+        }
+        let mut result = ModelFeatures::default();
+        let mut lowest = u32::MAX;
+        let mut highest = 0;
+        for keys in components {
+            result.edges += model
+                .graph
+                .roots
+                .iter()
+                .filter(|dep| keys.contains(&dep_key(dep)))
+                .count();
+            let variables = result.variables;
+            self.summarize_releases(
+                model.target,
+                &model.graph,
+                keys.iter().flat_map(|key| model.graph.graph[key].values()),
+                &mut result,
+                (&mut lowest, &mut highest),
+            );
+            result
+                .component_variables
+                .push(result.variables - variables);
+        }
+        result.cost_spread = highest.saturating_sub(lowest);
+        result.component_variables.sort_unstable();
+        (!result.component_variables.is_empty()).then_some(result)
+    }
+
+    fn summarize_releases<'a>(
+        &self,
+        target: &Target,
+        model: &CandidateGraph<'_>,
+        releases: impl Iterator<Item = &'a PackageSummary>,
+        result: &mut ModelFeatures,
+        (lowest, highest): (&mut u32, &mut u32),
+    ) {
+        for summary in releases {
+            let variants = (self.variants)(target, &summary.id);
+            result.candidates += variants.len();
+            if model.visited.contains(&summary.id) {
+                result.variables += 1;
+                result.edges += mandatory_dependencies(&summary.dependencies, target).count();
+                for variant in variants {
+                    *lowest = (*lowest).min(variant.compile_cost);
+                    *highest = (*highest).max(variant.compile_cost);
+                }
+            }
+        }
     }
 
     /// Count active edges and release variables after root-domain and variant folding.
@@ -454,20 +521,14 @@ impl ExactSolver<'_> {
             let load = phase.elapsed();
             model.reduce_domains(target)?;
             let reduce = phase.elapsed() - load;
-            result.variables += model.visited.len();
             result.edges += model.roots.len();
-            for summary in model.graph.values().flat_map(BTreeMap::values) {
-                let variants = (self.variants)(target, &summary.id);
-                result.candidates += variants.len();
-                if model.visited.contains(&summary.id) {
-                    result.edges += mandatory_dependencies(&summary.dependencies, target).count();
-                    for variant in variants {
-                        let cost = variant.compile_cost;
-                        lowest = lowest.min(cost);
-                        highest = highest.max(cost);
-                    }
-                }
-            }
+            self.summarize_releases(
+                target,
+                &model,
+                model.graph.values().flat_map(BTreeMap::values),
+                &mut result,
+                (&mut lowest, &mut highest),
+            );
             let components = model.components(target);
             result
                 .component_variables
@@ -1228,9 +1289,9 @@ impl<'a> CandidateGraph<'a> {
         components
     }
 
-    fn split(mut self, components: Vec<BTreeSet<PackageKey>>) -> Vec<Self> {
+    fn split(&mut self, components: Vec<BTreeSet<PackageKey>>) -> Vec<Self> {
         let mut roots_by_package = BTreeMap::<_, Vec<_>>::new();
-        for dep in self.roots {
+        for &dep in &self.roots {
             roots_by_package.entry(dep_key(dep)).or_default().push(dep);
         }
         components

@@ -294,10 +294,24 @@ fn prepared_exact_subset_replaces_only_selected_components() {
         variants: &|_, id| vec![from_source(id.version.major as u32)],
     };
     let run = |select: fn(usize, usize) -> bool| {
-        solver.solve_prepared_subset(solver.prepare(&req, &registries).unwrap(), &seed, select)
+        solver.solve_prepared_subset(
+            &mut solver.prepare(&req, &registries).unwrap(),
+            &seed,
+            select,
+        )
     };
     assert!(run(|_, _| false).unwrap().is_none());
-    let subset = run(|releases, _| releases <= 2).unwrap().unwrap();
+    let mut prepared = solver.prepare(&req, &registries).unwrap();
+    let subset = solver
+        .solve_prepared_subset(&mut prepared, &seed, |releases, _| releases <= 2)
+        .unwrap()
+        .unwrap();
+    let remaining = solver.remaining_features(&prepared).unwrap();
+    assert_eq!(remaining.component_variables, vec![4]);
+    assert_eq!(remaining.candidates, 4);
+    assert_eq!(remaining.variables, 4);
+    assert_eq!(remaining.edges, 3);
+    assert_eq!(remaining.cost_spread, 1);
     assert_eq!(subset.variants.len(), 1);
     assert_eq!(subset.frozen.len(), 1);
     assert_eq!(
@@ -321,17 +335,30 @@ fn prepared_exact_subset_replaces_only_selected_components() {
     assert_eq!(refined.variants.len(), 2);
     assert_eq!(
         refined.lock,
+        solver
+            .refine_prepared(prepared, &subset.lock, &subset.frozen)
+            .unwrap()
+            .unwrap()
+            .lock
+    );
+    assert_eq!(
+        refined.lock,
         solver.solve_decomposed(&req, &registries).unwrap().0
     );
     assert!(refine(&refined.lock, &BTreeSet::new()).unwrap().is_none());
     assert!(refine(&refined.lock, &refined.frozen).unwrap().is_none());
+    let mut prepared = solver.prepare(&req, &registries).unwrap();
+    solver
+        .solve_prepared_subset(&mut prepared, &seed, |_, _| true)
+        .unwrap();
+    assert!(solver.remaining_features(&prepared).is_none());
     let mut invalid = seed.clone();
     invalid.targets.clear();
     assert!(refine(&invalid, &subset.frozen).is_err());
     assert!(
         solver
             .solve_prepared_subset(
-                solver.prepare(&req, &registries).unwrap(),
+                &mut solver.prepare(&req, &registries).unwrap(),
                 &invalid,
                 |_, _| true
             )

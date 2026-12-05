@@ -304,9 +304,11 @@ counts, plus time for finishing the lock. Blocker search uses 800,000 work
 units per estimated available second; explicit cost-guided search retains its
 lower limit. The work allowance does not depend on elapsed time. Search accepts
 only strict lexicographic improvements. When auto's blocker search exhausts
-its neighborhoods with deterministic work left, it checkpoints the validated
-blocker lock and tries exact on the components not already proved. The exact
-model bounds its weighted lexicographic objective by the incumbent's score.
+its neighborhoods with deterministic work left, it estimates exact on the
+components not already proved. Refinement runs only when that estimate fits
+60% of the budget left after the static setup reserve, partial exact estimate,
+and charged blocker work. It checkpoints the validated blocker lock first.
+The exact model bounds its weighted lexicographic objective by the incumbent's score.
 Only a proved strict improvement replaces the checkpoint. Wall time is a
 safety cap, not an iteration selector: crossing it discards unfinished
 optimization and returns the last completed checkpoint, or the baseline if
