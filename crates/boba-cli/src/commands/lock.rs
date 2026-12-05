@@ -759,7 +759,22 @@ fn pin_foreign_archives(lock: &mut Lockfile, registries: &Registries) -> Result<
         let registry = registries
             .get(&id.source)
             .ok_or_else(|| boba_resolver::Error::MissingRegistry(id.source.clone()))?;
+        // The solver recorded the listing's checksum; `package` reuses that listing's metadata.
+        let listed = registry
+            .versions(&id.name)?
+            .into_iter()
+            .find(|summary| summary.id == id)
+            .map(|summary| summary.checksum);
         let summary = registry.package(&id)?;
+        if locked.checksum != listed && locked.checksum != Some(summary.checksum) {
+            return Err(boba_registry::Error::Checksum {
+                expected: locked
+                    .checksum
+                    .ok_or_else(|| Error::MissingSourceChecksum(id.clone()))?,
+                actual: summary.checksum,
+            }
+            .into());
+        }
         locked.checksum = Some(summary.checksum);
         locked.sha256 = summary.sha256;
         locked.download_url = summary.download_url;

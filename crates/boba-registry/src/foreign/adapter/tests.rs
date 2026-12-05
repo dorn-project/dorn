@@ -148,7 +148,8 @@ fn lists_verified_upstream_archives_over_http_and_offline() {
     assert_eq!(requests.load(Ordering::SeqCst), 1);
     let package = online.package(&packages[0].id).unwrap();
     assert_eq!(package.checksum, Digest::of(&archive));
-    assert_eq!(requests.load(Ordering::SeqCst), 3);
+    // Only the archive: `package` reuses the listed metadata.
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
     let bad = online.versions(&"conan/bad".parse().unwrap()).unwrap();
     let error = online.package(&bad[0].id).unwrap_err();
     assert!(error.to_string().contains("SHA-256 mismatch"), "{error}");

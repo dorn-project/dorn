@@ -1,6 +1,7 @@
 //! Registry adapter over static Conan/vcpkg metadata; never executes foreign recipes.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
@@ -72,7 +73,11 @@ pub struct ForeignRegistry {
     agent: Agent,
     overlay: Option<LocalRegistry>,
     index: Box<dyn ForeignIndex>,
+    /// Metadata read once per port, so `package` pins exactly what `versions` listed.
+    releases: RefCell<BTreeMap<String, Releases>>,
 }
+
+type Releases = Vec<(String, Result<ForeignRelease, String>)>;
 
 impl ForeignRegistry {
     /// `index` is a directory, a `file://` URL, or an HTTPS base of the metadata tree.
@@ -141,6 +146,7 @@ impl ForeignRegistry {
                 .new_agent(),
             overlay,
             index: adapter,
+            releases: RefCell::default(),
         })
     }
 
@@ -172,9 +178,17 @@ impl ForeignRegistry {
     }
 
     #[allow(clippy::type_complexity)]
-    fn releases(&self, port: &str) -> Result<Vec<(String, Result<ForeignRelease, String>)>, Error> {
-        self.index
-            .releases(port, &self.source, &|path| self.read(path))
+    fn releases(&self, port: &str) -> Result<Releases, Error> {
+        if let Some(releases) = self.releases.borrow().get(port) {
+            return Ok(releases.clone());
+        }
+        let releases = self
+            .index
+            .releases(port, &self.source, &|path| self.read(path))?;
+        self.releases
+            .borrow_mut()
+            .insert(port.into(), releases.clone());
+        Ok(releases)
     }
 
     /// Upstream releases that static metadata cannot describe, with reasons; reviewed

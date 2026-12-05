@@ -164,6 +164,16 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
         root.path(),
         &[("ports/demo/new/vcpkg.json", &manifest("1.0.1", 1))],
     );
+    // An open registry keeps pinning the metadata it already listed.
+    assert_eq!(registry.versions(&name).unwrap(), packages);
+    assert_eq!(registry.package(&package.id).unwrap(), *package);
+    let registry = open(
+        "registry+vcpkg+https://ports.example/",
+        root.path(),
+        cache.path(),
+        None,
+        Box::new(VcpkgFilesystem),
+    );
     assert!(registry.versions(&name).unwrap().is_empty());
     let unsupported = registry.unsupported(&name).unwrap().join("\n");
     assert!(unsupported.contains("does not match"), "{unsupported}");
