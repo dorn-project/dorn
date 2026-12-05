@@ -172,9 +172,11 @@ fn literal(text: &str) -> Option<&str> {
 
 pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec<Dependency> {
     let mut deps = Vec::<Dependency>::new();
-    let mut add = |import: &mut Import, line: usize, reference: &str| match reference
-        .split_once('/')
-        .and_then(|(name, value)| {
+    let mut add = |import: &mut Import, line: usize, reference: &str| {
+        let (versioned, revision) = reference
+            .split_once('#')
+            .map_or((reference, None), |(base, revision)| (base, Some(revision)));
+        match versioned.split_once('/').and_then(|(name, value)| {
             Some(Dependency {
                 name: import.mapped(name).ok()?,
                 req: requirement(value)?,
@@ -183,10 +185,18 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
                 default_features: true,
             })
         }) {
-        Some(dep) if !deps.iter().any(|given| given.name == dep.name) => deps.push(dep),
-        _ => import.warn(format!(
-            "line {line}: unsupported or repeated Conan reference {reference:?}"
-        )),
+            Some(dep) if !deps.iter().any(|given| given.name == dep.name) => {
+                if let Some(revision) = revision {
+                    import.warn(format!(
+                        "line {line}: dropped Conan recipe revision {revision:?} from {versioned}"
+                    ));
+                }
+                deps.push(dep);
+            }
+            _ => import.warn(format!(
+                "line {line}: unsupported or repeated Conan reference {reference:?}"
+            )),
+        }
     };
     let mut section = "";
     let mut requirements_indent = None;
@@ -202,7 +212,12 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
             if python {
                 Some((index, python_line(line, &mut triple)?))
             } else {
-                Some((index, line.split_once('#').map_or(line, |(head, _)| head)))
+                let comment = line.char_indices().find(|&(offset, ch)| {
+                    ch == '#'
+                        && (offset == 0
+                            || line[..offset].ends_with(|ch: char| ch.is_whitespace() || ch == ']'))
+                });
+                Some((index, comment.map_or(line, |(offset, _)| &line[..offset])))
             }
         })
         .peekable();
@@ -424,6 +439,24 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn txt_keeps_revision_pinned_version_and_reports_revision() {
+        let mut import = Import {
+            ecosystem: crate::Ecosystem::Conan,
+            registry: "conan".into(),
+            mappings: Default::default(),
+            warnings: Vec::new(),
+        };
+        let deps = dependencies(&mut import, "[requires]\nfmt/1.2#rev # pin", false);
+        assert_eq!(deps[0].req.to_string(), "=1.2.0");
+        assert!(
+            import
+                .warnings
+                .iter()
+                .any(|w| w.contains("dropped") && w.contains("rev"))
+        );
+    }
 
     #[test]
     fn requires_after_control_flow_is_reported_not_imported() {
