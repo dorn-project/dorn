@@ -89,6 +89,7 @@ def main():
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         parser.error("requires Linux")
+    args.fixtures = args.fixtures.resolve()
     args.output = args.output.resolve()
     args.output.mkdir()
     if args.stage == "incremental":
