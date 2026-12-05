@@ -1,0 +1,15 @@
+recipe = 1
+
+[package]
+name = "lz4"
+version = "1.10.0"
+
+[[library]]
+name = "lz4"
+kind = "static"
+sources = ["lib/lz4.c", "lib/lz4hc.c", "lib/lz4frame.c", "lib/xxhash.c"]
+public-include-dirs = ["lib"]
+
+[[install]]
+from = "lib/lz4.h"
+to = "include/lz4.h"
