@@ -230,6 +230,43 @@ python3 -m venv "$venv"
     --scratch "$HOME/boba-solver-baseline-trials" --jobs 8
 ```
 
+### Equal-budget solver gaps (Linux)
+
+Build the release example and use the same solver venv:
+
+```sh
+cargo build -p boba-cli --example joint_bench --release --locked
+"$venv/bin/python" -B bench/compare/solver_gap.py "$HOME/gap-trials" "$HOME/gap-results"
+```
+
+The runner is serial and uses GNU time and Linux /proc. Run on an idle machine;
+by default it takes three repeats at 1, 5, and 30 seconds. It writes JSON and
+Markdown after each completed graph. Use a new scratch path for each run.
+See the [first gap report](results/2026-12-05-linux-x86_64-solver-gap.md)
+and [raw trials](results/2026-12-05-linux-x86_64-solver-gap.json).
+The process deadline includes startup and I/O; timed-out hybrid/auto trials
+can only return a fallback if the worker completed that lock before the deadline.
+Native solver cancellation can reserve time inside the process deadline.
+
+Use the vcpkg and Spack checkouts pinned in `versions.toml` (override their
+parent with `--tools`). Prepare vcpkg's Git history before running: a shallow
+checkout usually lacks historical version-tree objects. Extraction itself
+does not fetch, invoke either tool, or evaluate recipe code. The report hashes
+the read inputs, extracted releases/dependencies and projected fixtures.
+
+Real-world fixtures are **projections**, not native solutions. The extractor
+samples port/recipe names alphabetically at even intervals and caps each port
+at eight release records. vcpkg uses version DB order and literal unconditional
+non-host manifest dependencies. Spack reads class-body literal `version` and
+`depends_on` calls, matching simple numeric ranges on the parent and child.
+Both project releases onto ordinal Boba versions and add a `port-` prefix to
+package names (Boba identifiers cannot start with a digit). Missing historical trees,
+virtual or out-of-sample packages, conditional features/platforms, unsupported
+selectors/ranges and cyclic edges are omitted; counts are in the report. All
+projected packages are mandatory, and cache/ABI/cost data is synthetic. The
+runner uses the production hybrid/auto search policy but does not use a real
+toolchain or run the CLI's final real-cache plan comparison.
+
 All adapters read only the serialized fixture, assert that all packages are
 mandatory, and validate each returned incumbent against root and dependency
 ranges. Variants do not constrain other packages: for each release, retaining

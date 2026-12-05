@@ -1,4 +1,11 @@
-use std::{collections::BTreeMap, env, error::Error, fs, time::Instant};
+use std::{
+    collections::BTreeMap,
+    env,
+    error::Error,
+    fs,
+    io::{self, Write},
+    time::Instant,
+};
 
 use boba_abi::{AbiProfile, CRuntime, CompilerFamily, CompilerId, CxxStdlib};
 use boba_cache::{ArtifactManifest, BinaryCache, BuildKey, BuildKeyInput};
@@ -136,7 +143,8 @@ impl CostModel for Model {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, or resolvo";
+    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, hybrid, auto, or resolvo";
+    let started = Instant::now();
     let mut args = env::args().skip(1);
     let mode = args.next().ok_or(MODES)?;
     let manifest = Manifest::from_path("boba.toml")?;
@@ -175,7 +183,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         build_profile: "release".into(),
         flags: BTreeMap::new(),
     };
-    let started = Instant::now();
     let registries: Registries = BTreeMap::from([(source.clone(), Box::new(registry) as _)]);
     if mode == "resolvo" {
         let (lock, stats) = ResolvoSolver.solve_with_stats(&request, &registries)?;
@@ -253,7 +260,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 deterministic: false,
             },
         )?,
-        "pubgrub" | "lns" => {
+        "pubgrub" | "lns" | "hybrid" | "auto" => {
             let newest = PubGrubSolver.solve(&request, &registries)?;
             let mut preferences = BTreeMap::new();
             let mut configs = BTreeMap::new();
@@ -306,7 +313,44 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .ok_or("no candidate")?
                     .clone()
             };
-            if mode == "lns" {
+            if matches!(mode.as_str(), "hybrid" | "auto") {
+                let seconds = args.next().ok_or("expected optimization budget")?.parse()?;
+                println!("fallback {}", serde_json::to_string(&lock.to_string()?)?);
+                io::stdout().flush()?;
+                let exact = ExactSolver {
+                    abis: std::slice::from_ref(&abi),
+                    variants: &|_, id| variants_for(id),
+                };
+                let use_exact = if mode == "auto" {
+                    let (choice, reason) =
+                        lns::auto_choice(&exact.model_features(&request, &registries)?, seconds);
+                    println!(
+                        "decision {} {reason}",
+                        if choice { "exact" } else { "hybrid" }
+                    );
+                    io::stdout().flush()?;
+                    choice
+                } else {
+                    false
+                };
+                let result = if use_exact {
+                    exact
+                        .solve_decomposed(&request, &registries)
+                        .map_err(Into::into)
+                } else {
+                    lns::hybrid(&request, &registries, &variants_for, &abi, started, seconds)
+                };
+                match result {
+                    Ok(result) => result,
+                    Err(error) => {
+                        println!(
+                            "fallback-reason {}",
+                            serde_json::to_string(&error.to_string())?
+                        );
+                        (lock, Vec::new())
+                    }
+                }
+            } else if mode == "lns" {
                 let seconds = args
                     .next()
                     .ok_or("expected LNS budget in seconds")?

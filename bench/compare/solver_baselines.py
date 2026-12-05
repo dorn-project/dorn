@@ -76,13 +76,30 @@ def worker(solver, inputs, seconds):
 
 
 def measure(inputs, solver, output, seconds):
-    output.mkdir(parents=True, exist_ok=True)
-    argv = ["/usr/bin/time", "-f", "%M", "-o", str(output / "rss"), sys.executable,
-            "-B", str(Path(__file__).resolve()), str(inputs), "--worker", solver,
+    argv = [sys.executable, "-B", str(Path(__file__).resolve()), str(inputs), "--worker", solver,
             "--timeout", str(max(seconds * 0.9, seconds - 0.75))]
+    status, elapsed, rss = measure_process(argv, output, seconds)
+    if status not in (0, 137):
+        raise RuntimeError(f"{solver} worker exited {status}: {output / 'errors'}")
+    result = {"status": "timeout", "proven_optimal": False, "wall_seconds": elapsed,
+              "peak_rss_bytes": rss}
+    for line in (output / "events").read_text().splitlines():
+        try:
+            result.update(json.loads(line))
+        except json.JSONDecodeError:
+            if status != 137 or line.endswith("}"):
+                raise
+    if status == 137 and "encoding_seconds" in result:
+        result["solve_seconds"] = seconds - result["encoding_seconds"]
+    return result
+
+
+def measure_process(argv, output, seconds, *, cwd=None):
+    output.mkdir(parents=True, exist_ok=True)
+    argv = ["/usr/bin/time", "-f", "%M", "-o", str(output / "rss"), *argv]
     with (output / "events").open("w") as stream, (output / "errors").open("w") as errors:
         started = time.perf_counter()
-        process = subprocess.Popen(argv, cwd=output, stdout=stream, stderr=errors)
+        process = subprocess.Popen(argv, cwd=cwd or output, stdout=stream, stderr=errors)
 
         def stop():
             # Let GNU time reap the solver and record RSS even on timeout.
@@ -96,7 +113,7 @@ def measure(inputs, solver, output, seconds):
                 except ProcessLookupError:
                     pass
 
-        timer = Timer(seconds, stop)
+        timer = Timer(max(0, seconds - (time.perf_counter() - started)), stop)
         timer.start()
         try:
             status = process.wait()
@@ -104,15 +121,8 @@ def measure(inputs, solver, output, seconds):
         finally:
             timer.cancel()
             timer.join()
-    if status not in (0, 137):
-        raise RuntimeError(f"{solver} worker exited {status}: {output / 'errors'}")
-    result = {"status": "timeout", "proven_optimal": False, "wall_seconds": elapsed}
-    for line in (output / "events").read_text().splitlines():
-        result.update(json.loads(line))
-    if status == 137 and "encoding_seconds" in result:
-        result["solve_seconds"] = seconds - result["encoding_seconds"]
-    result["peak_rss_bytes"] = int((output / "rss").read_text().splitlines()[-1]) * 1024
-    return result
+    rss = int((output / "rss").read_text().splitlines()[-1]) * 1024
+    return status, elapsed, rss
 
 
 def summarize(report, rows):
