@@ -14,6 +14,7 @@ import signal
 import statistics
 import subprocess
 import sys
+from threading import Timer
 import time
 import tomllib
 
@@ -65,14 +66,16 @@ class Session:
                 argv = ["/usr/bin/time", "-v", "-o", f"{prefix}.time", "--", *argv]
             elif SYSTEM == "darwin":
                 argv = ["/usr/bin/time", "-l", *argv]
-        started = time.perf_counter()
         try:
             with prefix.with_suffix(".stdout").open("wb") as out, prefix.with_suffix(".stderr").open("wb") as err:
+                started = time.perf_counter()
                 with subprocess.Popen(argv, cwd=cwd or self.work, env=self.env, stdout=out, stderr=err,
                                       start_new_session=os.name == "posix") as proc:
-                    try:
-                        proc.wait(timeout=timeout)
-                    except subprocess.TimeoutExpired:
+                    expired = False
+
+                    def kill_tree():
+                        nonlocal expired
+                        expired = True
                         if os.name == "nt":
                             try:
                                 subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
@@ -84,10 +87,19 @@ class Session:
                                 os.killpg(proc.pid, signal.SIGKILL)
                             except ProcessLookupError:
                                 pass
-                        raise
+
+                    timer = Timer(timeout, kill_tree)
+                    timer.start()
+                    try:
+                        proc.wait()
+                        wall = time.perf_counter() - started
+                    finally:
+                        timer.cancel()
+                        timer.join()
+                    if expired:
+                        raise subprocess.TimeoutExpired(argv, timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Failed(f"{Path(argv[0]).name}: {exc.__class__.__name__} (see scratch logs)") from exc
-        wall = time.perf_counter() - started
         stderr = prefix.with_suffix(".stderr").read_text(encoding="utf-8", errors="replace")
         stdout = prefix.with_suffix(".stdout").read_text(encoding="utf-8", errors="replace")
         rss = None

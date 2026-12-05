@@ -52,7 +52,9 @@ The measured command starts a new process each time. Generation, local recipe
 export, compiler discovery, and one unmeasured initialization run are excluded.
 Boba's lock is deleted between runs; the other tools can retain metadata but
 are asked to resolve, not to consume a lock. Wall time includes CLI startup
-and output, not just solver time. Linux peak RSS is GNU `time -v` maximum RSS
+and output, not just solver time. It uses a monotonic clock around process
+launch and a blocking wait; a separate timer handles the process-tree timeout.
+Linux peak RSS is GNU `time -v` maximum RSS
 (not the sum for concurrent child processes); macOS uses BSD `time -l` if present.
 Windows RSS is unreported.
 
