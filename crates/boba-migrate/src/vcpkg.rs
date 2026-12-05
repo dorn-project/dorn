@@ -129,6 +129,9 @@ impl Metadata {
                     None => None,
                 };
                 let mut features = dep.features;
+                // vcpkg spells "no default features" as the pseudo-feature `core`.
+                let core = features.iter().any(|feature| feature == "core");
+                features.retain(|feature| feature != "core");
                 features.sort();
                 features.dedup();
                 Some(Dependency {
@@ -136,7 +139,7 @@ impl Metadata {
                     req,
                     cfg,
                     features,
-                    default_features: dep.default_features.unwrap_or(true),
+                    default_features: !core && dep.default_features.unwrap_or(true),
                 })
             })();
             match parsed {

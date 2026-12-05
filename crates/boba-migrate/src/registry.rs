@@ -90,6 +90,7 @@ fn conan_folder(
         ".variables[",
         ".cache_variables[",
         "build_script_folder",
+        "variables=",
     ]
     .into_iter()
     .find(|construct| text.contains(construct))
@@ -243,6 +244,7 @@ fn vcpkg_release(
             .backend
             .ok_or("portfile has no static vcpkg_cmake_configure or vcpkg_configure_meson")?;
         let release = port.versions.into_iter().next().ok_or("no static source")?;
+        port::https(&release.url).map_err(|error| error.to_string())?;
         let mut version = key.upstream.clone();
         version.build = format!("port.{}", key.port_revision)
             .parse()

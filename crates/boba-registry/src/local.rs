@@ -212,6 +212,15 @@ impl LocalRegistry {
         &self.source
     }
 
+    /// Every published version, including yanked ones.
+    pub(crate) fn versions_with_yanked(&self, name: &PackageName) -> Result<Vec<Version>, Error> {
+        Ok(self
+            .entries(name)?
+            .into_iter()
+            .map(|entry| entry.version)
+            .collect())
+    }
+
     fn entries(&self, name: &PackageName) -> Result<Vec<Entry>, Error> {
         let path = match inside(&self.root, &format!("index/{name}.toml")) {
             Ok(path) => path,

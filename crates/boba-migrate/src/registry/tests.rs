@@ -57,7 +57,7 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
     let manifest = |version: &str, port: u32| {
         format!(
             r#"{{"name":"demo","version-semver":"{version}","port-version":{port},
-            "dependencies":["base",{{"name":"winonly","platform":"windows"}}]}}"#
+            "dependencies":[{{"name":"base","features":["core"]}},{{"name":"winonly","platform":"windows"}}]}}"#
         )
     };
     write(
@@ -72,7 +72,8 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
                     {{"version":"2.0.0","git-tree":"{}"}},
                     {{"version-date":"2024-01-01","path":"$/ports/demo/date"}},
                     {{"version-semver":"3.0.0","path":"$/ports/demo/three"}},
-                    {{"version-semver":"4.0.0","path":"$/ports/demo/gone"}}]}}"#,
+                    {{"version-semver":"4.0.0","path":"$/ports/demo/gone"}},
+                    {{"version-semver":"5.0.0","path":"$/ports/demo/five"}}]}}"#,
                     "a".repeat(40)
                 ),
             ),
@@ -81,6 +82,13 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
             ("ports/demo/new/vcpkg.json", &manifest("1.0.0", 1)),
             ("ports/demo/new/portfile.cmake", &portfile),
             ("ports/demo/three/vcpkg.json", &manifest("3.0.0", 0)),
+            ("ports/demo/five/vcpkg.json", &manifest("5.0.0", 0)),
+            (
+                "ports/demo/five/portfile.cmake",
+                &format!(
+                    "vcpkg_download_distfile(ARCHIVE URLS http://example.org/demo-5.0.0.tar.gz SHA512 {sha512})\nvcpkg_cmake_configure(OPTIONS -DX=1)\nvcpkg_cmake_install()\n"
+                ),
+            ),
             (
                 "ports/demo/three/portfile.cmake",
                 &format!("if(VCPKG_TARGET_IS_WINDOWS)\nendif()\n{portfile}"),
@@ -108,6 +116,8 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
     );
     assert_eq!(package.build.backend, "cmake");
     assert_eq!(package.build.options["cmake.DEMO_TESTS"], "OFF");
+    assert!(!package.dependencies[0].default_features);
+    assert!(package.dependencies[0].features.is_empty());
     let deps: Vec<_> = package
         .dependencies
         .iter()
@@ -127,7 +137,11 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
         ]
     );
     let unsupported = registry.unsupported(&name).unwrap();
-    assert_eq!(unsupported.len(), 4, "{unsupported:?}");
+    assert_eq!(unsupported.len(), 5, "{unsupported:?}");
+    assert!(
+        unsupported[4].contains("5.0.0#0: source must be an HTTPS URL"),
+        "{unsupported:?}"
+    );
     assert!(unsupported[0].contains("2024-01-01#0: vcpkg version scheme has no SemVer order"));
     assert!(unsupported[1].contains("2.0.0#0: git-tree entries"));
     assert!(unsupported[2].contains("3.0.0#0: review conditional"));
@@ -176,7 +190,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
         &[
             (
                 "recipes/demo/config.yml",
-                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n  \"3.0.0\": {folder: script}\n  \"4.0.0\": {folder: copies}\n",
+                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n  \"3.0.0\": {folder: script}\n  \"4.0.0\": {folder: copies}\n  \"5.0.0\": {folder: vars}\n",
             ),
             ("recipes/demo/all/conanfile.py", RECIPE),
             (
@@ -205,6 +219,13 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
                 ),
             ),
             ("recipes/demo/copies/conandata.yml", "sources: {}\n"),
+            (
+                "recipes/demo/vars/conanfile.py",
+                &format!(
+                    "{RECIPE}\n    def build(self):\n        CMake(self).configure(variables={{\"X\": \"1\"}})\n"
+                ),
+            ),
+            ("recipes/demo/vars/conandata.yml", "sources: {}\n"),
         ],
     );
     let overlay = root.path().join("overlay");
@@ -254,6 +275,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             "conan/demo 2.0: conanfile.py uses imperative \".variables[\"",
             "conan/demo 3.0.0: conanfile.py uses imperative \"build_script_folder\"",
             "conan/demo 4.0.0: conanfile.py copies files outside CMake install rules",
+            "conan/demo 5.0.0: conanfile.py uses imperative \"variables=\"",
         ]
     );
 

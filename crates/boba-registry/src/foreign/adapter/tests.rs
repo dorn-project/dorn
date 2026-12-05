@@ -236,14 +236,17 @@ fn overlays_replace_upstream_versions_and_serve_their_archives() {
     fs::write(
         overlay.join("index/conan/demo.toml"),
         format!(
-            "[[version]]\nversion = '2.0.0'\nchecksum = '{}'\narchive = 'demo.tar.gz'\nbuild = {{ backend = 'recipe' }}\n[[version.dependency]]\nname = 'conan/base'\nreq = '^1'\n",
+            "[[version]]\nversion = '2.0.0'\nchecksum = '{}'\narchive = 'demo.tar.gz'\nbuild = {{ backend = 'recipe' }}\n[[version.dependency]]\nname = 'conan/base'\nreq = '^1'\n[[version]]\nversion = '4.0.0'\nchecksum = '{0}'\narchive = 'demo.tar.gz'\nyanked = true\n",
             Digest::of(patched)
         ),
     )
     .unwrap();
     fs::write(
         index.join("ports/demo"),
-        "2.0.0 https://unreachable.invalid/a.tar.gz 00\n3.0.0 !needs overlay",
+        format!(
+            "2.0.0 https://unreachable.invalid/a.tar.gz 00\n3.0.0 !needs overlay\n4.0.0 https://unreachable.invalid/b.tar.gz {}",
+            "a".repeat(64)
+        ),
     )
     .unwrap();
     let cache = tempfile::tempdir().unwrap();
@@ -292,7 +295,20 @@ fn overlays_replace_upstream_versions_and_serve_their_archives() {
         .fetch_source(&package.id, &package.checksum, &cas)
         .unwrap();
     cas.verify(&Digest::of(patched)).unwrap();
-    assert!(registry.read("../outside").is_err());
+    // A yanked overlay version withholds the upstream release of the same version.
+    assert!(packages.iter().all(|package| package.id.version.major != 4));
+    for path in [
+        "../outside",
+        "//evil.example/x",
+        "a/%2e%2e/b",
+        "a/./b",
+        "a\\b",
+    ] {
+        assert!(registry.read(path).is_err(), "{path}");
+    }
+    fs::write(index.join("ports/binary"), [0xff, 0xfe]).unwrap();
+    let error = registry.read("ports/binary").unwrap_err();
+    assert!(error.to_string().contains("not UTF-8"), "{error}");
     assert!(
         ForeignRegistry::open(
             SourceId::default_registry(),

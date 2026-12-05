@@ -145,14 +145,23 @@ impl ForeignRegistry {
     }
 
     fn read(&self, relative: &str) -> Result<Option<String>, Error> {
-        if SourceId::path(relative).is_err() {
+        // Plain segments only, so neither a filesystem path nor a URL join leaves the tree.
+        let plain = relative.split('/').all(|segment| {
+            !matches!(segment, "" | "." | "..") && !segment.contains(['\\', ':', '%', '?', '#'])
+        });
+        if !plain || SourceId::path(relative).is_err() {
             return Err(Error::Index(format!("invalid metadata path: {relative}")));
         }
         match &self.files {
             Files::Http(http) => http.metadata(relative),
-            Files::Local(root) => match inside(root, relative) {
-                Ok(path) => Ok(Some(fs::read_to_string(path)?)),
+            Files::Local(root) => match inside(root, relative)
+                .and_then(|path| fs::read_to_string(path).map_err(Error::from))
+            {
+                Ok(text) => Ok(Some(text)),
                 Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(Error::Io(error)) if error.kind() == io::ErrorKind::InvalidData => {
+                    Err(Error::Index(format!("{relative} is not UTF-8")))
+                }
                 Err(error) => Err(error),
             },
         }
@@ -362,7 +371,10 @@ impl Registry for ForeignRegistry {
             .into_iter()
             .map(|summary| (summary.id.version.clone(), summary))
             .collect();
-        let overlaid: Vec<_> = packages.keys().cloned().collect();
+        let overlaid = match &self.overlay {
+            Some(overlay) => overlay.versions_with_yanked(name)?,
+            None => Vec::new(),
+        };
         let mut unusable = Vec::new();
         let releases = match self.releases(port) {
             Err(Error::Offline(_)) if !packages.is_empty() => Vec::new(),
