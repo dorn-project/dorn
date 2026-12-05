@@ -228,7 +228,7 @@ add_test(NAME consumer COMMAND consumer)
 
 macro_rules! package {
     ($name:ident, $id:literal, $version:literal, $url:expr, $sha256:literal,
-        $backend:literal, $options:literal, $recipe:expr, $deps:expr) => {
+        $backend:literal, $options:expr, $recipe:expr, $deps:expr) => {
         const $name: Release = Release {
             name: $id,
             version: $version,
@@ -259,7 +259,12 @@ package!(
     ZLIB,
     "madler/zlib",
     "1.3.1",
-    "https://zlib.net/fossils/zlib-1.3.1.tar.gz",
+    // The fossils URL can return an HTML challenge instead of the archive.
+    if cfg!(target_os = "macos") {
+        "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
+    } else {
+        "https://zlib.net/fossils/zlib-1.3.1.tar.gz"
+    },
     "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
     "cmake",
     r#""cmake.ZLIB_BUILD_EXAMPLES" = "OFF", "cmake.CMAKE_PLATFORM_NO_VERSIONED_SONAME" = "ON""#,
@@ -606,7 +611,12 @@ package!(
     "https://codeload.github.com/jbeder/yaml-cpp/tar.gz/refs/tags/0.8.0",
     "fbe74bbdcee21d656715688706da3c8becfd946d92cd44705cc6098bb23b3a16",
     "cmake",
-    r#""cmake.YAML_CPP_BUILD_TESTS" = "OFF", "cmake.YAML_CPP_BUILD_TOOLS" = "OFF""#,
+    // CMake 4 rejects this release's 3.4 policy minimum.
+    if cfg!(target_os = "macos") {
+        r#""cmake.YAML_CPP_BUILD_TESTS" = "OFF", "cmake.YAML_CPP_BUILD_TOOLS" = "OFF", "cmake.CMAKE_POLICY_VERSION_MINIMUM" = "3.5""#
+    } else {
+        r#""cmake.YAML_CPP_BUILD_TESTS" = "OFF", "cmake.YAML_CPP_BUILD_TOOLS" = "OFF""#
+    },
     "",
     &[]
 );

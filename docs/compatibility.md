@@ -15,20 +15,20 @@ every build variant.
 
 | Test | Library (upstream release) | Build system / configuration | Registry | Linux x86-64 | Windows x64 MSVC | macOS arm64 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `zlib` | zlib 1.3.1 | CMake; consumer links static | Local Dorn v1 | Pass | Untested | Untested |
-| `fmt` | fmt 11.2.0 | CMake; static | Local Dorn v1 | Pass | Untested | Untested |
-| `spdlog` | spdlog 1.15.3 | CMake; static, external fmt | Local Dorn v1 | Pass | Untested | Untested |
-| `nlohmann_json` | nlohmann/json 3.12.0 | CMake; header-only | Local Dorn v1 | Pass | Untested | Untested |
-| `catch2` | Catch2 3.8.1 | CMake; static | Local Dorn v1 | Pass | Untested | Untested |
-| `googletest` | GoogleTest 1.17.0 | CMake; static, no GoogleMock | Local Dorn v1 | Pass | Untested | Untested |
-| `libpng` | libpng 1.6.47 | CMake; static, zlib dependency, alias-copy patch | Local Dorn v1 | Pass | Untested | Untested |
-| `sqlite` | SQLite 3.49.1 | Declarative recipe; static amalgamation, loadable extensions disabled | Local Dorn v1 | Pass | Untested | Untested |
-| `lua` | Lua 5.4.8 | Upstream Makefile (`posix`) via a recipe step; static | Local Dorn v1 | Pass | Not applicable (Unix recipe) | Untested |
-| `pcre2` | PCRE2 10.45 | CMake; static, 8-bit API | Local Dorn v1 | Pass | Untested | Untested |
-| `libuv` | libuv 1.51.0 | CMake; static | Local Dorn v1 | Pass | Untested | Untested |
-| `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Untested | Untested |
-| `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Untested | Untested |
-| `libogg` | libogg 1.3.5 | Autotools; static | Local Dorn v1 | Pass | Not applicable (Autotools backend) | Untested |
+| `zlib` | zlib 1.3.1 | CMake; consumer links static | Local Dorn v1 | Pass | Untested | Pass |
+| `fmt` | fmt 11.2.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass |
+| `spdlog` | spdlog 1.15.3 | CMake; static, external fmt | Local Dorn v1 | Pass | Untested | Pass |
+| `nlohmann_json` | nlohmann/json 3.12.0 | CMake; header-only | Local Dorn v1 | Pass | Untested | Pass |
+| `catch2` | Catch2 3.8.1 | CMake; static | Local Dorn v1 | Pass | Untested | Pass |
+| `googletest` | GoogleTest 1.17.0 | CMake; static, no GoogleMock | Local Dorn v1 | Pass | Untested | Pass |
+| `libpng` | libpng 1.6.47 | CMake; static, zlib dependency, alias-copy patch | Local Dorn v1 | Pass | Untested | Pass |
+| `sqlite` | SQLite 3.49.1 | Declarative recipe; static amalgamation, loadable extensions disabled | Local Dorn v1 | Pass | Untested | Pass |
+| `lua` | Lua 5.4.8 | Upstream Makefile (`posix`) via a recipe step; static | Local Dorn v1 | Pass | Not applicable (Unix recipe) | Pass |
+| `pcre2` | PCRE2 10.45 | CMake; static, 8-bit API | Local Dorn v1 | Pass | Untested | Pass |
+| `libuv` | libuv 1.51.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass |
+| `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass (CMake policy minimum 3.5) |
+| `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Untested | Pass |
+| `libogg` | libogg 1.3.5 | Autotools; static | Local Dorn v1 | Pass | Not applicable (Autotools backend) | Pass |
 
 zlib 1.3.1's CMake project always generates both static and shared targets.
 The fixture disables versioned SONAME symlinks, as in the existing zlib e2e
