@@ -256,6 +256,20 @@ fn exact_ignores_missing_registries_of_out_of_range_releases() {
         "1.0.0",
         vec![dep("top", "=1")],
     );
+    add(
+        &mut registry,
+        &source,
+        "other",
+        "1.0.0",
+        vec![dep("top", ">=1")],
+    );
+    add(
+        &mut registry,
+        &source,
+        "cap",
+        "1.0.0",
+        vec![dep("top", "<2")],
+    );
     let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
     let req = request(vec![dep("top", "=1")]);
     let abis: Vec<_> = req.roots[0].targets.iter().map(exact_abi).collect();
@@ -264,7 +278,11 @@ fn exact_ignores_missing_registries_of_out_of_range_releases() {
         variants: &|_, _| vec![from_source(0)],
     };
     for solver in [&PubGrubSolver as &dyn Solver, &exact] {
-        for req in [&req, &request(vec![dep("app", "*")])] {
+        for req in [
+            &req,
+            &request(vec![dep("app", "*")]),
+            &request(vec![dep("cap", "*"), dep("other", "*")]),
+        ] {
             let lock = solver.solve(req, &registries).unwrap_or_else(|error| {
                 panic!("{} failed on a pinned release: {error}", solver.name())
             });

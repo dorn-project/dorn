@@ -83,10 +83,23 @@ impl ExactSolver<'_> {
         let mut graph = BTreeMap::new();
         let mut visited = BTreeSet::new();
         let mut unsupported = BTreeSet::new();
+        let mut missing_registries = BTreeSet::new();
         while let Some(dep) = pending.pop() {
             let key = dep_key(&dep);
+            if missing_registries.contains(&key.source) {
+                continue;
+            }
             if let std::collections::btree_map::Entry::Vacant(entry) = graph.entry(key.clone()) {
-                entry.insert(provider.catalog.with_versions(&key, Clone::clone)?);
+                match provider.catalog.with_versions(&key, Clone::clone) {
+                    Ok(versions) => entry.insert(versions),
+                    Err(Error::MissingRegistry(source))
+                        if !roots.iter().any(|dep| dep.source == source) =>
+                    {
+                        missing_registries.insert(source);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
             }
             for (version, summary) in &graph[&key] {
                 if !dep.req.matches(version)
@@ -123,7 +136,7 @@ impl ExactSolver<'_> {
         let compile_weight = distance_weight.saturating_mul(1 + graph.len() as u64);
         let mut problem = Problem::new(OptimizationDirection::Minimize);
         let mut variables = BTreeMap::<_, BTreeMap<_, Variable>>::new();
-        let mut feature_choices = Vec::new();
+        let mut blocked = Vec::new();
         let mut options = BTreeMap::new();
         let mut bound = 0u64;
         for (key, versions) in &graph {
@@ -133,10 +146,20 @@ impl ExactSolver<'_> {
                 if !visited.contains(&summary.id) {
                     continue;
                 }
-                if unsupported.contains(&summary.id) {
+                let issue = if unsupported.contains(&summary.id) {
+                    Some(Error::Unimplemented("exact resolution with features"))
+                } else if missing_registries.is_empty() {
+                    None
+                } else {
+                    active(&summary.dependencies, target)
+                        .filter(mandatory)
+                        .find(|dep| missing_registries.contains(&dep.source))
+                        .map(|dep| Error::MissingRegistry(dep.source.clone()))
+                };
+                if let Some(issue) = issue {
                     let var = problem.add_binary_var(0.0);
                     choices.insert(version.clone(), var);
-                    feature_choices.push((key, var));
+                    blocked.push((key, var, issue));
                     continue;
                 }
                 // Only versions affect the graph, so a worse variant cannot improve the solution.
@@ -193,6 +216,10 @@ impl ExactSolver<'_> {
                     continue;
                 };
                 for dep in active(&summary.dependencies, target).filter(mandatory) {
+                    // Unknown registry contents cannot constrain the reachability witness.
+                    if missing_registries.contains(&dep.source) {
+                        continue;
+                    }
                     let allowed = allowed(dep);
                     requirements
                         .entry(dep_key(dep))
@@ -202,7 +229,7 @@ impl ExactSolver<'_> {
                         .or_insert(allowed);
                 }
             }
-            if !feature_choices.is_empty() {
+            if !blocked.is_empty() {
                 for (child, parents) in &requirements {
                     edges.extend(parents.keys().map(|&parent| (key, child.clone(), parent)));
                 }
@@ -224,19 +251,19 @@ impl ExactSolver<'_> {
                 }
             }
         }
-        if !feature_choices.is_empty() {
-            let feature_reachable = reachable_feature(
+        if !blocked.is_empty() {
+            let reachable = reachable_issue(
                 problem.clone(),
                 roots.iter().map(|dep| dep_key(dep)).collect(),
                 edges,
-                &feature_choices,
+                &blocked,
             )
             .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
-            if feature_reachable {
-                return Err(Error::Unimplemented("exact resolution with features"));
+            if let Some(index) = reachable {
+                return Err(blocked.swap_remove(index).2);
             }
             problem.add_constraint(
-                feature_choices.into_iter().map(|(_, var)| (var, 1.0)),
+                blocked.into_iter().map(|(_, var, _)| (var, 1.0)),
                 ComparisonOp::Eq,
                 0.0,
             );
@@ -271,13 +298,13 @@ impl ExactSolver<'_> {
     }
 }
 
-fn reachable_feature(
+fn reachable_issue(
     mut problem: Problem,
     roots: BTreeSet<PackageKey>,
     edges: Vec<(&PackageKey, PackageKey, Variable)>,
-    feature_choices: &[(&PackageKey, Variable)],
-) -> Result<bool, microlp::Error> {
-    // A unit of flow witnesses a path from a root to a selected feature-bearing release.
+    blocked: &[(&PackageKey, Variable, Error)],
+) -> Result<Option<usize>, microlp::Error> {
+    // A unit of flow witnesses a path from a root to a selected release with a deferred error.
     let mut balances = BTreeMap::<PackageKey, BTreeMap<Variable, f64>>::new();
     let arc = |problem: &mut Problem, selected| {
         let flow = problem.add_var(0.0, (0.0, 1.0));
@@ -298,21 +325,27 @@ fn reachable_feature(
             balances.entry(child).or_default().insert(flow, 1.0);
         }
     }
-    let sinks = feature_choices
+    let sinks = blocked
         .iter()
-        .map(|&(key, selected)| {
-            let flow = arc(&mut problem, selected);
-            balances.entry(key.clone()).or_default().insert(flow, -1.0);
+        .map(|(key, selected, _)| {
+            let flow = arc(&mut problem, *selected);
+            balances
+                .entry((*key).clone())
+                .or_default()
+                .insert(flow, -1.0);
             (flow, 1.0)
         })
         .collect::<Vec<_>>();
-    problem.add_constraint(sinks, ComparisonOp::Eq, 1.0);
+    problem.add_constraint(sinks.iter().copied(), ComparisonOp::Eq, 1.0);
     for balance in balances.into_values() {
         problem.add_constraint(balance, ComparisonOp::Eq, 0.0);
     }
     match problem.solve() {
-        Ok(_) => Ok(true),
-        Err(microlp::Error::Infeasible) => Ok(false),
+        Ok(solution) => {
+            Ok((0..sinks.len())
+                .max_by(|&a, &b| solution[sinks[a].0].total_cmp(&solution[sinks[b].0])))
+        }
+        Err(microlp::Error::Infeasible) => Ok(None),
         Err(error) => Err(error),
     }
 }
