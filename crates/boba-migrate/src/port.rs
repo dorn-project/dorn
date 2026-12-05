@@ -328,6 +328,7 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
     let mut backend = None;
     let mut options = Table::new();
     let mut conditions = 0usize;
+    let mut source_root = None;
     for (command, args) in commands(&text) {
         let get = |key| {
             args.iter()
@@ -383,6 +384,9 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                             "ignoring additional source in {command}; review overlays and mirrors"
                         ));
                     } else {
+                        if command == "vcpkg_from_github" {
+                            source_root = get("OUT_SOURCE_PATH").map(|name| format!("${{{name}}}"));
+                        }
                         *slot = Some(release);
                     }
                 } else {
@@ -411,6 +415,13 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                     "meson"
                 };
                 backend = Some(kind);
+                if let Some(path) =
+                    get("SOURCE_PATH").filter(|path| Some(*path) != source_root.as_deref())
+                {
+                    import.warn(format!(
+                        "{command} SOURCE_PATH {path:?} was not translated; the native backend builds from the archive root"
+                    ));
+                }
                 if let Some(start) = args.iter().position(|arg| arg == "OPTIONS") {
                     for option in args.iter().skip(start + 1).take_while(|arg| {
                         !matches!(
@@ -551,6 +562,42 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_vcpkg(text: &str) -> (Result<Port, Error>, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("vcpkg.json");
+        fs::write(&input, r#"{"name":"demo","version":"1.0.0"}"#).unwrap();
+        fs::write(
+            input.with_file_name("portfile.cmake"),
+            text.replace("@SHA@", &"0".repeat(128)),
+        )
+        .unwrap();
+        let mut import = Import {
+            ecosystem: Ecosystem::Vcpkg,
+            registry: "vcpkg".into(),
+            mappings: BTreeMap::new(),
+            warnings: Vec::new(),
+        };
+        let port = vcpkg_port(&mut import, &input);
+        (port, import.warnings)
+    }
+
+    #[test]
+    fn reports_untranslated_source_subdirectory() {
+        let root = "vcpkg_from_github(OUT_SOURCE_PATH SRC REPO test/project REF v1 SHA512 @SHA@)";
+        let (_, warnings) = parse_vcpkg(&format!(
+            "{root}\nvcpkg_cmake_configure(SOURCE_PATH \"${{SRC}}/cmake\")"
+        ));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("SOURCE_PATH") && w.contains("/cmake"))
+        );
+        let (_, warnings) = parse_vcpkg(&format!(
+            "{root}\nvcpkg_cmake_configure(SOURCE_PATH \"${{SRC}}\")"
+        ));
+        assert!(warnings.iter().all(|w| !w.contains("SOURCE_PATH")));
+    }
 
     #[test]
     fn conan_source_mirrors_use_first_url_and_report_alternatives() {
