@@ -624,21 +624,18 @@ pub(super) fn load_project(
     }
     let default = SourceId::default_registry();
     if let Some(paths) = paths {
-        if !adapters.contains_key(&default) {
+        if let std::collections::btree_map::Entry::Vacant(entry) = adapters.entry(default) {
             let adapter = SparseHttpRegistry::open(
                 boba_core::DEFAULT_REGISTRY_URL,
-                default.clone(),
+                entry.key().clone(),
                 &paths.root.join("registry"),
                 offline,
             )?;
-            adapters.insert(
-                default,
-                Box::new(if memoize_indexes {
-                    adapter.memoize_indexes()
-                } else {
-                    adapter
-                }),
-            );
+            entry.insert(Box::new(if memoize_indexes {
+                adapter.memoize_indexes()
+            } else {
+                adapter
+            }));
         }
     }
     Ok(Project {
