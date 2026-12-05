@@ -98,6 +98,13 @@ the controls that stayed out of production. Performance was measured on Linux x8
 | [x] **G8** Static migration | migrate, cli | G4 | Any | Import Conan and vcpkg metadata into native manifests and reviewed local registry entries; no foreign runtime. |
 | [x] **E1** IDE output | build, cli | C3, X1 | Any | Per-target compile commands, consumer flags (target, sysroot, system headers) and CMake toolchain/presets. Host installs keep `.dorn/prefix`; non-host installs and consumer settings use `.dorn/targets/<triple>/prefix`. x86-64 → AArch64 consumer preset verified on Linux with both targets installed. Windows and macOS unverified; Meson/Autotools command export deferred. |
 
+### Git registry architecture
+
+| Item | Crates | Needs | Agent OS | Notes |
+| --- | --- | --- | --- | --- |
+| [x] **G9** Git registry v2 format | index | G2, G3 | Ubuntu | Registry spec, schemas and fixture; wire encoding, validation and signing API. Verified on Linux x86-64; Linux ARM64, Windows and macOS unverified. |
+| [ ] **G10** Git registry maintenance | index | G9 | Any | Deterministic index generation, local verification and signing tools, key management, CI, and golden packages. |
+
 ## Remaining limitations
 
 - **Native validation:** Windows ARM64 is cross-build only (MSBuild); native
