@@ -445,13 +445,58 @@ fn is_archive(url: &str) -> bool {
     })
 }
 
+fn bracket_length(text: &str) -> Option<usize> {
+    let after_open = text.strip_prefix('[')?;
+    let equals = after_open.bytes().take_while(|&byte| byte == b'=').count();
+    let body = after_open[equals..].strip_prefix('[')?;
+    let close = format!("]{}]", &after_open[..equals]);
+    Some(
+        body.find(&close)
+            .map_or(text.len(), |offset| equals + 2 + offset + close.len()),
+    )
+}
+
+fn without_cmake_comments(text: &str) -> String {
+    let mut output = String::new();
+    let mut chars = text.char_indices().peekable();
+    let mut quoted = false;
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '\\' => {
+                output.push(ch);
+                if let Some((_, next)) = chars.next() {
+                    output.push(next);
+                }
+            }
+            '"' => {
+                quoted = !quoted;
+                output.push(ch);
+            }
+            '#' if !quoted => {
+                if let Some(length) = bracket_length(&text[index + 1..]) {
+                    while chars.next_if(|&(i, _)| i < index + 1 + length).is_some() {}
+                } else {
+                    while chars.next_if(|&(_, ch)| ch != '\n').is_some() {}
+                }
+                output.push(' ');
+            }
+            '[' if !quoted => {
+                let end = index + bracket_length(&text[index..]).unwrap_or(1);
+                while chars.next_if(|&(i, _)| i < end).is_some() {}
+                output.push_str(&text[index..end]);
+            }
+            _ => output.push(ch),
+        }
+    }
+    output
+}
+
 fn commands(text: &str) -> Vec<(String, Vec<String>)> {
+    let text = without_cmake_comments(text);
     let mut commands = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
-        if ch == '#' {
-            while chars.next_if(|&(_, ch)| ch != '\n').is_some() {}
-        } else if ch.is_ascii_alphabetic() || ch == '_' {
+        if ch.is_ascii_alphabetic() || ch == '_' {
             while chars
                 .next_if(|&(_, ch)| ch.is_ascii_alphanumeric() || ch == '_')
                 .is_some()
@@ -469,7 +514,6 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
                         chars.next();
                     }
                     '"' => quoted = !quoted,
-                    '#' if !quoted => while chars.next_if(|&(_, ch)| ch != '\n').is_some() {},
                     '(' if !quoted => depth += 1,
                     ')' if !quoted => {
                         depth -= 1;
@@ -490,6 +534,16 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cmake_comments_do_not_supply_commands_or_options() {
+        assert_eq!(
+            commands(
+                "#[=[\nfake(hidden)\n]=]\n# fake(line)\nreal(\"#literal\"\n#[[ junk ) ]] -Dlive=ON # hidden\n)"
+            ),
+            vec![("real".into(), vec!["#literal".into(), "-Dlive=ON".into()])]
+        );
+    }
 
     #[test]
     fn archive_pin_is_checked_before_returning_blake3() {
