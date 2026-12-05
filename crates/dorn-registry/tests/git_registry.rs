@@ -1,4 +1,4 @@
-//! Git registry v2 client behavior against local `file://` copies of the signed fixture.
+//! Git registry v1 client behavior against local `file://` copies of the signed fixture.
 
 use std::{
     fs,
@@ -254,7 +254,9 @@ fn rejects_untrusted_stale_and_tampered_heads() {
     assert!(matches!(rolled.snapshot(), Err(Error::Signature(_))));
 
     // A shard edited after signing fails its manifest digest on first read.
-    let shard = upstream.work.join("index/v2/packages/demo/base.json");
+    let shard = upstream.work.join(dorn_index::package_index_path(
+        &"demo/base".parse().unwrap(),
+    ));
     let text = fs::read_to_string(&shard).unwrap().replace("MIT", "BSD");
     fs::write(&shard, text).unwrap();
     upstream.publish(10, |_, _| {});

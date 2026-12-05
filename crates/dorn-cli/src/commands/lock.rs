@@ -689,7 +689,7 @@ pub(crate) fn workspace_manifest(manifest: &Path) -> std::path::PathBuf {
 
 pub(super) struct Project {
     pub registries: Registries,
-    /// Git registry v2 adapters, also present in `registries`.
+    /// Git registry v1 adapters, also present in `registries`.
     pub git: BTreeMap<SourceId, Rc<GitRegistry>>,
     pub cache: Option<dorn_manifest::Cache>,
     roots: Vec<ResolveRoot>,

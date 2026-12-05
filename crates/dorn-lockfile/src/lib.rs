@@ -65,7 +65,7 @@ pub struct LockedRoot {
     pub targets: Vec<Target>,
 }
 
-/// A signed Git registry v2 head; transport URL, ref and keys stay local policy.
+/// A signed Git registry v1 head; transport URL, ref and keys stay local policy.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LockedRegistry {

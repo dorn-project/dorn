@@ -825,7 +825,7 @@ source = "registry+conan+https://conan.example/"
 checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
 ```
 
-#### Git registry v2 in the manifest and lock
+#### Git registry v1 in the manifest and lock
 
 A manifest enables a Git registry with `protocol = "git"`. `url` is the signed
 registry identity (HTTPS), `index` the Git transport location (defaults to `url`;
@@ -849,7 +849,7 @@ the transport location, ref and keys stay local policy:
 ```toml
 [[registry]]
 source = "registry+dorn+https://github.com/dorn-project/registry"
-format = 2
+format = 1
 revision = "<64-hex SHA-256 commit OID>"
 sequence = 7
 manifest = "blake3:<manifest digest>"

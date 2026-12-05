@@ -27,7 +27,7 @@ pub struct Manifest {
     pub registry_keys: BTreeMap<String, Vec<String>>,
     /// Project-relative local Dorn registries with reviewed Conan/vcpkg replacements.
     pub registry_overlays: BTreeMap<String, String>,
-    /// Aliases served by signed Git registry v2 snapshots; `registry_indexes` holds
+    /// Aliases served by signed Git registry v1 snapshots; `registry_indexes` holds
     /// their fetch location and `registry_keys` their pinned Ed25519 keys.
     pub registry_git: BTreeMap<String, GitRegistry>,
     pub dependencies: BTreeMap<PackageName, Dependency>,

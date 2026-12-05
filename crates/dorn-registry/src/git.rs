@@ -1,4 +1,4 @@
-//! Signed Git registry v2 snapshots read from a local bare partial clone.
+//! Signed Git registry v1 snapshots read from a local bare partial clone.
 //! `dorn-index` owns the wire format; this adapter owns transport, checkpoints and lazy reads.
 
 use std::{
