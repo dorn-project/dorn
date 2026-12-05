@@ -913,7 +913,11 @@ mod tests {
         };
         assert!(args("c17", false).unwrap().contains(&"/std:c17".into()));
         for standard in ["latest", "clatest"] {
-            assert!(args(standard, false).unwrap().contains(&"/std:clatest".into()));
+            assert!(
+                args(standard, false)
+                    .unwrap()
+                    .contains(&"/std:clatest".into())
+            );
         }
         assert!(args("99", false).is_err());
         assert!(

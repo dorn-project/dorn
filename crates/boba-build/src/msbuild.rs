@@ -203,6 +203,7 @@ fn build_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
         project(ctx)?.into_os_string(),
         "/nologo".into(),
         "/t:Build".into(),
+        "/noAutoResponse".into(),
         "/nr:false".into(),
         format!("/m:{}", ctx.jobs.max(1)).into(),
         format!("/p:Configuration={config}").into(),
@@ -713,6 +714,11 @@ mod tests {
             } else {
                 ""
             };
+            fs::write(
+                ctx.source_dir.parent().unwrap().join("Directory.Build.rsp"),
+                "/p:BobaConsumerResponse=true\n",
+            )
+            .unwrap();
             fs::write(ctx.source_dir.join("test.vcxproj"), PROJECT).unwrap();
             fs::write(
                 ctx.source_dir.join("package-hook.props"),
@@ -792,6 +798,7 @@ mod tests {
   <PropertyGroup><ForceImportBeforeCppTargets>$(MSBuildProjectDirectory)\package-hook.props</ForceImportBeforeCppTargets></PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="CheckOutDir">
+    <Error Condition="'$(BobaConsumerResponse)' == 'true'" Text="loaded consumer Directory.Build.rsp" />
     <Error Condition="'$(BobaPackageHookLoaded)' != 'true'" Text="package ForceImportBeforeCppTargets hook was not imported" />
     <WriteLinesToFile File="$(OutDirCheckFile)" Lines="OutDir" Overwrite="true" />
   </Target>
