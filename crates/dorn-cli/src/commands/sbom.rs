@@ -107,7 +107,7 @@ pub(crate) fn run(manifest: &Path, target: &Target, timestamp: bool) -> Result<(
         "components": components, "dependencies": dependencies,
     });
     if timestamp {
-        bom["metadata"] = json!({"timestamp": time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).map_err(|error| Error::RegistryConfig(error.to_string()))?});
+        bom["metadata"] = json!({"timestamp": utc_rfc3339(std::time::SystemTime::now())});
     }
     let mut out = std::io::stdout().lock();
     serde_json::to_writer_pretty(&mut out, &bom)?;
@@ -117,4 +117,42 @@ pub(crate) fn run(manifest: &Path, target: &Target, timestamp: bool) -> Result<(
         source,
     })?;
     Ok(())
+}
+
+fn utc_rfc3339(now: std::time::SystemTime) -> String {
+    let secs = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (hour, min, sec) = (rem / 3_600, (rem % 3_600) / 60, rem % 60);
+    // Howard Hinnant's civil_from_days algorithm (days since 1970-01-01).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::utc_rfc3339;
+
+    #[test]
+    fn formats_utc_rfc3339_timestamps() {
+        assert_eq!(utc_rfc3339(UNIX_EPOCH), "1970-01-01T00:00:00Z");
+        // 2024-02-29T12:34:56Z (leap day)
+        assert_eq!(
+            utc_rfc3339(UNIX_EPOCH + Duration::from_secs(1_709_210_096)),
+            "2024-02-29T12:34:56Z"
+        );
+    }
 }
