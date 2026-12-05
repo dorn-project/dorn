@@ -38,17 +38,22 @@ if [ -z "$TARGET" ]; then
     TARGET="$(rustc -vV | awk '/^host:/ { print $2 }')"
 fi
 
+CARGO_VERSION="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' "$REPO_ROOT/Cargo.toml")"
 if [ -z "$VERSION" ]; then
-    VERSION="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' "$REPO_ROOT/Cargo.toml")"
+    VERSION="$CARGO_VERSION"
+elif [ "$VERSION" != "$CARGO_VERSION" ]; then
+    echo "error: requested version '$VERSION' does not match Cargo.toml version '$CARGO_VERSION'" >&2
+    exit 1
 fi
 
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
 
 echo "Building dorn $VERSION for $TARGET..."
-(cd "$REPO_ROOT" && cargo build --release --locked --target "$TARGET" -p dorn-cli)
+(cd "$REPO_ROOT" && cargo build --release --locked --target-dir "$TARGET_DIR" --target "$TARGET" -p dorn-cli)
 
-BIN="$REPO_ROOT/target/$TARGET/release/dorn"
+BIN="$TARGET_DIR/$TARGET/release/dorn"
 if [ ! -x "$BIN" ]; then
     echo "expected binary not found: $BIN" >&2
     exit 1
@@ -74,11 +79,50 @@ if [ "$TARGET" = "$HOST_TARGET" ]; then
 fi
 
 ARCHIVE="$OUT_DIR/$PKG.tar.gz"
+GNU_TAR=""
 if tar --version 2>/dev/null | grep -qi "gnu tar"; then
-    tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
+    GNU_TAR="tar"
+elif command -v gtar >/dev/null 2>&1 && gtar --version 2>/dev/null | grep -qi "gnu tar"; then
+    GNU_TAR="gtar"
+fi
+
+if [ -n "$GNU_TAR" ]; then
+    "$GNU_TAR" --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
         -C "$TMP_DIR" -cf - "$PKG" | gzip -n -9 > "$ARCHIVE"
+elif command -v python3 >/dev/null 2>&1; then
+    python3 - "$TMP_DIR" "$PKG" "$ARCHIVE" <<'PY'
+import gzip, os, sys, tarfile
+
+root, pkg, out = sys.argv[1], sys.argv[2], sys.argv[3]
+base = os.path.join(root, pkg)
+paths = []
+for dirpath, dirnames, filenames in os.walk(base):
+    dirnames.sort()
+    filenames.sort()
+    paths.append(dirpath)
+    for f in filenames:
+        paths.append(os.path.join(dirpath, f))
+
+with open(out, "wb") as raw:
+    with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.GNU_FORMAT) as tf:
+            for p in paths:
+                arcname = os.path.relpath(p, root)
+                ti = tf.gettarinfo(p, arcname=arcname)
+                ti.uid = 0
+                ti.gid = 0
+                ti.uname = ""
+                ti.gname = ""
+                ti.mtime = 0
+                if ti.isfile():
+                    with open(p, "rb") as fh:
+                        tf.addfile(ti, fh)
+                else:
+                    tf.addfile(ti)
+PY
 else
-    COPYFILE_DISABLE=1 tar -C "$TMP_DIR" -cf - "$PKG" | gzip -n -9 > "$ARCHIVE"
+    echo "error: GNU tar (tar/gtar) or python3 is required for deterministic archives" >&2
+    exit 1
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
