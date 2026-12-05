@@ -280,7 +280,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             &registries,
             guided_seed.ok_or("missing Resolvo seed")?,
             &variants_for,
-            &abi,
+            Some(&abi),
             lns::Budget {
                 started,
                 seconds: args
@@ -405,7 +405,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                         )
                     })
                 } else {
-                    lns::hybrid(&request, &registries, &variants_for, &abi, started, seconds)
+                    lns::hybrid(
+                        &request,
+                        &registries,
+                        &variants_for,
+                        Some(&abi),
+                        started,
+                        seconds,
+                    )
                 };
                 match result {
                     Ok(result) => result,
@@ -428,7 +435,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     &registries,
                     lock,
                     &variants_for,
-                    &abi,
+                    Some(&abi),
                     lns::Budget {
                         started,
                         seconds,

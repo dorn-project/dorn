@@ -9,7 +9,7 @@ use std::{
 
 use boba_abi::AbiProfile;
 use boba_core::{
-    DependencySpec, Digest, PackageId, PackageKey, PackageName, PackageSummary, Version,
+    DependencySpec, Digest, PackageId, PackageKey, PackageName, PackageSummary, Target, Version,
 };
 use boba_lockfile::{LockedDependency, Lockfile};
 use boba_registry::MemoryRegistry;
@@ -68,7 +68,7 @@ pub fn hybrid(
     request: &ResolveRequest,
     registries: &Registries,
     variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
-    abi: &AbiProfile,
+    abi: Option<&AbiProfile>,
     started: Instant,
     seconds: u64,
 ) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
@@ -105,7 +105,7 @@ pub fn search(
     registries: &Registries,
     mut lock: Lockfile,
     variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
-    abi: &AbiProfile,
+    abi: Option<&AbiProfile>,
     budget: Budget,
 ) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
     let prepare = Instant::now();
@@ -119,8 +119,10 @@ pub fn search(
         .ok_or("invalid LNS wall budget")?;
     let mut work_left = budget.seconds.saturating_mul(180_000);
     let deterministic = budget.deterministic;
-    if root.targets.as_slice() != [abi.target.clone()] || root.dependencies.iter().any(unsupported)
-    {
+    let [target] = root.targets.as_slice() else {
+        return Err("hybrid requires one target".into());
+    };
+    if abi.is_some_and(|abi| &abi.target != target) || root.dependencies.iter().any(unsupported) {
         return Err(
             "hybrid requires one target and unconditional, feature-free dependencies".into(),
         );
@@ -136,6 +138,9 @@ pub fn search(
                 source: p.source.clone(),
             };
             let variants = variants_for(&package);
+            if abi.is_none() && variants.iter().any(|v| !v.cached_abis.is_empty()) {
+                return Err("hybrid requires an ABI for ABI-aware variants".into());
+            }
             let variant = match budget.strategy {
                 Strategy::Random(_) => variants.into_iter().next(),
                 _ => variants
@@ -165,7 +170,7 @@ pub fn search(
     let mut releases = Releases::new();
     let mut parents = BTreeMap::<_, BTreeSet<_>>::new();
     let mut neighbors = BTreeMap::<_, BTreeSet<_>>::new();
-    let finish = |lock, incumbent| finish(lock, root, abi, incumbent);
+    let finish = |lock, incumbent| finish(lock, root, target, incumbent);
     for p in &lock.packages {
         if Instant::now() >= deadline {
             return if deterministic {
@@ -404,7 +409,7 @@ pub fn search(
                 .flat_map(|name| releases[name].values())
                 .map(|summary| (summary.id.clone(), models[&summary.id].clone()))
                 .collect();
-            let worker_abi = abi.clone();
+            let worker_abi = abi.cloned();
             let (tx, rx) = mpsc::sync_channel(1);
             let source = releases[center][&incumbent[center].0].id.source.clone();
             let required = free
@@ -414,7 +419,7 @@ pub fn search(
             thread::spawn(move || {
                 let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
                 let result = ExactSolver {
-                    abis: std::slice::from_ref(&worker_abi),
+                    abis: worker_abi.as_slice(),
                     variants: &|_, id| entries[id].clone(),
                 }
                 .solve_requiring(&request, &registries, &required)
@@ -469,7 +474,7 @@ pub fn search(
     }
     if changed {
         apply(&mut lock, root, &releases, &incumbent)?;
-        if lock.graph_for(&abi.target)?.packages.len() != lock.packages.len() {
+        if lock.graph_for(target)?.packages.len() != lock.packages.len() {
             return Err("hybrid candidate changed the reachable package set".into());
         }
     }
@@ -644,7 +649,7 @@ fn score<'a>(
     choices: impl Iterator<Item = (&'a PackageName, &'a Choice)>,
     releases: &Releases,
     models: &BTreeMap<PackageId, Vec<BuildVariant>>,
-    abi: &AbiProfile,
+    abi: Option<&AbiProfile>,
 ) -> Result<Score, Box<dyn Error>> {
     let mut total = (0, 0, 0);
     for (name, (version, variant)) in choices {
@@ -666,17 +671,15 @@ fn score<'a>(
     Ok(total)
 }
 
-fn variant_cost(build: &BuildVariant, abi: &AbiProfile) -> (u64, u64) {
-    match build.cached_abi(abi) {
-        Some(hit) => (0, u64::from(hit != abi)),
-        None => (u64::from(build.compile_cost), 0),
-    }
+fn variant_cost(build: &BuildVariant, abi: Option<&AbiProfile>) -> (u64, u64) {
+    abi.and_then(|abi| build.cached_abi(abi).map(|hit| (0, u64::from(hit != abi))))
+        .unwrap_or((u64::from(build.compile_cost), 0))
 }
 
 fn finish(
     lock: Lockfile,
     root: &ResolveRoot,
-    abi: &AbiProfile,
+    target: &Target,
     mut incumbent: Choices,
 ) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
     let variants = lock
@@ -688,7 +691,7 @@ fn finish(
                 .remove(&pkg.name)
                 .ok_or("missing incumbent package")?;
             Ok(SelectedVariant {
-                target: abi.target.clone(),
+                target: target.clone(),
                 package: PackageId {
                     source: pkg.source.clone(),
                     name: pkg.name.clone(),

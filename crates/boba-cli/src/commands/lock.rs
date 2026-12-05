@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
 use boba_abi::AbiProfile;
 use boba_cache::{BinaryCache, LocalBinaryCache};
 use boba_cas::LocalCas;
@@ -257,13 +258,11 @@ fn optimize(
             let [target] = root.targets.as_slice() else {
                 return Err("hybrid requires one target".into());
             };
-            let env = boba_toolchain::ProbeEnv::from_process();
-            let abi: AbiProfile = toolchain(&env, target)?.abi_profile("release", None)?;
             let (lock, _) = crate::joint_search::hybrid(
                 request,
                 registries,
-                &|id| variants(&abi.target, id),
-                &abi,
+                &|id| variants(target, id),
+                None,
                 started,
                 options.seconds,
             )?;
