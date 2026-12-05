@@ -191,6 +191,10 @@ fn explicit_strip_counts_and_ordered_patches_leave_cas_untouched() {
         apply_patches(&staged, &[patch("one", "four")]),
         Err(Error::Patch(1, _))
     ));
+    fs::write(staged.join("lines"), "x\nb\ny\nb\n").unwrap();
+    let interior = b"--- a/lines\n+++ b/lines\n@@ -2 +2 @@\n-b\n+B\n".to_vec();
+    apply_patches(&staged, &[interior]).unwrap();
+    assert_eq!(fs::read(staged.join("lines")).unwrap(), b"x\nB\ny\nb\n");
     let escape = b"--- /dev/null\n+++ b/../outside.c\n@@ -0,0 +1 @@\n+x\n".to_vec();
     assert!(matches!(
         apply_patches(&staged, &[escape]),

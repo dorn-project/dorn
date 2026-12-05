@@ -147,7 +147,8 @@ fn strip_chain(
 pub fn apply_patches(dir: &Path, patches: &[Vec<u8>]) -> Result<(), Error> {
     for (index, patch) in patches.iter().enumerate() {
         let mut child = Command::new("git")
-            .args(["apply", "--whitespace=nowarn", "-p1", "-"])
+            // Without --unidiff-zero, context-free hunks anchor to the file start or end.
+            .args(["apply", "--whitespace=nowarn", "--unidiff-zero", "-p1", "-"])
             .current_dir(dir)
             // A missing GIT_DIR runs `git apply` outside any repository, so a `.git` shipped
             // in the archive never supplies config (e.g. `core.fsmonitor` commands).
