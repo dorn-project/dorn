@@ -426,7 +426,11 @@ fn msvc_compile_args(
         let mode = if cxx { "c++" } else { "c" };
         let version = standard.strip_prefix(mode).unwrap_or(standard);
         if clang {
-            args.push(format!("/clang:-std={mode}{version}").into());
+            args.push(match (cxx, version) {
+                (true, "latest") => "/std:c++latest".into(),
+                (true, "23preview") => "/clang:-std=c++23".into(),
+                _ => format!("/clang:-std={mode}{version}").into(),
+            });
         } else {
             if !cxx && !matches!(version, "11" | "17") {
                 return Err(invalid(format!(
@@ -910,6 +914,27 @@ mod tests {
                 .unwrap()
                 .contains(&"/clang:-std=c99".into())
         );
+    }
+
+    #[test]
+    fn clang_cl_translates_msvc_cpp_standard_aliases() {
+        for (standard, expected) in [
+            ("c++latest", "/std:c++latest"),
+            ("23preview", "/clang:-std=c++23"),
+            ("c++17", "/clang:-std=c++17"),
+        ] {
+            let args = msvc_compile_args(
+                Path::new("0.obj"),
+                false,
+                true,
+                Some(standard),
+                true,
+                &[],
+                &BTreeMap::new(),
+            )
+            .unwrap();
+            assert_eq!(args.last().unwrap(), expected);
+        }
     }
 
     #[cfg(windows)]
