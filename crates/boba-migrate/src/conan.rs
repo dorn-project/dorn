@@ -159,8 +159,8 @@ pub(crate) fn backend(text: &str) -> Option<&'static str> {
     meson.then_some("meson")
 }
 
-/// Describes the first statement in a `source`, `generate`, `build`, `configure` or `layout`
-/// hook that the static translation cannot reproduce.
+/// Describes the first statement in a `source`, `generate`, `build`, `configure`, `layout` or
+/// `package` hook that the static translation cannot reproduce.
 pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
     let mut triple = None;
     let mut hook: Option<(&str, usize)> = None;
@@ -183,7 +183,7 @@ pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
                     .filter(|name| {
                         matches!(
                             *name,
-                            "source" | "generate" | "build" | "configure" | "layout"
+                            "source" | "generate" | "build" | "configure" | "layout" | "package"
                         )
                     })
                     .map(|name| (name, indent));
@@ -284,6 +284,15 @@ fn translatable(hook: &str, statement: &str) -> bool {
                     || removed("self.settings.rm_safe(")
             }
             "layout" => matches!(statement, "cmake_layout(self)" | "basic_layout(self)"),
+            // Removals are skipped: Boba keeps the upstream install output the recipe prunes.
+            "package" => {
+                assigned(&["CMake", "Meson"])
+                    || called(&["CMake", "Meson"], &["install"])
+                    || (statement.starts_with("copy(self,")
+                        && (statement.contains("\"licenses\"") || statement.contains("'licenses'")))
+                    || ((statement.starts_with("rm(self,") || statement.starts_with("rmdir(self,"))
+                        && statement.contains("self.package_folder"))
+            }
             _ => false,
         }
 }
@@ -628,6 +637,10 @@ class Recipe(ConanFile):
             (
                 "def build(\n            self):\n        pass",
                 "build() has untranslated signature `defbuild(`",
+            ),
+            (
+                "def package(self):\n        save(self, 'include/gen.h', '')",
+                "package() uses untranslated `save(self,'include/gen.h','')`",
             ),
             (
                 "def build(self):\n        def helper():\n            pass",

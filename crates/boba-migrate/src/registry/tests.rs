@@ -321,7 +321,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             "conan/demo 1.1.0: conandata.yml patches are not applied",
             "conan/demo 2.0: conanfile.py generate() uses untranslated `tc.variables.update({\"X\":1})`",
             "conan/demo 3.0.0: conanfile.py build() uses untranslated `CMake(self).configure(build_script_folder=\"src\")`",
-            "conan/demo 4.0.0: conanfile.py copies files outside CMake install rules",
+            "conan/demo 4.0.0: conanfile.py package() uses untranslated `copy(self,\"*.h\",self.source_folder,self.package_folder)`",
             "conan/demo 5.0.0: conanfile.py build() uses untranslated `CMake(self).configure(variables={\"X\":\"1\"})`",
             "conan/demo 6.0.0: conanfile.py layout() uses untranslated `cmake_layout(self,src_folder=\"src\")`",
             "conan/demo 7.0.0: conanfile.py source() uses untranslated `get(self,**self.conan_data[\"sources\"][self.version])`",
