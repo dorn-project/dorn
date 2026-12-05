@@ -246,6 +246,17 @@ impl Profile {
     }
 }
 
+fn write_stdout(write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>) -> Result<(), Error> {
+    let mut out = io::stdout().lock();
+    write(&mut out)
+        .and_then(|()| io::Write::flush(&mut out))
+        .map_err(|source| Error::Io {
+            action: "write",
+            path: PathBuf::from("<stdout>"),
+            source,
+        })
+}
+
 pub fn run() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -258,6 +269,22 @@ pub fn run() -> ExitCode {
             };
         }
     };
+    if let Command::Completions { shell } = cli.command {
+        let result = write_stdout(|out| {
+            use clap_complete::Generator;
+            let mut cmd = Cli::command();
+            cmd.set_bin_name("dorn");
+            cmd.build();
+            shell.try_generate(&cmd, out)
+        });
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprint!("{}", diagnostics::render_error(&error, false));
+                diagnostics::exit_code(&error)
+            }
+        };
+    }
     let host = Target::host();
     let env = |key: &str| std::env::var_os(key);
     let fallback_color = diagnostics::should_use_color(
@@ -417,20 +444,15 @@ pub fn run() -> ExitCode {
                 offline_resolved,
                 color_resolved,
             );
-            if json {
-                serde_json::to_string_pretty(&effective)
-                    .map(|text| println!("{text}"))
-                    .map_err(Into::into)
+            let text = if json {
+                serde_json::to_string_pretty(&effective).map(|text| text + "\n")
             } else {
-                print!("{}", effective.format_text());
-                Ok(())
-            }
+                Ok(effective.format_text())
+            };
+            text.map_err(Error::from)
+                .and_then(|text| write_stdout(|out| out.write_all(text.as_bytes())))
         }
-        Command::Completions { shell } => {
-            let mut cmd = Cli::command();
-            clap_complete::generate(shell, &mut cmd, "dorn", &mut io::stdout());
-            Ok(())
-        }
+        Command::Completions { .. } => unreachable!("handled before configuration loading"),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
