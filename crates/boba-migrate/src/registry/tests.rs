@@ -255,7 +255,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             (
                 "recipes/demo/vars/conanfile.py",
                 &format!(
-                    "{RECIPE}\n    def build(self):\n        CMake(self).configure(variables={{\"X\": \"1\"}})\n"
+                    "{RECIPE}\n    def build(self):\n        CMake(self).configure(variables = {{\"X\": \"1\"}})\n"
                 ),
             ),
             ("recipes/demo/vars/conandata.yml", "sources: {}\n"),

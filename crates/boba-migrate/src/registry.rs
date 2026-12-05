@@ -83,6 +83,8 @@ fn conan_folder(
         .map_err(index)?;
     let mut import = upstream(Ecosystem::Conan);
     let deps = conan::dependencies(&mut import, &text, true);
+    // Python allows spaces around `=`, as in `configure(variables = {...})`.
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     let recipe = if conan::attribute(&text, "name").is_some_and(|name| name != port) {
         Err(format!("{dir}/conanfile.py names a different package"))
     } else if let Some(construct) = [
@@ -94,7 +96,7 @@ fn conan_folder(
         "variables=",
     ]
     .into_iter()
-    .find(|construct| text.contains(construct))
+    .find(|construct| text.contains(construct) || compact.contains(construct))
     {
         Err(format!("conanfile.py uses imperative {construct:?}"))
     } else if text
