@@ -153,6 +153,9 @@ pub fn apply_patches(dir: &Path, patches: &[Vec<u8>]) -> Result<(), Error> {
             // A missing GIT_DIR runs `git apply` outside any repository, so a `.git` shipped
             // in the archive never supplies config (e.g. `core.fsmonitor` commands).
             .env("GIT_DIR", dir.with_extension("no-repository"))
+            // User config such as `apply.ignoreWhitespace` must not loosen matching.
+            .env("GIT_CONFIG_GLOBAL", dir.with_extension("no-config"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("GIT_WORK_TREE")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
