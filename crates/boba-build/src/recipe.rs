@@ -426,6 +426,7 @@ fn msvc_compile_args(
         let mode = if cxx { "c++" } else { "c" };
         if clang {
             args.push(match (cxx, standard) {
+                (false, "latest" | "clatest") => "/clang:-std=c2x".into(),
                 (true, "latest" | "c++latest") => "/std:c++latest".into(),
                 (true, "23preview" | "c++23preview") => "/clang:-std=c++23".into(),
                 _ if standard.as_bytes().first().is_some_and(u8::is_ascii_digit) => {
@@ -435,7 +436,7 @@ fn msvc_compile_args(
             });
         } else {
             let version = standard.strip_prefix(mode).unwrap_or(standard);
-            if !cxx && !matches!(version, "11" | "17") {
+            if !cxx && !matches!(version, "11" | "17" | "latest") {
                 return Err(invalid(format!(
                     "MSVC does not support C standard {standard}"
                 )));
@@ -911,6 +912,9 @@ mod tests {
             msvc_compile_args(object, false, false, Some(standard), clang, &[], &defines)
         };
         assert!(args("c17", false).unwrap().contains(&"/std:c17".into()));
+        for standard in ["latest", "clatest"] {
+            assert!(args(standard, false).unwrap().contains(&"/std:clatest".into()));
+        }
         assert!(args("99", false).is_err());
         assert!(
             args("99", true)
@@ -925,6 +929,8 @@ mod tests {
             (false, "11", "/clang:-std=c11"),
             (false, "c11", "/clang:-std=c11"),
             (false, "gnu11", "/clang:-std=gnu11"),
+            (false, "latest", "/clang:-std=c2x"),
+            (false, "clatest", "/clang:-std=c2x"),
             (true, "17", "/clang:-std=c++17"),
             (true, "c++17", "/clang:-std=c++17"),
             (true, "gnu++17", "/clang:-std=gnu++17"),
