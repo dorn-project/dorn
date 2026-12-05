@@ -1,7 +1,7 @@
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io::{self, BufReader, Read, Seek, SeekFrom},
+    io::{self, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -35,6 +35,20 @@ impl BuildBackend for MsBuildBackend {
         platform(ctx)?;
         project(ctx)?;
         staging(ctx)?;
+        // Stop implicit MSBuild and NuGet searches at the staged source root.
+        for name in [
+            "Directory.Build.props",
+            "Directory.Build.targets",
+            "Directory.Packages.props",
+        ] {
+            match File::create_new(ctx.source_dir.join(name)) {
+                Ok(mut file) => file.write_all(
+                    br#"<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" />"#,
+                )?,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         fs::create_dir_all(ctx.build_dir.join("out"))?;
         Ok(())
     }
@@ -634,14 +648,43 @@ mod tests {
             ]
             .into();
             fs::create_dir_all(&ctx.source_dir).unwrap();
+            fs::write(
+                ctx.source_dir
+                    .parent()
+                    .unwrap()
+                    .join("Directory.Build.props"),
+                DIRECTORY_PROPS.replace("BOBA_DIRECTORY_DEFINE", "BOBA_CONSUMER_DEFINE"),
+            )
+            .unwrap();
+            fs::write(
+                ctx.source_dir
+                    .parent()
+                    .unwrap()
+                    .join("Directory.Build.targets"),
+                r#"<Project><Target Name="ConsumerTarget" BeforeTargets="Build">
+  <Error Text="imported consumer Directory.Build.targets" />
+</Target></Project>"#,
+            )
+            .unwrap();
+            let local_define = if arch == Arch::Aarch64 {
+                fs::write(
+                    ctx.source_dir.join("Directory.Build.props"),
+                    DIRECTORY_PROPS,
+                )
+                .unwrap();
+                "#ifndef BOBA_DIRECTORY_DEFINE\n#error missing package Directory.Build.props\n#endif\n"
+            } else {
+                ""
+            };
             fs::write(ctx.source_dir.join("test.vcxproj"), PROJECT).unwrap();
             fs::write(ctx.source_dir.join("test.sln"), SOLUTION).unwrap();
             fs::write(
                 ctx.source_dir.join("test.c"),
-                "#include <boba_dependency.h>\n\
+                format!("{local_define}#include <boba_dependency.h>\n\
+                 #ifdef BOBA_CONSUMER_DEFINE\n#error imported consumer Directory.Build.props\n#endif\n\
                  #ifdef __clang__\n#error expected MSVC, not clang-cl\n#endif\n\
                  #if !defined(_DLL) || !defined(_DEBUG)\n#error expected the ABI's /MDd\n#endif\n\
-                 __declspec(dllexport) int answer(void) { return boba_dependency(); }",
+                 __declspec(dllexport) int answer(void) {{ return boba_dependency(); }}"),
             )
             .unwrap();
             fs::write(ctx.source_dir.join("test.h"), "int answer(void);").unwrap();
@@ -683,6 +726,11 @@ mod tests {
             eprintln!("MSBuild built and staged a DLL for {}", toolchain.target);
         }
     }
+
+    #[cfg(windows)]
+    const DIRECTORY_PROPS: &str = r#"<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup><ClCompile><PreprocessorDefinitions>BOBA_DIRECTORY_DEFINE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile></ItemDefinitionGroup>
+</Project>"#;
 
     #[cfg(windows)]
     const PROJECT: &str = r#"<Project DefaultTargets="Build" InitialTargets="CheckOutDir" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
