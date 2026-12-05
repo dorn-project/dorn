@@ -65,6 +65,12 @@ pub(crate) fn convert(
     }
     for release in port.versions {
         let url = https(&release.url)?;
+        let ext = archive_extension(&url).ok_or_else(|| {
+            Error::Invalid(format!(
+                "{}: unsupported source archive format (expected .zip, .tar.gz, or .tgz)",
+                release.version
+            ))
+        })?;
         import.warn(format!(
             "Review {} source: {}",
             release.version,
@@ -111,11 +117,6 @@ pub(crate) fn convert(
                 .map_err(|error| Error::Invalid(format!("{url}: {error}")))?;
             let checksum =
                 checked_copy(response.into_body().into_reader(), &mut archive, &release)?;
-            let ext = if url.path().ends_with(".zip") {
-                "zip"
-            } else {
-                "tar.gz"
-            };
             let relative = format!("archives/{}-{}.{ext}", release.version, checksum.hex());
             files.push((format!("registry/{relative}"), Output::Archive(archive)));
             entry.insert("archive".into(), string(relative));
@@ -344,17 +345,15 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                     get("URLS").map(substitute)
                 };
                 let checksum = get("SHA512").filter(|sum| hex(sum, 128));
-                if let Some(release) = url
-                    .filter(|url| {
-                        !url.contains('$') && (command == "vcpkg_from_github" || is_archive(url))
-                    })
-                    .zip(checksum)
-                    .map(|(url, checksum)| Release {
-                        version: version.clone(),
-                        url,
-                        checksum: checksum.into(),
-                        sha512: true,
-                    })
+                if let Some(release) =
+                    url.filter(|url| !url.contains('$'))
+                        .zip(checksum)
+                        .map(|(url, checksum)| Release {
+                            version: version.clone(),
+                            url,
+                            checksum: checksum.into(),
+                            sha512: true,
+                        })
                 {
                     let slot = if command == "vcpkg_from_github" {
                         &mut upstream
@@ -437,11 +436,11 @@ fn hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn is_archive(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|url| {
-        [".zip", ".tar.gz", ".tgz"]
-            .iter()
-            .any(|ext| url.path().ends_with(ext))
+fn archive_extension(url: &Url) -> Option<&'static str> {
+    ["zip", "tar.gz", "tgz"].into_iter().find(|ext| {
+        url.path()
+            .strip_suffix(ext)
+            .is_some_and(|stem| stem.ends_with('.'))
     })
 }
 
@@ -534,6 +533,39 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_conan_archive_is_rejected_before_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let recipe = dir.path().join("conanfile.py");
+        fs::write(&recipe, "name = 'demo'\ncmake_layout(self)\n").unwrap();
+        fs::write(
+            dir.path().join("conandata.yml"),
+            format!(
+                "sources:\n  1.0.0:\n    url: https://example.com/source.tar.xz\n    sha256: '{}'\n",
+                "0".repeat(64)
+            ),
+        )
+        .unwrap();
+        let error = crate::run(
+            Ecosystem::Conan,
+            &recipe,
+            &dir.path().join("out"),
+            None,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unsupported source archive format")
+        );
+        assert_eq!(
+            archive_extension(&https("https://example.com/z.tgz?token=x").unwrap()),
+            Some("tgz")
+        );
+    }
 
     #[test]
     fn cmake_comments_do_not_supply_commands_or_options() {
