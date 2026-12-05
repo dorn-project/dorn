@@ -26,20 +26,7 @@ use crate::{Error, paths::CachePaths};
 
 use super::build::{UnitCompileCost, build_backend, build_config, toolchain};
 
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(crate) enum SolverMode {
-    Pubgrub,
-    Exact,
-    Hybrid,
-    Auto,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SolveOptions {
-    pub mode: SolverMode,
-    pub seconds: u64,
-    pub verbose: bool,
-}
+const SOLVE_BUDGET: Duration = Duration::from_secs(5);
 
 struct Fallback {
     lock: Lockfile,
@@ -51,8 +38,8 @@ pub(crate) fn run(
     locked: bool,
     paths: Option<&CachePaths>,
     offline: bool,
-    prefer_cached: Option<&Target>,
-    solver: SolveOptions,
+    target: &Target,
+    verbose: bool,
 ) -> Result<(), Error> {
     let dir = project_dir(manifest_path);
     let lock_path = dir.join("boba.lock");
@@ -70,13 +57,11 @@ pub(crate) fn run(
         Err(boba_lockfile::Error::UnsupportedVersion(2)) => None,
         result => result?,
     };
-    let profile = !matches!(solver.mode, SolverMode::Pubgrub)
-        && std::env::var_os("BOBA_BENCH_PROFILE").is_some();
+    let profile = std::env::var_os("BOBA_BENCH_PROFILE").is_some();
     let started = Instant::now();
-    let optimizing = !matches!(solver.mode, SolverMode::Pubgrub);
     let Project {
         registries, roots, ..
-    } = load_project(manifest_path, paths, offline, optimizing)?;
+    } = load_project(manifest_path, paths, offline, true)?;
     if profile {
         eprintln!("project inputs {:.6}s", started.elapsed().as_secs_f64());
     }
@@ -85,57 +70,56 @@ pub(crate) fn run(
     } else {
         VersionPolicy::Newest
     };
-    let mut request = ResolveRequest {
+    let request = ResolveRequest {
         roots,
         locked: old_lock,
         policy,
     };
     let phase = Instant::now();
-    let seed = if optimizing && prefer_cached.is_none() {
-        match crate::joint_search::fallback_seed(&request, &registries) {
-            Ok(seed) => Some(seed),
-            Err(error) => {
-                if profile {
-                    eprintln!("Resolvo fallback unavailable: {error}");
-                }
-                None
+    let seed = match crate::joint_search::fallback_seed(&request, &registries) {
+        Ok(seed) => Some(seed),
+        Err(error) => {
+            if profile {
+                eprintln!("Resolvo fallback unavailable: {error}");
             }
+            None
         }
-    } else {
-        None
     };
     let has_seed = seed.is_some();
     let lock = if let Some(seed) = seed {
         seed
-    } else if let Some(target) = prefer_cached {
-        request.policy = VersionPolicy::Newest;
-        prefer_cached_lock(
-            request.clone(),
-            &registries,
-            paths.ok_or(Error::MissingCache)?,
-            target,
-        )?
     } else {
-        PubGrubSolver.solve(&request, &registries)?
+        let baseline = PubGrubSolver.solve(&request, &registries)?;
+        if let Some(paths) = paths.filter(|_| baseline.targets.contains(target)) {
+            match prefer_cached_lock(&request, &registries, &baseline, paths, target) {
+                Ok(Some(cached)) => cached,
+                Ok(None) => baseline,
+                Err(error) => {
+                    if verbose {
+                        eprintln!("boba lock: cache-aware baseline unavailable; {error}");
+                    }
+                    baseline
+                }
+            }
+        } else {
+            baseline
+        }
     };
     if profile {
         eprintln!("baseline {:.6}s", phase.elapsed().as_secs_f64());
     }
-    let updated = match solver.mode {
-        SolverMode::Pubgrub => lock,
-        _ => optimize_or_fallback(
-            manifest_path,
-            paths,
-            offline,
-            request,
-            Fallback {
-                lock,
-                resolvo: has_seed,
-            },
-            solver,
-            started,
-        ),
-    }
+    let updated = optimize_or_fallback(
+        manifest_path,
+        paths,
+        offline,
+        request,
+        Fallback {
+            lock,
+            resolvo: has_seed,
+        },
+        verbose,
+        started,
+    )
     .to_string()?;
     if previous.as_deref() == Some(&updated) {
         return Ok(());
@@ -164,14 +148,12 @@ fn optimize_or_fallback(
     offline: bool,
     request: ResolveRequest,
     baseline: Fallback,
-    options: SolveOptions,
+    verbose: bool,
     started: Instant,
 ) -> Lockfile {
-    let budget = Duration::from_secs(options.seconds);
+    let budget = SOLVE_BUDGET;
     let progress = Arc::new(Mutex::new(OptimizationProgress::default()));
-    let result = if budget.is_zero() {
-        Err("optimization budget exhausted".into())
-    } else if started.elapsed() >= budget {
+    let result = if started.elapsed() >= budget {
         Err("optimization safety deadline exceeded".into())
     } else {
         let loading = Instant::now();
@@ -197,7 +179,6 @@ fn optimize_or_fallback(
                     &project.registries,
                     paths.as_ref(),
                     &fallback,
-                    &options,
                     started,
                     &report,
                 )
@@ -216,7 +197,7 @@ fn optimize_or_fallback(
     match result {
         Ok((lock, mode, reason)) => {
             println!("solver: {mode} ({reason})");
-            if options.verbose {
+            if verbose {
                 eprintln!("boba lock: solver {mode}; {reason}");
             }
             lock
@@ -241,7 +222,7 @@ fn optimize_or_fallback(
                 "pubgrub"
             };
             println!("solver: {mode} fallback ({reason})");
-            if options.verbose {
+            if verbose {
                 eprintln!("boba lock: using baseline lock; {reason}");
             }
             baseline.lock
@@ -254,7 +235,6 @@ fn optimize(
     registries: &Registries,
     paths: Option<&CachePaths>,
     baseline: &Fallback,
-    options: &SolveOptions,
     started: Instant,
     report: &Mutex<OptimizationProgress>,
 ) -> Result<(Lockfile, &'static str, String), Box<dyn std::error::Error>> {
@@ -291,28 +271,11 @@ fn optimize(
         abis: &[],
         variants: &variants,
     };
-    let prepared = matches!(options.mode, SolverMode::Auto)
-        .then(|| exact.prepare(request, registries))
-        .transpose()?;
-    let (mode, reason) = if let Some(model) = &prepared {
-        let (exact, reason) = crate::joint_search::auto_choice(&model.features, options.seconds);
-        (
-            if exact {
-                SolverMode::Exact
-            } else {
-                SolverMode::Hybrid
-            },
-            reason,
-        )
-    } else {
-        (options.mode, "requested explicitly".into())
-    };
+    let prepared = exact.prepare(request, registries)?;
+    let (use_exact, reason) =
+        crate::joint_search::auto_choice(&prepared.features, SOLVE_BUDGET.as_secs());
     if let Ok(mut choice) = report.lock() {
-        let selected = if matches!(mode, SolverMode::Exact) {
-            "exact"
-        } else {
-            "hybrid"
-        };
+        let selected = if use_exact { "exact" } else { "hybrid" };
         choice.decision = Some(format!("selected {selected}: {reason}"));
     }
     let validate = |lock: &Lockfile, mode: &str| -> Result<(), Box<dyn std::error::Error>> {
@@ -326,7 +289,7 @@ fn optimize(
                 );
             }
         }
-        if lock != fallback {
+        if lock != fallback || (!baseline.resolvo && request.locked.is_none()) {
             let prior: BTreeSet<_> = fallback
                 .packages
                 .iter()
@@ -334,7 +297,8 @@ fn optimize(
                 .collect();
             for p in &lock.packages {
                 if lock.roots.iter().any(|root| root.source == p.source)
-                    || prior.contains(&(&p.source, &p.name, &p.version))
+                    || ((baseline.resolvo || request.locked.is_some())
+                        && prior.contains(&(&p.source, &p.name, &p.version)))
                 {
                     continue;
                 }
@@ -380,60 +344,50 @@ fn optimize(
         }
         Ok(())
     };
-    let (lock, mode) = match mode {
-        SolverMode::Exact => {
-            let (lock, _) = if let Some(model) = prepared {
-                exact.solve_prepared(model)?
-            } else {
-                exact.solve_with_variants(request, registries)?
-            };
-            (lock, "exact")
-        }
-        SolverMode::Hybrid => {
-            let [root] = request.roots.as_slice() else {
-                return Err("hybrid requires one root".into());
-            };
-            let [target] = root.targets.as_slice() else {
-                return Err("hybrid requires one target".into());
-            };
-            let budget = crate::joint_search::Budget {
-                started,
-                seconds: options.seconds,
-            };
-            let variants_for = |id: &PackageId| variants(target, id);
-            if let Some(model) = prepared.filter(|_| baseline.resolvo) {
-                let result = crate::joint_search::auto_hybrid(
-                    request,
-                    registries,
-                    &variants_for,
-                    None,
-                    budget,
-                    (fallback.clone(), model),
-                    |lock, _| {
-                        validate(lock, "hybrid")?;
-                        if started.elapsed() < Duration::from_secs(options.seconds) {
-                            if let Ok(mut progress) = report.lock() {
-                                progress.checkpoint = Some(lock.clone());
-                            }
+    let (lock, mode) = if use_exact {
+        let (lock, _) = exact.solve_prepared(prepared)?;
+        (lock, "exact")
+    } else {
+        let [root] = request.roots.as_slice() else {
+            return Err("hybrid requires one root".into());
+        };
+        let [target] = root.targets.as_slice() else {
+            return Err("hybrid requires one target".into());
+        };
+        let budget = crate::joint_search::Budget {
+            started,
+            seconds: SOLVE_BUDGET.as_secs(),
+        };
+        let variants_for = |id: &PackageId| variants(target, id);
+        if baseline.resolvo {
+            let result = crate::joint_search::auto_hybrid(
+                request,
+                registries,
+                &variants_for,
+                None,
+                budget,
+                (fallback.clone(), prepared),
+                |lock, _| {
+                    validate(lock, "hybrid")?;
+                    if started.elapsed() < SOLVE_BUDGET {
+                        if let Ok(mut progress) = report.lock() {
+                            progress.checkpoint = Some(lock.clone());
                         }
-                        Ok(())
-                    },
-                )?;
-                (result.lock, if result.proven { "exact" } else { "hybrid" })
-            } else {
-                let (lock, _) = crate::joint_search::hybrid(
-                    request,
-                    registries,
-                    &variants_for,
-                    None,
-                    budget,
-                    baseline.resolvo.then(|| fallback.clone()),
-                )?;
-                (lock, "hybrid")
-            }
-        }
-        SolverMode::Pubgrub | SolverMode::Auto => {
-            return Err("expected a selected optimizer".into());
+                    }
+                    Ok(())
+                },
+            )?;
+            (result.lock, if result.proven { "exact" } else { "hybrid" })
+        } else {
+            let (lock, _) = crate::joint_search::hybrid(
+                request,
+                registries,
+                &variants_for,
+                None,
+                budget,
+                None,
+            )?;
+            (lock, "hybrid")
         }
     };
     validate(&lock, mode)?;
@@ -497,13 +451,12 @@ fn increases_plan_cost(
 }
 
 fn prefer_cached_lock(
-    mut request: ResolveRequest,
+    request: &ResolveRequest,
     registries: &Registries,
+    baseline: &Lockfile,
     paths: &CachePaths,
     target: &Target,
-) -> Result<Lockfile, Error> {
-    let newest = PubGrubSolver.solve(&request, registries)?;
-    newest.graph_for(target)?;
+) -> Result<Option<Lockfile>, Error> {
     let cas = LocalCas::open(&paths.cas)?;
     let _lock = cas.lock(false)?;
     let cache = LocalBinaryCache {
@@ -515,21 +468,22 @@ fn prefer_cached_lock(
         .map_err(boba_planner::Error::from)
         .map_err(Box::new)?;
     if versions.is_empty() {
-        return Ok(newest);
+        return Ok(None);
     }
+    let mut request = request.clone();
     request.policy = VersionPolicy::PreferVersions(versions);
     let cached = PubGrubSolver.solve(&request, registries)?;
-    if cached == newest {
-        return Ok(newest);
+    if &cached == baseline {
+        return Ok(None);
     }
-    let candidates = [&newest, &cached]
+    let candidates = [baseline, &cached]
         .into_iter()
         .map(|lock| plan_request(lock, registries, target))
         .collect::<Result<Vec<_>, Error>>()?;
     let best = JointPlanner
         .choose(candidates, &cache, &UnitCompileCost)
         .map_err(Box::new)?;
-    Ok(best.cloned().unwrap_or(newest))
+    Ok(best.filter(|lock| *lock == &cached).cloned())
 }
 
 fn plan_request<'a>(

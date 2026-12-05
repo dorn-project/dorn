@@ -216,9 +216,9 @@ Locks record the enabled features per package and target. The planner adds
 neither the planner nor the resolver depends on the other.
 **Rationale:** Keep the baseline independent while allowing later tradeoffs across versions,
 ABI, build configuration, compile cost, and cache reuse.
-**Consequences:** `boba lock --prefer-cached` asks PubGrub for its newest-version
-resolution and one that prefers the highest eligible cached version of each
-source-aware package. The local `binary-cache/versions-v1` index records build keys
+**Consequences:** The adaptive solver's PubGrub baseline can compare its
+normal resolution with one that prefers the highest eligible cached version
+of each source-aware package. The local `binary-cache/versions-v1` index records build keys
 with their package identities after a source build; older entries and remote-only
 artifacts without this metadata provide no version hints. Hints do not override
 constraints or guarantee a cache hit.
@@ -229,22 +229,19 @@ compile cost, count of ABI-relaxed hits, then the sorted build-key byte sequence
 Equal costs use canonical lockfile bytes as the final tie-break. The CLI scores
 release builds for `--target` (host by default), with one compile-cost unit per
 source build and only local cache lookups. It writes the winning universal lock;
-it does not build anything or search all possible resolutions. Without the flag,
-locking still prefers existing locked versions when possible, or the newest
-eligible versions for a fresh lock.
+it does not build anything or search all possible resolutions. The baseline
+prefers existing locked versions when possible, or the newest eligible
+versions for a fresh lock, unless cache-aware planning finds a lower cost.
 
 #### Lock solver pipeline
 
 ```text
 manifest + registry + prior lock/cache hints
-  |-- PubGrub (default) ----------------------------------------> validate/write
-  `-- opt-in: validated Resolvo seed or PubGrub fallback
-         |-- exact: reduced model -> components -> path DP / MILP
-         |-- hybrid: deterministic miss-cost blocker neighborhoods
-         `-- auto: prepared reduced model + static estimate
-                |-- estimate fits -> exact using prepared model
-                `-- otherwise -> partial exact -> blockers -> gated exact refinement
-         validated result / completed checkpoint / fallback ----> validate/write
+  -> validated Resolvo seed or PubGrub baseline
+  -> prepared reduced model + static estimate
+       |-- estimate fits -> exact: components -> path DP / MILP
+       `-- otherwise -> partial exact -> blockers -> gated exact refinement
+  -> validated result / completed checkpoint / baseline -> validate/write
 ```
 
 The object-safe `Solver` contract returns a lock without depending on the
@@ -264,8 +261,9 @@ optimization; equal-scoring variants use sorted option maps as a tie-break.
 version lock. Feature selection, cross-package variant constraints, and
 dependency-key-sensitive cache hits remain outside the exact model.
 
-`boba lock --solver pubgrub|exact|hybrid|auto` defaults to PubGrub.
-For opt-in modes, a fresh one-root, one-target lock uses the feature-free
+`boba lock` always uses the adaptive engine. `boba install` uses it when
+there is no lockfile and otherwise consumes the existing lock. Algorithm
+selection and the budget are internal. A fresh one-root, one-target lock uses the feature-free
 Resolvo seed as its fallback and reuses it if hybrid is selected. Resolution
 and lock assembly check active target dependencies and version ranges;
 the CLI checks the selected build backends and target build order before
@@ -273,19 +271,18 @@ accepting the seed. PubGrub supplies the fallback when no usable seed exists,
 including feature selection, multi-target or multi-root resolution, or a
 prior lock whose version preferences must be preserved. A single-target
 conditional dependency can use the seed because both resolvers evaluate
-its condition against that target. `--prefer-cached` still uses its
-cache-preferred PubGrub baseline. Resolvo loads online sparse dependency
+its condition against that target. When Resolvo cannot seed the solve, the
+PubGrub baseline can use cache preferences for the selected target.
+Resolvo loads online sparse dependency
 indexes on demand; local and offline metadata can still be prefetched.
-Opt-in solvers use local cached-version hints and the default build config;
+The adaptive engine uses local cached-version hints and the default build config;
 when hints exist JointPlanner checks changed target plans against the baseline
 using real build keys. It rejects increases in plan cost, not ties. The exact
 hint-only objective does not need a toolchain; changed plans that need cache
 validation still use the target toolchain. The hints alone do not prove cache
 availability for a target.
-Hybrid starts with Resolvo and uses fixed-boundary, miss-cost blocker
-neighborhoods. This intentionally replaces cost-guided search for explicit
-`--solver hybrid`, which can change its lock bytes; PubGrub, exact, and auto
-retain their policies.
+Hybrid search starts with Resolvo and uses fixed-boundary, miss-cost blocker
+neighborhoods. Cost-guided hybrid remains a historical benchmark control.
 It supports one root, one target, and an unconditional feature-free fixed
 package set. Exact can handle independent target graphs but not feature selection.
 
@@ -318,7 +315,7 @@ compatible suffixes. Auto estimates this route using the sum of adjacent
 release-domain products, an upper bound on the number of transitions.
 The CLI reports the choice and reason.
 
-The optimization budget defaults to five seconds and includes project and
+The internal optimization budget is five seconds and includes project and
 fallback preparation. If preparation exhausts the budget, the CLI finishes
 the fallback rather than starting optimization. Blocker search visits
 neighborhoods in deterministic order, admits at most 128 release variables and
@@ -339,7 +336,7 @@ safety cap, not an iteration selector: crossing it discards unfinished
 optimization and returns the last completed checkpoint, or the baseline if
 none exists. Machines that hit the cap can therefore return a different lock
 from machines that complete the proof.
-Unsupported inputs, errors, and a zero budget also explicitly fall back.
+Unsupported inputs and optimization errors also fall back.
 
 #### Evidence and research-only alternatives
 
@@ -513,19 +510,20 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Lockfile | `Lockfile::from_str` parses v3 TOML; `to_string` validates and sorts targets, roots, feature coverage, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Path-source entries omit checksums; other sources require one. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
 | Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; publishing maps `recipe` and `boba-native` to the recipe backend. |
 | Install | `boba_install::install` takes a `LocalCas` and `InstallRequest` with an absolute prefix, protected cache root, package-owned artifacts, and preferred strategies. | Preflight rejects conflicting ownership and links within the prefix. Reflinks use FICLONE on Linux, fclonefileat on macOS, and ReFS block cloning on Windows; unsupported volumes fall back to verified copies. Unix hardlinks are opt-in and require suitable CAS permissions. Only flagged pkg-config and CMake text is patched during installation. |
-| CLI | `boba_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build and install accept a release or debug profile and require a lock. Install defaults to the project's `.boba/prefix`; an explicit prefix must be absolute. Verify and uninstall read receipts instead of building. |
+| CLI | `boba_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build requires a lock; install creates one if absent. Both accept a release or debug profile. Install defaults to the project's `.boba/prefix`; an explicit prefix must be absolute. Verify and uninstall read receipts instead of building. |
 
 ### CLI commands
 
 | Command | Purpose |
 | --- | --- |
 | `init` | Write a project manifest without overwriting one. |
-| `lock` | Resolve the workspace or project; `--solver pubgrub\|exact\|hybrid\|auto` and `--solve-budget <secs>` opt into bounded optimization; `--prefer-cached` scores cache-aware baseline candidates, and `--locked` checks without replacing the lockfile. |
+| `lock` | Resolve the workspace or project with the adaptive engine; `--locked` checks without replacing the lockfile. |
 | `fetch` | Fetch verified archives for the selected locked target. |
 | `sbom` | Export the locked graph as CycloneDX 1.5 JSON. |
 | `publish` | Pack and publish to a local registry. |
+| `migrate` | Import Conan or vcpkg projects and recipes without executing them. |
 | `build` | Plan and build locked dependencies; optionally export compiler commands. |
-| `install` | Build and materialize a prefix, or `--verify` existing receipts. |
+| `install` | Resolve if the lock is missing, then build and materialize a prefix; `--verify` checks existing receipts without resolving or building. |
 | `uninstall` | Remove matching files owned by a package's receipts. |
 | `toolchain` | `list` probes compilers and prints candidates. |
 | `cache` | `gc` marks and sweeps, `verify` rehashes, `push` publishes signed artifacts; `stats` is a stub. |

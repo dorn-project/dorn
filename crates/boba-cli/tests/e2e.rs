@@ -398,8 +398,8 @@ fn zlib_shared_library_is_relocatable() {
             )
         );
     };
-    run(&["lock"]);
     run(&["install"]);
+    assert!(root.join("boba.lock").is_file());
     let prefix = root.join(".boba/prefix");
     #[cfg(target_os = "linux")]
     {

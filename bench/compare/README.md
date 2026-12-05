@@ -105,7 +105,7 @@ are exact, an alternate C++ standard, and an incompatible compiler version.
 Bounded and lower-only graphs of the same size share the same assignments.
 Both paths use the real ABI rules but omit dependency keys from synthetic cache
 membership; this is not a measurement against a real artifact store.
-The baseline uses the two `--prefer-cached` candidate policies and the real
+The baseline compares newest-version and cache-preferred candidates with the real
 `JointPlanner` with its usual unit compile cost and default options. Both
 paths are scored against the synthetic estimates. Scaling runs write
 `*-joint-scaling.{json,md}`; runs over the original sizes use
@@ -242,6 +242,9 @@ cargo build -p boba-cli --example joint_bench --release --locked
 The runner is serial and uses GNU time and Linux /proc. Run on an idle machine;
 by default it takes three repeats at 1, 5, and 30 seconds. It writes JSON and
 Markdown after each completed graph. Use a new scratch path for each run.
+The harness exposes solver choices and budgets for comparison. The production
+`boba lock` and first-time `boba install` select a strategy automatically;
+the production optimization budget is fixed at five seconds.
 See the [first gap report](results/2026-12-05-linux-x86_64-solver-gap.md)
 and [raw trials](results/2026-12-05-linux-x86_64-solver-gap.json).
 See the [hybrid/auto rerun](results/2026-12-05-linux-x86_64-solver-gap-rerun.md)

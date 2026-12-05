@@ -267,7 +267,7 @@ fn empty_local_build_exports_an_empty_database() {
 
 #[test]
 #[ignore = "requires a native toolchain supported by Boba"]
-fn lock_can_prefer_a_cached_compatible_version() {
+fn adaptive_lock_prefers_a_cached_compatible_version() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let (project, registry) = publisher(root);
@@ -323,17 +323,11 @@ fn lock_can_prefer_a_cached_compatible_version() {
     publish("1.3.0");
 
     fs::remove_file(&lock_path).unwrap();
+    assert!(!boba(&consumer, &["lock", "--locked"]).status.success());
+    assert!(!lock_path.exists());
     success(boba(&consumer, &["lock"]));
-    assert_eq!(selected(), "1.3.0");
-    assert!(
-        !boba(&consumer, &["lock", "--prefer-cached", "--locked"])
-            .status
-            .success()
-    );
-    assert_eq!(selected(), "1.3.0");
-    success(boba(&consumer, &["lock", "--prefer-cached"]));
     assert_eq!(selected(), "1.2.0");
-    success(boba(&consumer, &["lock", "--prefer-cached", "--locked"]));
+    success(boba(&consumer, &["lock", "--locked"]));
 }
 
 #[test]
@@ -378,7 +372,7 @@ fn exact_lock_does_not_replace_a_buildable_lock_with_a_cycle() {
         )
         .unwrap();
     }
-    let output = success(boba(dir, &["--offline", "lock", "--solver", "exact"]));
+    let output = success(boba(dir, &["--offline", "lock"]));
     assert!(
         output.contains("locked target graph contains a dependency cycle"),
         "{output}"
@@ -387,7 +381,7 @@ fn exact_lock_does_not_replace_a_buildable_lock_with_a_cycle() {
 }
 
 #[test]
-fn exact_and_auto_lock_default_targets_without_a_toolchain() {
+fn lock_resolves_default_targets_without_a_toolchain() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let (project, registry) = publisher(dir);
@@ -402,19 +396,12 @@ fn exact_and_auto_lock_default_targets_without_a_toolchain() {
          [registries.local]\nurl = 'registry'\n",
     )
     .unwrap();
-    for mode in ["exact", "auto"] {
+    for _ in 0..2 {
         let output = success(
             Command::new(env!("CARGO_BIN_EXE_boba"))
                 .env_clear()
                 .current_dir(dir)
-                .args([
-                    "--cache-dir",
-                    ".boba/cache",
-                    "--offline",
-                    "lock",
-                    "--solver",
-                    mode,
-                ])
+                .args(["--cache-dir", ".boba/cache", "--offline", "lock"])
                 .output()
                 .unwrap(),
         );
@@ -427,7 +414,7 @@ fn exact_and_auto_lock_default_targets_without_a_toolchain() {
 }
 
 #[test]
-fn hybrid_locks_without_a_target_toolchain() {
+fn lock_resolves_without_a_target_toolchain() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let (project, registry) = publisher(dir);
@@ -447,18 +434,11 @@ fn hybrid_locks_without_a_target_toolchain() {
             .env_clear()
             .env("CC", dir.join("missing-compiler"))
             .current_dir(dir)
-            .args([
-                "--cache-dir",
-                ".boba/cache",
-                "--offline",
-                "lock",
-                "--solver",
-                "hybrid",
-            ])
+            .args(["--cache-dir", ".boba/cache", "--offline", "lock"])
             .output()
             .unwrap(),
     );
-    assert!(output.contains("solver: hybrid ("), "{output}");
+    assert!(output.contains("solver: exact (auto:"), "{output}");
 }
 
 #[test]
@@ -481,7 +461,7 @@ fn exact_does_not_replace_a_locked_release_with_an_unsupported_backend() {
     let lock = dir.join("boba.lock");
     let baseline = fs::read(&lock).unwrap();
     fs::write(&index, first + &release("2.0.0", "msbuild")).unwrap();
-    let output = success(boba(dir, &["--offline", "lock", "--solver", "exact"]));
+    let output = success(boba(dir, &["--offline", "lock"]));
     assert!(
         output.contains("pubgrub fallback") && output.contains("msbuild"),
         "{output}"
@@ -490,7 +470,7 @@ fn exact_does_not_replace_a_locked_release_with_an_unsupported_backend() {
 }
 
 #[test]
-fn hybrid_does_not_increase_build_count_with_an_empty_cache() {
+fn lock_does_not_increase_build_count_with_an_empty_cache() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let (_, registry) = publisher(dir);
@@ -513,16 +493,12 @@ fn hybrid_does_not_increase_build_count_with_an_empty_cache() {
         first + &release("2.0.0") + "[[version.dependency]]\nname = 'b'\nreq = '*'\n",
     )
     .unwrap();
-    let output = success(boba(dir, &["--offline", "lock", "--solver", "hybrid"]));
-    assert!(
-        output.contains("pubgrub fallback") && output.contains("increased compile-miss cost"),
-        "{output}"
-    );
+    success(boba(dir, &["--offline", "lock"]));
     assert_eq!(fs::read(lock).unwrap(), baseline);
 }
 
 #[test]
-fn hybrid_locks_a_pinned_prerelease() {
+fn lock_accepts_a_pinned_prerelease() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let (_, registry) = publisher(dir);
@@ -545,8 +521,8 @@ fn hybrid_locks_a_pinned_prerelease() {
         ),
     )
     .unwrap();
-    let output = success(boba(dir, &["--offline", "lock", "--solver", "hybrid"]));
-    assert!(output.contains("solver: hybrid ("), "{output}");
+    let output = success(boba(dir, &["--offline", "lock"]));
+    assert!(output.contains("solver: exact (auto:"), "{output}");
     assert!(
         fs::read_to_string(dir.join("boba.lock"))
             .unwrap()
@@ -555,7 +531,7 @@ fn hybrid_locks_a_pinned_prerelease() {
 }
 
 #[test]
-fn hybrid_ignores_out_of_range_releases() {
+fn lock_ignores_out_of_range_releases() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let (_, registry) = publisher(dir);
@@ -590,28 +566,20 @@ fn hybrid_ignores_out_of_range_releases() {
             }
         }
         fs::write(registry.join("index/a.toml"), index).unwrap();
-        let output = success(boba(dir, &["--offline", "lock", "--solver", "hybrid"]));
-        assert!(output.contains("solver: hybrid ("), "{output}");
+        let output = success(boba(dir, &["--offline", "lock"]));
+        assert!(output.contains("solver: exact (auto:"), "{output}");
     }
 }
 
 #[test]
-fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
+fn offline_lock_is_deterministic_and_fallback_is_explicit() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let target = boba_core::Target::host();
     let manifest =
         format!("[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n");
     fs::write(dir.join("boba.toml"), &manifest).unwrap();
-    for mode in ["exact", "hybrid", "auto"] {
-        success(boba(dir, &["--offline", "lock", "--solver", mode]));
-        fs::remove_file(dir.join("boba.lock")).unwrap();
-        let output = success(boba(
-            dir,
-            &["--offline", "lock", "--solver", mode, "--solve-budget", "0"],
-        ));
-        assert!(output.contains("solver: resolvo fallback"), "{output}");
-    }
+    success(boba(dir, &["--offline", "lock"]));
     let (_, registry) = publisher(dir);
     fs::create_dir_all(registry.join("index/test")).unwrap();
     let digest = boba_core::Digest::of(b"unused offline archive");
@@ -635,59 +603,16 @@ fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
     fs::remove_file(&path).unwrap();
     success(boba(dir, &["--offline", "lock"]));
     let default = fs::read(&path).unwrap();
-    for (mode, selected) in [
-        ("pubgrub", ""),
-        ("exact", "exact"),
-        ("hybrid", "hybrid"),
-        ("auto", "exact"),
-    ] {
-        for _ in 0..2 {
-            fs::remove_file(&path).unwrap();
-            let result = boba(dir, &["--offline", "-v", "lock", "--solver", mode]);
-            if mode == "auto" {
-                assert!(String::from_utf8_lossy(&result.stderr).contains("estimated exact"));
-            }
-            let output = success(result);
-            if !selected.is_empty() {
-                assert!(
-                    output.contains(&format!("solver: {selected} (")),
-                    "{output}"
-                );
-            }
-            assert_eq!(fs::read(&path).unwrap(), default);
-        }
-    }
-    for mode in ["exact", "hybrid", "auto"] {
-        let output = success(boba(
-            dir,
-            &[
-                "--offline",
-                "lock",
-                "--locked",
-                "--solver",
-                mode,
-                "--solve-budget",
-                "0",
-            ],
-        ));
-        assert!(
-            output.contains("solver: pubgrub fallback (optimization budget exhausted)"),
-            "{output}"
-        );
-        assert_eq!(fs::read(&path).unwrap(), default);
-    }
-    for mode in ["exact", "hybrid", "auto"] {
+    for _ in 0..2 {
         fs::remove_file(&path).unwrap();
-        let output = success(boba(
-            dir,
-            &["--offline", "lock", "--solver", mode, "--solve-budget", "0"],
-        ));
-        assert!(
-            output.contains("solver: resolvo fallback (optimization budget exhausted)"),
-            "{output}"
-        );
+        let result = boba(dir, &["--offline", "-v", "lock"]);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("estimated exact"));
+        let output = success(result);
+        assert!(output.contains("solver: exact ("), "{output}");
         assert_eq!(fs::read(&path).unwrap(), default);
     }
+    success(boba(dir, &["--offline", "lock", "--locked"]));
+    assert_eq!(fs::read(&path).unwrap(), default);
     let index = registry.join("index/test/lib.toml");
     let mut data = fs::read_to_string(&index).unwrap();
     data.push_str("[version.features]\nf = []\n");
@@ -698,7 +623,7 @@ fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
         "version = '^1', features = ['f'], registry",
     );
     fs::write(path, data).unwrap();
-    let output = success(boba(dir, &["--offline", "lock", "--solver", "exact"]));
+    let output = success(boba(dir, &["--offline", "lock"]));
     assert!(output.contains("solver: pubgrub fallback"), "{output}");
     assert!(
         output.contains("exact resolution with features"),
@@ -720,22 +645,23 @@ fn fast_fallback_rejects_a_seed_with_an_unsupported_backend() {
         format!("[[version]]\nversion = '1.0.0'\nchecksum = '{digest}'\narchive = 'a.tar'\nbuild = {{ backend = 'msbuild' }}\n"),
     )
     .unwrap();
-    let output = success(boba(
-        dir,
-        &[
-            "--offline",
-            "lock",
-            "--solver",
-            "auto",
-            "--solve-budget",
-            "0",
-        ],
-    ));
+    let output = success(boba(dir, &["--offline", "lock"]));
     assert!(output.contains("solver: pubgrub fallback"), "{output}");
 }
 
 #[test]
-fn offline_hybrid_and_auto_report_solver_decisions() {
+fn lock_help_does_not_expose_solver_controls() {
+    let temp = tempfile::tempdir().unwrap();
+    let help = success(boba(temp.path(), &["lock", "--help"]));
+    assert!(help.contains("--locked"));
+    for flag in ["--solver", "--solve-budget", "--prefer-cached"] {
+        assert!(!help.contains(flag));
+        assert!(!boba(temp.path(), &["lock", flag]).status.success());
+    }
+}
+
+#[test]
+fn offline_adaptive_lock_reports_deterministic_solver_decisions() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let (_, registry) = publisher(dir);
@@ -776,31 +702,12 @@ fn offline_hybrid_and_auto_report_solver_decisions() {
         )
         .unwrap();
     }
-    let solve = |mode| {
-        success(boba(
-            dir,
-            &[
-                "--offline",
-                "lock",
-                "--solver",
-                mode,
-                "--solve-budget",
-                "30",
-            ],
-        ))
-    };
-    let hybrid = solve("hybrid");
-    assert!(
-        hybrid
-            .lines()
-            .any(|line| line.starts_with("solver: hybrid (")),
-        "{hybrid}",
-    );
-
     let path = dir.join("boba.lock");
     let auto = || {
-        fs::remove_file(&path).unwrap();
-        let output = solve("auto");
+        if path.exists() {
+            fs::remove_file(&path).unwrap();
+        }
+        let output = success(boba(dir, &["--offline", "lock"]));
         let decision = output
             .lines()
             .find(|line| {

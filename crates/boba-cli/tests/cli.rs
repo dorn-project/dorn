@@ -77,14 +77,31 @@ fn install_verification_and_uninstall_do_not_require_a_lock() {
     };
     command(&["install", "--verify"]).assert().success();
     command(&["uninstall", "madler/zlib"]).assert().success();
+    let lock = temp.path().join("boba.lock");
+    assert!(!lock.exists());
     command(&["install"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("run boba lock"));
+        .stderr(predicate::str::contains("could not read \"boba.toml\""));
     command(&["install", "--prefix", "relative"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("invalid install path"));
+    assert!(!lock.exists());
+}
+
+#[test]
+fn install_does_not_replace_an_invalid_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let lock = temp.path().join("boba.lock");
+    std::fs::write(&lock, "invalid lock").unwrap();
+    Command::new(assert_cmd::cargo::cargo_bin!("boba"))
+        .current_dir(temp.path())
+        .args(["--cache-dir", "cache", "install"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("invalid lock"));
+    assert_eq!(std::fs::read_to_string(lock).unwrap(), "invalid lock");
 }
 
 #[test]
