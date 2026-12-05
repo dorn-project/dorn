@@ -809,7 +809,7 @@ fn registries(
                 };
                 let overlay = manifest.registry_overlays.get(alias);
                 let reviewed = overlay
-                    .map(|overlay| LocalRegistry::open(&dir.join(overlay)))
+                    .map(|overlay| LocalRegistry::open(dir.join(overlay)))
                     .transpose()?;
                 let adapter: Box<dyn boba_registry::ForeignIndex> =
                     if *protocol == RegistryProtocol::Conan {
