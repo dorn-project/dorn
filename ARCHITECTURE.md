@@ -251,8 +251,17 @@ optimization; equal-scoring variants use sorted option maps as a tie-break.
 version lock. Feature selection, cross-package variant constraints, and
 dependency-key-sensitive cache hits remain outside the exact model.
 
-`boba lock --solver pubgrub|exact|hybrid|auto` defaults to PubGrub. Existing
-`--prefer-cached` still determines the PubGrub baseline and fallback lock.
+`boba lock --solver pubgrub|exact|hybrid|auto` defaults to PubGrub.
+For opt-in modes, a fresh one-root, one-target lock uses the feature-free
+Resolvo seed as its fallback and reuses it if hybrid is selected. Resolution
+and lock assembly check active target dependencies and version ranges;
+the CLI checks the selected build backends and target build order before
+accepting the seed. PubGrub supplies the fallback when no usable seed exists,
+including feature selection, multi-target or multi-root resolution, or a
+prior lock whose version preferences must be preserved. A single-target
+conditional dependency can use the seed because both resolvers evaluate
+its condition against that target. `--prefer-cached` still uses its
+cache-preferred PubGrub baseline.
 Opt-in solvers use local cached-version hints and the default build config;
 when hints exist JointPlanner checks changed target plans against the baseline
 using real build keys. It rejects increases in plan cost, not ties. The exact
@@ -274,7 +283,9 @@ otherwise it chooses hybrid with miss-cost blocker neighborhoods. Explicit
 model, component partition and catalog for exact solving and lock assembly.
 The CLI reports the choice and reason.
 
-The optimization budget defaults to five seconds. Guided search visits
+The optimization budget defaults to five seconds and includes project and
+fallback preparation. If preparation exhausts the budget, the CLI finishes
+the fallback rather than starting optimization. Guided search visits
 neighborhoods in deterministic order, admits at most 128 release variables and
 768 dependency-edge visits per neighborhood, and charges a deterministic work
 budget based on squared release variables and boundary/constraint work. It

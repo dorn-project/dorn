@@ -292,7 +292,7 @@ pub(super) fn toolchain(env: &ProbeEnv, target: &Target) -> Result<Toolchain, Er
     })
 }
 
-pub(super) fn build_backend(
+pub(crate) fn build_backend(
     package: &PackageId,
     backend: &str,
 ) -> Result<&'static dyn BuildBackend, Error> {

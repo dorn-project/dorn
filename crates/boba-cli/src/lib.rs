@@ -110,7 +110,7 @@ enum Command {
         /// Dependency optimizer; PubGrub preserves the default lock policy.
         #[arg(long, value_enum, default_value = "pubgrub")]
         solver: SolverMode,
-        /// Optimization budget in seconds (zero uses the fallback lock immediately).
+        /// Time budget in seconds including fallback preparation (zero only prepares the fallback).
         #[arg(long, default_value_t = 5)]
         solve_budget: u64,
     },

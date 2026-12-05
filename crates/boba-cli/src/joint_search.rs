@@ -12,6 +12,7 @@ use boba_core::{
     DependencySpec, Digest, PackageId, PackageKey, PackageName, PackageSummary, Target, Version,
 };
 use boba_lockfile::{LockedDependency, Lockfile};
+use boba_planner::GreedyPlanner;
 use boba_registry::MemoryRegistry;
 use boba_resolver::{
     BuildVariant, ExactSolver, MissRelaxation, ModelFeatures, Registries, ResolveRequest,
@@ -111,41 +112,67 @@ pub fn auto_choice(features: &ModelFeatures, seconds: u64) -> (bool, String) {
     (exact, reason)
 }
 
+pub fn fallback_seed(
+    request: &ResolveRequest,
+    registries: &Registries,
+) -> Result<Lockfile, Box<dyn Error>> {
+    let [root] = request.roots.as_slice() else {
+        return Err("Resolvo fallback requires one root".into());
+    };
+    let [target] = root.targets.as_slice() else {
+        return Err("Resolvo fallback requires one target".into());
+    };
+    if request.policy != VersionPolicy::Newest || request.locked.is_some() {
+        return Err("Resolvo fallback cannot preserve the prior-version policy".into());
+    }
+    let started = Instant::now();
+    let (seed, stats) = ResolvoSolver.solve_validating(request, registries, |release| {
+        crate::commands::build::build_backend(&release.id, &release.build.backend)
+            .map(|_| ())
+            .map_err(|_| boba_resolver::Error::Unimplemented("Resolvo fallback build backend"))
+    })?;
+    let validation = Instant::now();
+    GreedyPlanner.validate_build_order(&seed, target)?;
+    if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
+        eprintln!(
+            "fallback seed {:.6}s (encoding {:.6}s, solving {:.6}s, build order {:.6}s)",
+            started.elapsed().as_secs_f64(),
+            stats.encoding.as_secs_f64(),
+            stats.solving.as_secs_f64(),
+            validation.elapsed().as_secs_f64()
+        );
+    }
+    Ok(seed)
+}
+
 pub fn hybrid(
     request: &ResolveRequest,
     registries: &Registries,
     variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
     abi: Option<&AbiProfile>,
-    started: Instant,
-    seconds: u64,
-    strategy: Strategy,
+    budget: Budget,
+    seed: Option<Lockfile>,
 ) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
     let [root] = request.roots.as_slice() else {
         return Err("hybrid requires one root".into());
     };
     let start = Instant::now();
-    let (seed, stats) = ResolvoSolver.solve_with_stats(request, registries)?;
-    if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
-        eprintln!(
-            "seed {:.6}s (encoding {:.6}s, solving {:.6}s)",
-            start.elapsed().as_secs_f64(),
-            stats.encoding.as_secs_f64(),
-            stats.solving.as_secs_f64()
-        );
-    }
-    search(
-        root,
-        registries,
-        seed,
-        variants_for,
-        abi,
-        Budget {
-            started,
-            seconds,
-            strategy,
-            deterministic: true,
-        },
-    )
+    let seed = match seed {
+        Some(seed) => seed,
+        None => {
+            let (seed, stats) = ResolvoSolver.solve_with_stats(request, registries)?;
+            if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
+                eprintln!(
+                    "seed {:.6}s (encoding {:.6}s, solving {:.6}s)",
+                    start.elapsed().as_secs_f64(),
+                    stats.encoding.as_secs_f64(),
+                    stats.solving.as_secs_f64()
+                );
+            }
+            seed
+        }
+    };
+    search(root, registries, seed, variants_for, abi, budget)
 }
 
 pub fn search(

@@ -41,6 +41,11 @@ pub(crate) struct SolveOptions {
     pub verbose: bool,
 }
 
+struct Fallback {
+    lock: Lockfile,
+    resolvo: bool,
+}
+
 pub(crate) fn run(
     manifest_path: &Path,
     locked: bool,
@@ -67,12 +72,13 @@ pub(crate) fn run(
     };
     let profile = !matches!(solver.mode, SolverMode::Pubgrub)
         && std::env::var_os("BOBA_BENCH_PROFILE").is_some();
-    let phase = Instant::now();
+    let started = Instant::now();
+    let optimizing = !matches!(solver.mode, SolverMode::Pubgrub);
     let Project {
         registries, roots, ..
-    } = load_project(manifest_path, paths, offline, false)?;
+    } = load_project(manifest_path, paths, offline, optimizing)?;
     if profile {
-        eprintln!("project inputs {:.6}s", phase.elapsed().as_secs_f64());
+        eprintln!("project inputs {:.6}s", started.elapsed().as_secs_f64());
     }
     let policy = if old_lock.is_some() {
         VersionPolicy::PreferLocked
@@ -85,7 +91,23 @@ pub(crate) fn run(
         policy,
     };
     let phase = Instant::now();
-    let baseline = if let Some(target) = prefer_cached {
+    let seed = if optimizing && prefer_cached.is_none() {
+        match crate::joint_search::fallback_seed(&request, &registries) {
+            Ok(seed) => Some(seed),
+            Err(error) => {
+                if profile {
+                    eprintln!("Resolvo fallback unavailable: {error}");
+                }
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let has_seed = seed.is_some();
+    let lock = if let Some(seed) = seed {
+        seed
+    } else if let Some(target) = prefer_cached {
         request.policy = VersionPolicy::Newest;
         prefer_cached_lock(
             request.clone(),
@@ -100,8 +122,19 @@ pub(crate) fn run(
         eprintln!("baseline {:.6}s", phase.elapsed().as_secs_f64());
     }
     let updated = match solver.mode {
-        SolverMode::Pubgrub => baseline,
-        _ => optimize_or_fallback(manifest_path, paths, offline, request, baseline, solver),
+        SolverMode::Pubgrub => lock,
+        _ => optimize_or_fallback(
+            manifest_path,
+            paths,
+            offline,
+            request,
+            Fallback {
+                lock,
+                resolvo: has_seed,
+            },
+            solver,
+            started,
+        ),
     }
     .to_string()?;
     if previous.as_deref() == Some(&updated) {
@@ -124,19 +157,25 @@ fn optimize_or_fallback(
     paths: Option<&CachePaths>,
     offline: bool,
     request: ResolveRequest,
-    baseline: Lockfile,
+    baseline: Fallback,
     options: SolveOptions,
+    started: Instant,
 ) -> Lockfile {
     let budget = Duration::from_secs(options.seconds);
     let decision = Arc::new(Mutex::new(None));
     let result = if budget.is_zero() {
         Err("optimization budget exhausted".into())
+    } else if started.elapsed() >= budget {
+        Err("optimization safety deadline exceeded".into())
     } else {
-        let started = Instant::now();
+        let loading = Instant::now();
         let manifest = manifest_path.to_path_buf();
         let paths = paths.cloned();
         let report = Arc::clone(&decision);
-        let fallback = baseline.clone();
+        let fallback = Fallback {
+            lock: baseline.lock.clone(),
+            resolvo: baseline.resolvo,
+        };
         let (tx, rx) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
             let result = (|| {
@@ -144,7 +183,7 @@ fn optimize_or_fallback(
                 if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
                     eprintln!(
                         "optimizer project inputs {:.6}s",
-                        started.elapsed().as_secs_f64()
+                        loading.elapsed().as_secs_f64()
                     );
                 }
                 optimize(
@@ -183,11 +222,16 @@ fn optimize_or_fallback(
             } else {
                 reason
             };
-            println!("solver: pubgrub fallback ({reason})");
+            let mode = if baseline.resolvo {
+                "resolvo"
+            } else {
+                "pubgrub"
+            };
+            println!("solver: {mode} fallback ({reason})");
             if options.verbose {
                 eprintln!("boba lock: using baseline lock; {reason}");
             }
-            baseline
+            baseline.lock
         }
     }
 }
@@ -196,11 +240,12 @@ fn optimize(
     request: &ResolveRequest,
     registries: &Registries,
     paths: Option<&CachePaths>,
-    fallback: &Lockfile,
+    baseline: &Fallback,
     options: &SolveOptions,
     started: Instant,
     report: &Mutex<Option<String>>,
 ) -> Result<(Lockfile, &'static str, String), Box<dyn std::error::Error>> {
+    let fallback = &baseline.lock;
     let targets: BTreeMap<_, _> = request
         .roots
         .iter()
@@ -284,9 +329,13 @@ fn optimize(
                 registries,
                 &|id| variants(target, id),
                 None,
-                started,
-                options.seconds,
-                strategy,
+                crate::joint_search::Budget {
+                    started,
+                    seconds: options.seconds,
+                    strategy,
+                    deterministic: true,
+                },
+                baseline.resolvo.then(|| fallback.clone()),
             )?;
             (lock, "hybrid")
         }

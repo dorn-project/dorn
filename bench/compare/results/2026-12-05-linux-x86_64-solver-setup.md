@@ -1,5 +1,8 @@
 # Auto setup and portfolio follow-up
 
+See the [validated fallback follow-up](2026-12-05-linux-x86_64-solver-fallback.md)
+for the subsequent rerun and same-fallback routing control.
+
 The comparison uses the same seven Linux x86-64 fixtures and cost models as
 the [LP follow-up](2026-12-05-linux-x86_64-solver-lp.md). The end-to-end
 benchmark deadline includes fallback preparation. Production measures the

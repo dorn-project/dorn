@@ -285,6 +285,12 @@ and `*-auto-features.json` in that order to `calibrate_portfolio.py`. The
 script holds out the entire graph family when fitting the LP rule; no rerun
 outcomes are needed.
 
+For the fallback follow-up, use `--solver auto auto-guided --sizes 4000 --repeat 3`.
+Both modes charge Resolvo seed validation to the process deadline and reuse
+that fallback as the hybrid incumbent. `auto-guided` is a benchmark-only
+control that keeps the pre-blocker neighborhood strategy with the same
+fallback and exact estimator.
+
 The neighborhood runner reproduces the retained blocker operator but not the
 discarded adaptive prototype. The incremental runner pins selected direct
 dependencies to the prior lock's versions, then compares a cold hybrid seed

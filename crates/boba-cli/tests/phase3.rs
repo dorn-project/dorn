@@ -605,6 +605,12 @@ fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
     fs::write(dir.join("boba.toml"), &manifest).unwrap();
     for mode in ["exact", "hybrid", "auto"] {
         success(boba(dir, &["--offline", "lock", "--solver", mode]));
+        fs::remove_file(dir.join("boba.lock")).unwrap();
+        let output = success(boba(
+            dir,
+            &["--offline", "lock", "--solver", mode, "--solve-budget", "0"],
+        ));
+        assert!(output.contains("solver: resolvo fallback"), "{output}");
     }
     let (_, registry) = publisher(dir);
     fs::create_dir_all(registry.join("index/test")).unwrap();
@@ -670,6 +676,18 @@ fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
         );
         assert_eq!(fs::read(&path).unwrap(), default);
     }
+    for mode in ["exact", "hybrid", "auto"] {
+        fs::remove_file(&path).unwrap();
+        let output = success(boba(
+            dir,
+            &["--offline", "lock", "--solver", mode, "--solve-budget", "0"],
+        ));
+        assert!(
+            output.contains("solver: resolvo fallback (optimization budget exhausted)"),
+            "{output}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), default);
+    }
     let index = registry.join("index/test/lib.toml");
     let mut data = fs::read_to_string(&index).unwrap();
     data.push_str("[version.features]\nf = []\n");
@@ -686,6 +704,34 @@ fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
         output.contains("exact resolution with features"),
         "{output}"
     );
+}
+
+#[test]
+fn fast_fallback_rejects_a_seed_with_an_unsupported_backend() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (_, registry) = publisher(dir);
+    fs::create_dir(registry.join("index")).unwrap();
+    let target = boba_core::Target::host();
+    fs::write(dir.join("boba.toml"), format!("[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n[dependencies]\na = {{ version = '*', registry = 'local' }}\n[registries.local]\nurl = 'registry'\n")).unwrap();
+    let digest = boba_core::Digest::of(b"offline archive");
+    fs::write(
+        registry.join("index/a.toml"),
+        format!("[[version]]\nversion = '1.0.0'\nchecksum = '{digest}'\narchive = 'a.tar'\nbuild = {{ backend = 'msbuild' }}\n"),
+    )
+    .unwrap();
+    let output = success(boba(
+        dir,
+        &[
+            "--offline",
+            "lock",
+            "--solver",
+            "auto",
+            "--solve-budget",
+            "0",
+        ],
+    ));
+    assert!(output.contains("solver: pubgrub fallback"), "{output}");
 }
 
 #[test]

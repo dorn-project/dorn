@@ -103,6 +103,9 @@ comparable incumbent quality from local search. Keep the bounds as a benchmark
 diagnostic. Auto now uses miss-cost blockers instead of cost-guided neighborhoods
 when its exact estimate exceeds the allowance; explicit hybrid is unchanged.
 Auto reuses the reduced exact model instead of rebuilding it after dispatch.
+Opt-in locks now reuse a build-order- and backend-validated Resolvo seed
+as the fallback when it can honor the request; PubGrub still handles
+feature, multi-target, and prior-version cases for the fallback.
 Test warm starts with invalidated incumbents and real manifest edits; the
 lock-compatible prototype improved quality but not re-lock latency or RSS.
 Evaluate reducing or deferring the separate LP certification solve before

@@ -17,7 +17,7 @@ from solver_baselines import measure, measure_process
 import universe
 
 SOLVERS = ("pubgrub", "resolvo", "exact", "hybrid", "auto", "clingo", "rc2")
-EXPERIMENTAL = ("core", "lp")
+EXPERIMENTAL = ("core", "lp", "auto-guided")
 BUDGETS = (1, 5, 30)
 
 
@@ -41,7 +41,7 @@ def score(model, costs, variants, lock, default):
 
 def rust_trial(exe, work, output, model, costs, solver, budget):
     argv = [str(exe), solver]
-    if solver in ("hybrid", "auto", "core", "warm", "lp"):
+    if solver in ("hybrid", "auto", "auto-guided", "core", "warm", "lp"):
         argv.append(str(budget))
     code, wall, rss = measure_process(argv, output, budget, cwd=work)
     row = dict(status="timeout" if code == 137 else "error" if code else "feasible",
@@ -120,7 +120,8 @@ def report(data):
         "a gap to a lower bound is not an observed optimality gap.",
         "Hybrid/auto use the production work cap, safety fallback, and auto estimator with synthetic variant/cache inputs. "
         "The process budget charges preparation of the fallback as well as optimization. "
-        "The fallback is the benchmark PubGrub + JointPlanner candidate rather than a real binary-cache plan. "
+        "Hybrid and auto fall back to a validated Resolvo seed when available, otherwise to the "
+        "benchmark PubGrub + JointPlanner candidate. "
         "Fixtures and cache costs are not real installations.", "",
         "## Workloads", "",
         "| Graph | Packages | Releases | Release edges | Fixture SHA-256 | Reference |",

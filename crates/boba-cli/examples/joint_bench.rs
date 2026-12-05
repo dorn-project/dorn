@@ -144,7 +144,7 @@ impl CostModel for Model {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, hybrid, auto, resolvo, bounds, core, warm, or lp";
+    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, hybrid, auto, auto-guided, resolvo, bounds, core, warm, or lp";
     let started = Instant::now();
     let profile = env::var_os("BOBA_BENCH_PROFILE").is_some();
     let mut args = env::args().skip(1);
@@ -294,61 +294,77 @@ fn main() -> Result<(), Box<dyn Error>> {
                 deterministic: false,
             },
         )?,
-        "pubgrub" | "lns" | "hybrid" | "auto" | "core" | "warm" | "lp" => {
+        "pubgrub" | "lns" | "hybrid" | "auto" | "auto-guided" | "core" | "warm" | "lp" => {
             let baseline = Instant::now();
-            let newest = PubGrubSolver.solve(&request, &registries)?;
-            let mut preferences = BTreeMap::new();
-            let mut configs = BTreeMap::new();
-            for (name, entries) in &model.0 {
-                let key = PackageId {
-                    name: name.parse()?,
-                    source: source.clone(),
-                    version: Version::new(0, 0, 0),
-                }
-                .key();
-                preferences.insert(
-                    key.clone(),
-                    entries
-                        .iter()
-                        .filter(|(_, variants)| {
-                            variants.iter().any(|entry| !entry.cached_abis.is_empty())
-                        })
-                        .map(|(v, _)| v.clone())
-                        .collect(),
-                );
-                let default = entries
-                    .values()
-                    .next()
-                    .and_then(|v| v.first())
-                    .ok_or("no default variant")?;
-                configs.insert(
-                    key,
-                    vec![BuildConfig {
-                        profile: "release".into(),
-                        options: default.options(),
-                    }],
-                );
-            }
-            request.policy = VersionPolicy::PreferVersions(preferences);
-            let cached = PubGrubSolver.solve(&request, &registries)?;
-            let lock = if newest == cached {
-                newest
+            let seed = if matches!(mode.as_str(), "hybrid" | "auto" | "auto-guided") {
+                lns::fallback_seed(&request, &registries).ok()
             } else {
-                JointPlanner
-                    .choose(
-                        [&newest, &cached].map(|lock| PlanRequest {
-                            lock,
-                            target: target.clone(),
-                            abi: abi.clone(),
-                            configs: configs.clone(),
-                        }),
-                        &model,
-                        &UnitCost,
-                    )?
-                    .ok_or("no candidate")?
-                    .clone()
+                None
             };
-            if matches!(mode.as_str(), "hybrid" | "auto" | "core" | "warm" | "lp") {
+            let pubgrub_baseline = || -> Result<Lockfile, Box<dyn Error>> {
+                let newest = PubGrubSolver.solve(&request, &registries)?;
+                let mut preferences = BTreeMap::new();
+                let mut configs = BTreeMap::new();
+                for (name, entries) in &model.0 {
+                    let key = PackageId {
+                        name: name.parse()?,
+                        source: source.clone(),
+                        version: Version::new(0, 0, 0),
+                    }
+                    .key();
+                    preferences.insert(
+                        key.clone(),
+                        entries
+                            .iter()
+                            .filter(|(_, variants)| {
+                                variants.iter().any(|entry| !entry.cached_abis.is_empty())
+                            })
+                            .map(|(v, _)| v.clone())
+                            .collect(),
+                    );
+                    let default = entries
+                        .values()
+                        .next()
+                        .and_then(|v| v.first())
+                        .ok_or("no default variant")?;
+                    configs.insert(
+                        key,
+                        vec![BuildConfig {
+                            profile: "release".into(),
+                            options: default.options(),
+                        }],
+                    );
+                }
+                let mut cached_request = request.clone();
+                cached_request.policy = VersionPolicy::PreferVersions(preferences);
+                let cached = PubGrubSolver.solve(&cached_request, &registries)?;
+                let lock = if newest == cached {
+                    newest
+                } else {
+                    JointPlanner
+                        .choose(
+                            [&newest, &cached].map(|lock| PlanRequest {
+                                lock,
+                                target: target.clone(),
+                                abi: abi.clone(),
+                                configs: configs.clone(),
+                            }),
+                            &model,
+                            &UnitCost,
+                        )?
+                        .ok_or("no candidate")?
+                        .clone()
+                };
+                Ok(lock)
+            };
+            let lock = match &seed {
+                Some(seed) => seed.clone(),
+                None => pubgrub_baseline()?,
+            };
+            if matches!(
+                mode.as_str(),
+                "hybrid" | "auto" | "auto-guided" | "core" | "warm" | "lp"
+            ) {
                 let seconds = args.next().ok_or("expected optimization budget")?.parse()?;
                 println!("fallback {}", serde_json::to_string(&lock.to_string()?)?);
                 io::stdout().flush()?;
@@ -359,7 +375,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     abis: std::slice::from_ref(&abi),
                     variants: &|_, id| variants_for(id),
                 };
-                let prepared = if mode == "auto" {
+                let prepared = if matches!(mode.as_str(), "auto" | "auto-guided") {
                     let extract = Instant::now();
                     let model = exact.prepare(&request, &registries)?;
                     let (choice, reason) = lns::auto_choice(&model.features, seconds);
@@ -435,13 +451,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &registries,
                         &variants_for,
                         Some(&abi),
-                        started,
-                        seconds,
-                        if mode == "auto" {
-                            lns::Strategy::Core
-                        } else {
-                            lns::Strategy::CostGuided
+                        lns::Budget {
+                            started,
+                            seconds,
+                            strategy: if mode == "auto" {
+                                lns::Strategy::Core
+                            } else {
+                                lns::Strategy::CostGuided
+                            },
+                            deterministic: true,
                         },
+                        seed,
                     )
                 };
                 match result {

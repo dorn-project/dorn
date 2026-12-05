@@ -11,7 +11,7 @@ use ::resolvo::{
     Solver as CdclSolver, SolverCache, StringId, UnsolvableOrCancelled, VersionSetId,
     VersionSetUnionId,
 };
-use boba_core::VersionReq;
+use boba_core::{PackageSummary, VersionReq};
 
 use super::{BTreeSet, DependencySpec, Error, Lockfile, PackageKey, Registries, ResolveRequest};
 use super::{Provider, Reverse, Selection, Solver, Version, active, dep_key, fmt, solve};
@@ -161,9 +161,37 @@ impl ResolvoSolver {
         registries: &Registries,
         preferred: &BTreeMap<PackageKey, Version>,
     ) -> Result<(Lockfile, ResolvoStats), Error> {
+        self.solve_checked(req, registries, preferred, |_| Ok(()))
+    }
+
+    pub fn solve_validating(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+        validate: impl FnMut(&PackageSummary) -> Result<(), Error>,
+    ) -> Result<(Lockfile, ResolvoStats), Error> {
+        self.solve_checked(req, registries, &BTreeMap::new(), validate)
+    }
+
+    fn solve_checked(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+        preferred: &BTreeMap<PackageKey, Version>,
+        mut validate: impl FnMut(&PackageSummary) -> Result<(), Error>,
+    ) -> Result<(Lockfile, ResolvoStats), Error> {
         let mut stats = ResolvoStats::default();
         let lock = solve(req, registries, |provider| {
-            select(provider, preferred, &mut stats).map(Some)
+            let selected = select(provider, preferred, &mut stats)?;
+            for (key, version) in &selected {
+                provider.catalog.with_versions(key, |versions| {
+                    let summary = versions
+                        .get(version)
+                        .ok_or(Error::Request("solver selected an unindexed version"))?;
+                    validate(summary)
+                })??;
+            }
+            Ok(Some(selected))
         })?;
         Ok((lock, stats))
     }
