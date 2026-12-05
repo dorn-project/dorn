@@ -91,6 +91,7 @@ fn conan_folder(
         "def source(",
         ".variables",
         ".cache_variables",
+        ".preprocessor_definitions",
         "build_script_folder",
         "src_folder",
         "variables=",
