@@ -165,7 +165,7 @@ pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
     let mut triple = None;
     let mut hook: Option<(&str, usize)> = None;
     let mut statement = String::new();
-    let mut recipe = false;
+    let mut helper = false;
     let mut body = None;
     for line in text
         .lines()
@@ -181,12 +181,15 @@ pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
                 hook = None;
             }
             if indent == 0 {
-                recipe = recipe_class(trimmed);
+                // Skip only definite helpers, so a class header split across lines is still scanned.
+                helper = trimmed.starts_with("def ")
+                    || (trimmed.starts_with("class ")
+                        && trimmed.ends_with(':')
+                        && !recipe_class(trimmed));
                 body = None;
                 continue;
             }
-            // Only methods of the recipe class are hooks; helpers may reuse the names.
-            if hook.is_none() && (!recipe || *body.get_or_insert(indent) != indent) {
+            if hook.is_none() && (helper || *body.get_or_insert(indent) != indent) {
                 continue;
             }
             if hook.is_none() {
@@ -771,6 +774,8 @@ class Recipe(ConanFile):
         let text = "def package(self):\n    save(self, 'x', '')\nclass Helper:\n    def package(self):\n        save(self, 'x', '')\nclass Recipe(ConanFile):\n    name = 'demo'\n";
         assert_eq!(untranslated_hook(text), None);
         assert!(untranslated_hook(&text.replace("class Helper:", "class R(ConanFile):")).is_some());
+        let split = "class Recipe(\n    ConanFile,\n):\n    def build(self):\n        CMake(self).configure(variables={'X': 1})\n";
+        assert!(untranslated_hook(split).is_some());
     }
 
     #[test]
