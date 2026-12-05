@@ -1,0 +1,12 @@
+[package]
+name = "offline-example"
+version = "1.0.0"
+targets = ["x86_64-linux-gnu", "x86_64-windows-msvc", "aarch64-macos"]
+
+[registries.example]
+protocol = "dorn"
+url = "https://example.invalid/"
+index = "registry"
+
+[dependencies]
+hello = { version = "1", registry = "example" }
