@@ -45,7 +45,7 @@ every build variant.
 | `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Pass | Pass |
 | `bsdtar` | libarchive 3.8.1 | Upstream CMake CLI; gzip via zlib and Zstandard via zstd | Local Dorn v1 | Pass | Pass (`zstd_static.lib`) | Pass |
 | `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Pass | Pass |
-| `native_git_registry` | spdlog 1.15.3, fmt 11.2.0, nlohmann/json 3.12.0 | CMake; spdlog → fmt, separate C++ consumer | Native Git (local signed snapshots) | Pass | Untested | Pass |
+| `native_git_registry` | spdlog 1.15.3, fmt 11.2.0, nlohmann/json 3.12.0 | CMake; spdlog → fmt, separate C++ consumer | Native Git (local signed snapshots) | Pass | Pass | Pass |
 | `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Pass | Pass |
 | `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Pass | Pass |
 | `lz4_msbuild` | LZ4 1.10.0 | MSBuild; upstream VS2022 project, static | Local Dorn v1 | Not applicable (MSBuild backend) | Pass | Not applicable (MSBuild backend) |
