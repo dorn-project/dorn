@@ -1,0 +1,6 @@
+dorn.lock
+dorn.toml
+registry-repo/
+signing.key
+signing.pub
+.dorn/
