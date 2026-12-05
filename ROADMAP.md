@@ -66,8 +66,8 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **G2** Sparse HTTP | registry | F1 | Any | HTTPS index v1 with ETag revalidation, offline cache, and verified archive streaming. |
 | [x] **G3** Registry trust | registry, cli | G2, C2 | Any | Manifest-pinned Ed25519 index signatures and overlapping rotation keys. |
 | [x] **G4** Foreign version mapping | registry | F1 | Any | Helpers for vcpkg SemVer plus numeric port-version and Conan recipe revision sources. |
-| [ ] **G5** Conan adapter | registry | G4 | Any | `conanfile.py` is imperative; defer recipe execution and approval policy. |
-| [ ] **G6** vcpkg adapter | registry | G4 | Any | SemVer versions DB and `vcpkg.json` mapping exists. Use CMake for plain upstream projects; imperative `portfile.cmake` ports need recipe overlays. |
+| [ ] **G5** Conan adapter | registry, migrate | G4 | Any | Static project and recipe migration available; imperative runtime integration deferred. |
+| [ ] **G6** vcpkg adapter | registry, migrate | G4 | Any | Static project and port migration available; imperative ports still need native review and overlays. |
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; Linux libogg consumer verified, macOS unverified. |
@@ -86,4 +86,5 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Deferred until worker inputs (host tools and sysroots), isolation, and trust are specified. |
 | [x] **S1** SBOM | cli, lockfile | G3, C4 | Any | Deterministic target-specific CycloneDX 1.5 with locked provenance. |
 | [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, atomic index append, and optional signatures. HTTP publishing is deferred. |
+| [x] **G8** Static migration | migrate, cli | G4 | Any | Import Conan and vcpkg metadata into native manifests and reviewed local registry entries; no foreign runtime. |
 | [ ] **E1** IDE output | build, cli | C3, X1 | Any | Local CMake/recipe commands and consumer include flags exported; cross-target integration deferred. |

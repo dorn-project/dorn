@@ -37,6 +37,7 @@ To run the networked zlib build/cache fixture, use
 | `boba-core` | Identities, targets, cfg, digests |
 | `boba-manifest`, `boba-lockfile`, `boba-recipe` | Project inputs, resolved graphs, and declarative recipe inputs, respectively |
 | `boba-registry`, `boba-resolver`, `boba-planner` | Source adapters, version selection, and build/fetch planning, respectively |
+| `boba-migrate` | Static Conan/vcpkg imports and upstream checksum verification; never execute foreign recipes |
 | `boba-toolchain`, `boba-abi` | Toolchain discovery and ABI derivation; ABI encoding and compatibility, respectively |
 | `boba-build`, `boba-install` | Source staging and build execution; user-prefix materialization, respectively |
 | `boba-cache`, `boba-cas` | Build keys, artifact capture and indexes; immutable blob storage, respectively |
