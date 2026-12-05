@@ -185,6 +185,15 @@ fn convert_port(
     let mut options: BTreeMap<String, String> = BTreeMap::new();
     let mut patch_names: Vec<String> = Vec::new();
     let mut source_var: Option<String> = None;
+    let mut static_vars: BTreeMap<String, String> = BTreeMap::new();
+    let mut feature_opt_vars: Vec<String> = Vec::new();
+    let default_feature_set: std::collections::BTreeSet<String> = meta
+        .default_features
+        .iter()
+        .map(|df| match df {
+            VcpkgDefaultFeature::Name(n) | VcpkgDefaultFeature::Detailed { name: n } => n.clone(),
+        })
+        .collect();
 
     for (cmd, args) in &cmds {
         let lower = cmd.to_ascii_lowercase();
@@ -197,10 +206,40 @@ fn convert_port(
                 ));
             }
             "endif" | "endforeach" | "endwhile" | "endfunction" | "endmacro" => {}
+            "set" => {
+                if args.len() == 2 && !args[0].contains('$') && !args[1].contains('$') {
+                    static_vars.insert(args[0].clone(), args[1].clone());
+                } else if args.first().is_some_and(|k| k.starts_with("VCPKG_")) {
+                    // Harmless vcpkg policy/linkage/build-type metadata
+                } else {
+                    return Err((
+                        Some(raw_version.to_owned()),
+                        "dynamic_portfile".into(),
+                        format!("portfile uses dynamic set({:?})", args.first()),
+                    ));
+                }
+            }
+            "vcpkg_check_features" => {
+                if let Some(var_name) = arg_after(args, "OUT_FEATURE_OPTIONS") {
+                    feature_opt_vars.push(format!("${{{var_name}}}"));
+                }
+                parse_vcpkg_check_features(args, &default_feature_set, &mut options);
+            }
+            "vcpkg_extract_source_archive" => {
+                if let Some(out_var) = args.first().filter(|a| !a.starts_with("ARCHIVE")) {
+                    source_var = Some(format!("${{{out_var}}}"));
+                }
+                collect_patches(args, &mut patch_names);
+            }
             "vcpkg_from_github" => {
                 let sub = |s: &str| {
-                    s.replace("${VERSION}", raw_version)
-                        .replace("${PORT}", port)
+                    let mut out = s
+                        .replace("${VERSION}", raw_version)
+                        .replace("${PORT}", port);
+                    for (k, v) in &static_vars {
+                        out = out.replace(&format!("${{{k}}}"), v);
+                    }
+                    out
                 };
                 let repo = arg_after(args, "REPO").map(sub);
                 let ref_val = arg_after(args, "REF").map(sub);
@@ -313,7 +352,7 @@ fn convert_port(
                     ));
                 }
                 backend = Some(Backend::Cmake);
-                extract_cmake_options(args, "cmake", &mut options)
+                extract_cmake_options(args, "cmake", &feature_opt_vars, &static_vars, &mut options)
                     .map_err(|r| (Some(raw_version.to_owned()), "dynamic_options".into(), r))?;
             }
             "vcpkg_configure_meson" => {
@@ -325,7 +364,7 @@ fn convert_port(
                     ));
                 }
                 backend = Some(Backend::Meson);
-                extract_cmake_options(args, "meson", &mut options)
+                extract_cmake_options(args, "meson", &feature_opt_vars, &static_vars, &mut options)
                     .map_err(|r| (Some(raw_version.to_owned()), "dynamic_options".into(), r))?;
             }
             "vcpkg_configure_make" => {
@@ -597,9 +636,52 @@ fn collect_patches(args: &[String], out: &mut Vec<String>) {
     }
 }
 
+fn parse_vcpkg_check_features(
+    args: &[String],
+    default_features: &std::collections::BTreeSet<String>,
+    out: &mut BTreeMap<String, String>,
+) {
+    let mut i = 0;
+    let mut mode: Option<bool> = None; // Some(false) = FEATURES, Some(true) = INVERTED_FEATURES
+    while i < args.len() {
+        match args[i].as_str() {
+            "OUT_FEATURE_OPTIONS" => {
+                i += 2;
+                mode = None;
+            }
+            "FEATURES" => {
+                mode = Some(false);
+                i += 1;
+            }
+            "INVERTED_FEATURES" => {
+                mode = Some(true);
+                i += 1;
+            }
+            _ => {
+                if let Some(inverted) = mode {
+                    if i + 1 < args.len() {
+                        let feat = &args[i];
+                        let opt = &args[i + 1];
+                        let enabled = default_features.contains(feat);
+                        let val = if enabled ^ inverted { "ON" } else { "OFF" };
+                        if !opt.is_empty() && !opt.chars().any(char::is_control) {
+                            out.insert(format!("cmake.{opt}"), val.to_owned());
+                        }
+                        i += 2;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+}
+
 fn extract_cmake_options(
     args: &[String],
     prefix: &str,
+    feature_opt_vars: &[String],
+    static_vars: &BTreeMap<String, String>,
     out: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
     let Some(start) = args.iter().position(|a| a == "OPTIONS") else {
@@ -616,10 +698,17 @@ fn extract_cmake_options(
         if stop.contains(&opt.as_str()) {
             break;
         }
-        if opt.contains('$') {
+        if feature_opt_vars.iter().any(|v| v == opt) {
+            continue;
+        }
+        let mut expanded = opt.clone();
+        for (k, v) in static_vars {
+            expanded = expanded.replace(&format!("${{{k}}}"), v);
+        }
+        if expanded.contains('$') {
             return Err(format!("dynamic option {opt:?}"));
         }
-        if let Some((k, v)) = opt.strip_prefix("-D").and_then(|s| s.split_once('=')) {
+        if let Some((k, v)) = expanded.strip_prefix("-D").and_then(|s| s.split_once('=')) {
             if !k.is_empty() && !k.chars().any(char::is_control) && !v.contains('\0') {
                 out.insert(format!("{prefix}.{k}"), v.to_owned());
                 continue;
