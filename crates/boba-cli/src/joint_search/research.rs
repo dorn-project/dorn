@@ -142,22 +142,6 @@ impl Search {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lp_uses_the_blocker_work_allowance() {
-        let lp = Search::new(Strategy::Lp(MissRelaxation::default()), true);
-        for available_ms in [0, 2_782, u64::MAX] {
-            assert_eq!(
-                lp.work_budget(5, available_ms),
-                blocker_work_budget(available_ms)
-            );
-        }
-    }
-}
-
 pub fn search(
     root: &ResolveRoot,
     registries: &Registries,
@@ -271,4 +255,20 @@ pub fn lp_seed(
         );
     }
     Ok((lock, lp))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lp_uses_the_blocker_work_allowance() {
+        let lp = Search::new(Strategy::Lp(MissRelaxation::default()), true);
+        for available_ms in [0, 2_782, u64::MAX] {
+            assert_eq!(
+                lp.work_budget(5, available_ms),
+                blocker_work_budget(available_ms)
+            );
+        }
+    }
 }
