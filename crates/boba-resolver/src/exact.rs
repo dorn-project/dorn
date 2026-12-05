@@ -73,29 +73,21 @@ impl ExactSolver<'_> {
             .iter()
             .flat_map(|root| active(&root.dependencies, target).filter(mandatory))
             .collect();
-        let check_features = |dep: &DependencySpec| {
-            if dep.features.is_empty() {
-                Ok(())
-            } else {
-                Err(Error::Unimplemented("exact resolution with features"))
-            }
-        };
-        for dep in &roots {
-            check_features(dep)?;
+        if roots.iter().any(|dep| !dep.features.is_empty()) {
+            return Err(Error::Unimplemented("exact resolution with features"));
         }
         let mut pending: BTreeSet<_> = roots.iter().map(|dep| dep_key(dep)).collect();
         let mut graph = BTreeMap::new();
+        let mut may_require_features = false;
         while let Some(key) = pending.pop_first() {
             if graph.contains_key(&key) {
                 continue;
             }
             let versions = provider.catalog.with_versions(&key, Clone::clone)?;
             for summary in versions.values() {
-                if !summary.features.is_empty() {
-                    return Err(Error::Unimplemented("exact resolution with features"));
-                }
+                may_require_features |= !summary.features.is_empty();
                 for dep in active(&summary.dependencies, target).filter(mandatory) {
-                    check_features(dep)?;
+                    may_require_features |= !dep.features.is_empty();
                     pending.insert(dep_key(dep));
                 }
             }
@@ -103,6 +95,32 @@ impl ExactSolver<'_> {
         }
         if roots.is_empty() {
             return Ok(Selection::new());
+        }
+        if may_require_features {
+            let mut pending = roots.clone();
+            let mut visited = BTreeSet::new();
+            while let Some(dep) = pending.pop() {
+                let key = dep_key(dep);
+                for (version, summary) in &graph[&key] {
+                    if !dep.req.matches(version)
+                        || roots
+                            .iter()
+                            .any(|root| dep_key(root) == key && !root.req.matches(version))
+                        || !visited.insert(&summary.id)
+                    {
+                        continue;
+                    }
+                    if !summary.features.is_empty() {
+                        return Err(Error::Unimplemented("exact resolution with features"));
+                    }
+                    for child in active(&summary.dependencies, target).filter(mandatory) {
+                        if !child.features.is_empty() {
+                            return Err(Error::Unimplemented("exact resolution with features"));
+                        }
+                        pending.push(child);
+                    }
+                }
+            }
         }
 
         let mut abis = self.abis.iter().filter(|abi| &abi.target == target);

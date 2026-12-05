@@ -236,6 +236,57 @@ fn exact_handles_empty_conflicting_and_unsupported_requests() {
 }
 
 #[test]
+fn exact_ignores_features_of_out_of_range_releases() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("exact");
+    add(&mut registry, &source, "top", "1.0.0", vec![]);
+    add(
+        &mut registry,
+        &source,
+        "app",
+        "1.0.0",
+        vec![dep("top", "=1")],
+    );
+    registry
+        .add(
+            PackageSummary {
+                id: PackageId {
+                    source: source.clone(),
+                    name: "top".parse().unwrap(),
+                    version: version("2.0.0"),
+                },
+                checksum: Digest::of(b""),
+                sha256: None,
+                download_url: None,
+                dependencies: Vec::new(),
+                features: BTreeMap::from([("extra".into(), vec![])]),
+                build: Default::default(),
+                language: None,
+            },
+            Vec::new(),
+        )
+        .unwrap();
+    let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let req = request(vec![dep("top", "=1")]);
+    let abis: Vec<_> = req.roots[0].targets.iter().map(exact_abi).collect();
+    let solver = ExactSolver {
+        abis: &abis,
+        variants: &|_, _| vec![from_source(0)],
+    };
+    for req in [req, request(vec![dep("app", "*")])] {
+        let lock = solver.solve(&req, &registries).unwrap();
+        assert_eq!(
+            graph_version(&lock, &req.roots[0].targets[0], "top"),
+            Some(version("1.0.0"))
+        );
+    }
+    assert!(matches!(
+        solver.solve(&request(vec![dep("top", "*")]), &registries),
+        Err(Error::Unimplemented("exact resolution with features"))
+    ));
+}
+
+#[test]
 fn unifies_features_by_target_and_backtracks_when_a_version_lacks_one() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("test");
