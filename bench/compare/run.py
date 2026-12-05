@@ -56,7 +56,7 @@ class Session:
         })
         self.serial = 0
 
-    def call(self, args, *, measured=False, external=None, cwd=None):
+    def call(self, args, *, measured=False, external=None, cwd=None, timeout=TIMEOUT):
         self.serial += 1
         prefix = self.work / f"{self.serial:02d}"
         argv = [*(external or self.command), *map(str, args)]
@@ -87,7 +87,7 @@ class Session:
                             except ProcessLookupError:
                                 pass
 
-                    timer = Timer(TIMEOUT, kill_tree)
+                    timer = Timer(timeout, kill_tree)
                     timer.start()
                     try:
                         proc.wait()
@@ -96,7 +96,7 @@ class Session:
                         timer.cancel()
                         timer.join()
                     if expired:
-                        raise subprocess.TimeoutExpired(argv, TIMEOUT)
+                        raise subprocess.TimeoutExpired(argv, timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Failed(f"{Path(argv[0]).name}: {exc.__class__.__name__} (see scratch logs)") from exc
         stderr = prefix.with_suffix(".stderr").read_text(encoding="utf-8", errors="replace")
