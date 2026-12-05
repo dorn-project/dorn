@@ -110,6 +110,20 @@ pub(super) fn build(
             }
             .into());
         }
+        if let Some(registry) = project.git(package) {
+            let release = registry.release(package)?;
+            // shortcut: staging auto-strips a sole top-level directory, which matches only
+            // strip 1; other strips, patches and recipe sidecars need a dorn-build staging hook.
+            if release.source.strip_components != 1
+                || release.build.recipe.is_some()
+                || !release.build.patches.is_empty()
+            {
+                return Err(Error::RegistryConfig(format!(
+                    "{} {} needs Git registry recipe/patch staging, which is not supported yet",
+                    package.name, package.version
+                )));
+            }
+        }
         let backend =
             build_backend_with_compiler(package, &summary.build.backend, &target, || {
                 Some(toolchain.compiler.family)

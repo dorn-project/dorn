@@ -547,6 +547,7 @@ fn solve_catalog(
                 targets: root.targets.clone(),
             })
             .collect(),
+        registries: Vec::new(),
         packages: packages
             .into_iter()
             .map(|(id, (checksum, sha256, download_url))| LockedPackage {
@@ -557,7 +558,9 @@ fn solve_catalog(
                 source: id.source,
                 checksum,
                 sha256,
+                sha512: None,
                 download_url,
+                provenance: None,
             })
             .collect(),
     })

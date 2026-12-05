@@ -49,7 +49,9 @@ fn fixture() -> (Lockfile, AbiProfile) {
         source: registry.clone(),
         checksum: Some(Digest::of(name.as_bytes())),
         sha256: None,
+        sha512: None,
         download_url: None,
+        provenance: None,
         features: BTreeMap::new(),
         dependencies,
     };
@@ -67,6 +69,7 @@ fn fixture() -> (Lockfile, AbiProfile) {
             source: root.source.clone(),
             targets: vec![target.clone()],
         }],
+        registries: Vec::new(),
         packages: vec![
             package("alpha", vec![dependency("zeta")]),
             root,

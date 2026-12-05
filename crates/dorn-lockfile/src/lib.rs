@@ -9,6 +9,8 @@ use dorn_core::{Digest, PackageName, SourceId, Target, Version, cfg::CfgExpr};
 use serde::{Deserialize, Serialize};
 
 pub const FORMAT_VERSION: u32 = 1;
+/// The Git registry metadata format recorded by `[[registry]]` snapshots.
+pub const REGISTRY_FORMAT: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -32,6 +34,10 @@ pub enum Error {
     InvalidChecksum(String),
     #[error("invalid pinned SHA-256 for {0}")]
     InvalidSha256(String),
+    #[error("invalid pinned SHA-512 for {0}")]
+    InvalidSha512(String),
+    #[error("invalid or duplicate registry snapshot {0}")]
+    InvalidRegistry(SourceId),
     #[error("locked package {package} depends on missing package {dependency}")]
     DanglingDependency { package: String, dependency: String },
     #[error("unimplemented: {0}")]
@@ -45,6 +51,9 @@ pub struct Lockfile {
     pub targets: Vec<Target>,
     #[serde(default)]
     pub roots: Vec<LockedRoot>,
+    /// Pinned Git registry snapshots, shared by every package with the same source.
+    #[serde(rename = "registry", default, skip_serializing_if = "Vec::is_empty")]
+    pub registries: Vec<LockedRegistry>,
     #[serde(rename = "package", default, skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<LockedPackage>,
 }
@@ -54,6 +63,36 @@ pub struct Lockfile {
 pub struct LockedRoot {
     pub source: SourceId,
     pub targets: Vec<Target>,
+}
+
+/// A signed Git registry v2 head; transport URL, ref and keys stay local policy.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LockedRegistry {
+    pub source: SourceId,
+    pub format: u32,
+    /// Full lowercase SHA-256 Git commit OID.
+    pub revision: String,
+    pub sequence: u64,
+    pub manifest: Digest,
+}
+
+/// Selected release provenance retained for offline SBOMs.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LockedProvenance {
+    pub ecosystem: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub importer_version: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -66,8 +105,12 @@ pub struct LockedPackage {
     pub checksum: Option<Digest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha512: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<LockedProvenance>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub features: BTreeMap<String, Vec<Target>>,
     #[serde(rename = "dependency", default, skip_serializing_if = "Vec::is_empty")]
@@ -103,6 +146,13 @@ impl LockedDependency {
     fn identity(&self) -> Identity<'_> {
         (&self.name, &self.version, &self.source)
     }
+}
+
+fn lowercase_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn describe((name, version, source): Identity<'_>) -> String {
@@ -204,6 +254,7 @@ impl Lockfile {
         self.targets.sort_by_cached_key(ToString::to_string);
         self.targets.dedup();
         self.roots.sort_by(|a, b| a.source.cmp(&b.source));
+        self.registries.sort_by(|a, b| a.source.cmp(&b.source));
         for root in &mut self.roots {
             root.targets.sort_by_cached_key(ToString::to_string);
             root.targets.dedup();
@@ -256,8 +307,26 @@ impl Lockfile {
             }) {
                 return Err(Error::InvalidSha256(describe(package.identity())));
             }
+            if package
+                .sha512
+                .as_ref()
+                .is_some_and(|hex| package.checksum.is_none() || !lowercase_hex(hex, 128))
+            {
+                return Err(Error::InvalidSha512(describe(package.identity())));
+            }
             if index.insert(package.identity(), position).is_some() {
                 return Err(Error::DuplicatePackage(describe(package.identity())));
+            }
+        }
+        let mut registries = BTreeSet::new();
+        for registry in &self.registries {
+            if !matches!(registry.source, SourceId::Registry { .. })
+                || registry.format != REGISTRY_FORMAT
+                || !lowercase_hex(&registry.revision, 64)
+                || registry.revision.bytes().all(|byte| byte == b'0')
+                || !registries.insert(&registry.source)
+            {
+                return Err(Error::InvalidRegistry(registry.source.clone()));
             }
         }
         let mut roots = BTreeSet::new();
@@ -312,7 +381,9 @@ mod tests {
             source,
             checksum,
             sha256: None,
+            sha512: None,
             download_url: None,
+            provenance: None,
             features: BTreeMap::new(),
             dependencies: Vec::new(),
         }
@@ -356,6 +427,7 @@ mod tests {
                 targets: targets.clone(),
             }],
             targets,
+            registries: Vec::new(),
             packages: vec![windows, extra, root, other_source, posix],
         }
     }
@@ -449,6 +521,7 @@ mod tests {
             version: FORMAT_VERSION,
             targets: vec!["aarch64-macos".parse().unwrap()],
             roots: Vec::new(),
+            registries: Vec::new(),
             packages: Vec::new(),
         };
         assert_eq!(
@@ -516,5 +589,33 @@ mod tests {
             );
             lock = universal_lock();
         }
+    }
+
+    #[test]
+    fn validates_registry_snapshots() {
+        let mut lock = universal_lock();
+        lock.registries.push(LockedRegistry {
+            source: SourceId::default_registry(),
+            format: REGISTRY_FORMAT,
+            revision: "a".repeat(64),
+            sequence: 7,
+            manifest: Digest::of(b"manifest"),
+        });
+        lock.packages[1].sha512 = Some("b".repeat(128));
+        let text = lock.to_string().unwrap();
+        assert_eq!(
+            Lockfile::from_str(&text).unwrap().to_string().unwrap(),
+            text
+        );
+
+        let mut bad = lock.clone();
+        bad.registries[0].revision = "A".repeat(64);
+        assert!(bad.to_string().is_err());
+        let mut bad = lock.clone();
+        bad.registries.push(bad.registries[0].clone());
+        assert!(bad.to_string().is_err());
+        let mut bad = lock;
+        bad.packages[1].sha512 = Some("b".repeat(127));
+        assert!(bad.to_string().is_err());
     }
 }

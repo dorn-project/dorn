@@ -70,7 +70,13 @@ fn component(package: &LockedPackage, id: &str) -> Value {
         if let Some(sha256) = &package.sha256 {
             hashes.push(json!({"alg": "SHA-256", "content": sha256.to_ascii_lowercase()}));
         }
+        if let Some(sha512) = &package.sha512 {
+            hashes.push(json!({"alg": "SHA-512", "content": sha512}));
+        }
         value["hashes"] = json!(hashes);
+    }
+    if let Some(license) = package.provenance.as_ref().and_then(|p| p.license.as_ref()) {
+        value["licenses"] = json!([{"expression": license}]);
     }
     value
 }

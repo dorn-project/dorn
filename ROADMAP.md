@@ -115,6 +115,13 @@ the controls that stayed out of production. Performance was measured on Linux x8
 | [x] **PR4** Release packaging & installers | `.github/workflows/release.yml`, `dist/`, `install.{sh,ps1}` | Linux | Reproducible tarball + `SHA256SUMS.txt` + `install.sh` (including checksum rejection) verified on Linux x86-64. Native builds/installers on Linux aarch64, macOS arm64/x86-64, and Windows x64 (`install.ps1`) unverified. |
 | [x] **PR5** Versioning, crate metadata & changelog | `Cargo.toml`, `crates/dorn-cli/Cargo.toml`, `CHANGELOG.md` | Linux | Version `0.1.0`, `dorn-project/dorn` metadata, `CHANGELOG.md`, `cargo package --list` checked; `publish = false` kept and no release/tag published. |
 
+### Registry client integration
+
+| Item | Crates | Needs | Agent OS | Notes |
+| --- | --- | --- | --- | --- |
+| [x] **G11** Git registry v2 client | registry, lockfile, manifest, cli | G9 | Ubuntu | Partial-clone SHA-256 cache, signed checkpoints and rollback protection, lazy shards, lock snapshots, SHA-512 and provenance (no lock version bump), offline replay, BLAKE3+SHA-256/SHA-512 checks on every CAS hit, opt-in `dorn-project/registry` default. Verified on Linux x86-64 with `file://` fixtures; Windows and macOS unverified. |
+| [ ] **G12** Git registry sidecar staging | build, registry | G11 | Any | Apply recipe sidecars, ordered patches and `strip_components` at build time without mutating CAS; builds of such releases fail explicitly until then. |
+
 ## Remaining limitations
 
 - **Native validation:** Windows ARM64 is cross-build only (MSBuild); native

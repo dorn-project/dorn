@@ -45,6 +45,7 @@ tar.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+dorn-index.workspace = true
 assert_cmd.workspace = true
 predicates.workspace = true
 
