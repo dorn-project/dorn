@@ -165,6 +165,8 @@ pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
     let mut triple = None;
     let mut hook: Option<(&str, usize)> = None;
     let mut statement = String::new();
+    let mut recipe = false;
+    let mut body = None;
     for line in text
         .lines()
         .filter_map(|line| python_line(line, &mut triple))
@@ -177,6 +179,15 @@ pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
             let indent = line.len() - line.trim_start().len();
             if hook.is_some_and(|(_, def)| indent <= def) {
                 hook = None;
+            }
+            if indent == 0 {
+                recipe = recipe_class(trimmed);
+                body = None;
+                continue;
+            }
+            // Only methods of the recipe class are hooks; helpers may reuse the names.
+            if hook.is_none() && (!recipe || *body.get_or_insert(indent) != indent) {
+                continue;
             }
             if hook.is_none() {
                 hook = method_name(trimmed)
@@ -753,6 +764,13 @@ class Recipe(ConanFile):
                 .unwrap()
                 .matches(&"1.5.0".parse().unwrap())
         );
+    }
+
+    #[test]
+    fn helper_methods_are_not_hooks() {
+        let text = "def package(self):\n    save(self, 'x', '')\nclass Helper:\n    def package(self):\n        save(self, 'x', '')\nclass Recipe(ConanFile):\n    name = 'demo'\n";
+        assert_eq!(untranslated_hook(text), None);
+        assert!(untranslated_hook(&text.replace("class Helper:", "class R(ConanFile):")).is_some());
     }
 
     #[test]
