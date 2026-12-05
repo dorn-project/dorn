@@ -14,19 +14,19 @@ every build variant.
 
 | Test | Library (upstream release) | Build system / configuration | Registry | Linux x86-64 | Windows x64 MSVC | macOS arm64 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `zlib` | zlib 1.3.1 | CMake; consumer links static | Local Dorn v1 | Pass | Untested | Pass |
-| `fmt` | fmt 11.2.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass |
-| `spdlog` | spdlog 1.15.3 | CMake; static, external fmt | Local Dorn v1 | Pass | Untested | Pass |
-| `nlohmann_json` | nlohmann/json 3.12.0 | CMake; header-only | Local Dorn v1 | Pass | Untested | Pass |
-| `catch2` | Catch2 3.8.1 | CMake; static | Local Dorn v1 | Pass | Untested | Pass |
-| `googletest` | GoogleTest 1.17.0 | CMake; static, no GoogleMock | Local Dorn v1 | Pass | Untested | Pass |
-| `libpng` | libpng 1.6.47 | CMake; static, zlib dependency, alias-copy patch | Local Dorn v1 | Pass | Untested | Pass |
-| `sqlite` | SQLite 3.49.1 | Declarative recipe; static amalgamation, loadable extensions disabled | Local Dorn v1 | Pass | Untested | Pass |
+| `zlib` | zlib 1.3.1 | CMake; consumer links static | Local Dorn v1 | Pass | Pass | Pass |
+| `fmt` | fmt 11.2.0 | CMake; static | Local Dorn v1 | Pass | Pass | Pass |
+| `spdlog` | spdlog 1.15.3 | CMake; static, external fmt | Local Dorn v1 | Pass | Pass | Pass |
+| `nlohmann_json` | nlohmann/json 3.12.0 | CMake; header-only | Local Dorn v1 | Pass | Pass | Pass |
+| `catch2` | Catch2 3.8.1 | CMake; static | Local Dorn v1 | Pass | Pass | Pass |
+| `googletest` | GoogleTest 1.17.0 | CMake; static, no GoogleMock | Local Dorn v1 | Pass | Pass | Pass |
+| `libpng` | libpng 1.6.47 | CMake; static, zlib dependency, alias-copy patch | Local Dorn v1 | Pass | Pass | Pass |
+| `sqlite` | SQLite 3.49.1 | Declarative recipe; static amalgamation, loadable extensions disabled | Local Dorn v1 | Pass | Pass | Pass |
 | `lua` | Lua 5.4.8 | Upstream Makefile (`posix`) via a recipe step; static | Local Dorn v1 | Pass | Not applicable (Unix recipe) | Pass |
-| `pcre2` | PCRE2 10.45 | CMake; static, 8-bit API | Local Dorn v1 | Pass | Untested | Pass |
-| `libuv` | libuv 1.51.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass |
-| `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass (CMake policy minimum 3.5) |
-| `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Untested | Pass |
+| `pcre2` | PCRE2 10.45 | CMake; static, 8-bit API | Local Dorn v1 | Pass | Pass | Pass |
+| `libuv` | libuv 1.51.0 | CMake; static | Local Dorn v1 | Pass | Pass | Pass |
+| `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Pass (CMake policy minimum 3.5) | Pass (CMake policy minimum 3.5) |
+| `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Pass (`libinih.a`) | Pass |
 | `libogg` | libogg 1.3.5 | Autotools; static | Local Dorn v1 | Pass | Not applicable (Autotools backend) | Pass |
 | `zstd` | zstd 1.5.7 | CMake; static, upstream CMake subdirectory | Local Dorn v1 | Pass | Untested | Pass |
 | `openssl` | OpenSSL 3.5.1 | Configure/Make via recipe; static, no apps or modules | Local Dorn v1 | Pass | Untested | Pass |

@@ -869,6 +869,10 @@ consumer!(
     INIH,
     "C",
     r#"
+if(MSVC)
+  # Meson names this static archive libinih.a even when it builds with MSVC.
+  set(CMAKE_STATIC_LIBRARY_SUFFIX ".a")
+endif()
 archive(inih inih libinih)
 target_link_libraries(consumer PRIVATE ${inih})
 "#,
