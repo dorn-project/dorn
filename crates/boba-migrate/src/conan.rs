@@ -187,6 +187,18 @@ pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
                         )
                     })
                     .map(|name| (name, indent));
+                if let Some((name, _)) = hook {
+                    let signature: String =
+                        trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+                    if ![
+                        format!("def{name}(self):"),
+                        format!("def{name}(self)->None:"),
+                    ]
+                    .contains(&signature)
+                    {
+                        return Some(format!("{name}() has untranslated signature `{signature}`"));
+                    }
+                }
                 continue;
             }
         }
@@ -608,6 +620,14 @@ class Recipe(ConanFile):
             (
                 "def build(self):\n        CMake(self).configure(\n            variables = {'X': 1})",
                 "build() uses untranslated `CMake(self).configure(variables={'X':1})`",
+            ),
+            (
+                "def build(self): CMake(self).configure(variables={'X': 1})",
+                "build() has untranslated signature `defbuild(self):CMake(self).configure(variables={'X':1})`",
+            ),
+            (
+                "def build(\n            self):\n        pass",
+                "build() has untranslated signature `defbuild(`",
             ),
             (
                 "def build(self):\n        def helper():\n            pass",
