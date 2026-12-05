@@ -203,7 +203,12 @@ statements (plain toolchain/deps generation, argument-free `configure()`/`build(
 `rm_safe` option pruning, `cmake_layout(self)`); any other statement names its hook in
 the report. Unusable releases include patches, non-SemVer schemes, vcpkg
 `git-tree` entries, conditional or untranslated portfile commands, host dependencies,
-and features; `unsupported` reports them. Only the newest port revision of each upstream
+and features; `unsupported` reports them. Static `vcpkg_install_copyright` accepts
+literal `FILE_LIST` paths under the extracted source root and an optional literal
+`COMMENT`. Migration and the adapter retain them in a build option, so they
+participate in the build key. The build executor stages `share/<port>/copyright`
+before artifact capture, preserving single-file content or formatting multiple
+files in order with vcpkg's basename headings. Only the newest port revision of each upstream
 version is listed, as `<version>+port.<N>`; the lock pins N, so a new port revision
 is a different version and older revisions are not selectable. Conan recipe revisions
 (`#rrev`) are not derived; the locked archive digest is the only Conan pin. A reviewed overlay is a local Boba registry (for example,
