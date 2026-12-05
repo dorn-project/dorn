@@ -56,12 +56,13 @@ pub fn stage_source(
     stage_source_with(cas, archive_digest, dest_dir, None)
 }
 
-/// Like [`stage_source`], but strips exactly `strip` leading directories when given.
+/// Like [`stage_source`], but strips exactly the sidecars' leading directories and applies
+/// their patches before the tree is published, so no build ever sees it unpatched.
 pub fn stage_source_with(
     cas: &LocalCas,
     archive_digest: &Digest,
     dest_dir: &Path,
-    strip: Option<u32>,
+    sidecars: Option<&SourceSidecars>,
 ) -> Result<PathBuf, Error> {
     check_destination(dest_dir)?;
     let parent = dest_dir
@@ -100,7 +101,7 @@ pub fn stage_source_with(
         b"PK\x03\x04" | b"PK\x05\x06" => extraction.zip(source)?,
         _ => return Err(Error::UnsupportedArchive),
     }
-    let stripped = match strip {
+    let stripped = match sidecars.map(|sidecars| sidecars.strip_components) {
         None => {
             let mut top = extraction
                 .paths
@@ -118,6 +119,9 @@ pub fn stage_source_with(
         Some(dir) => extraction.tree.join(dir),
         None => extraction.tree,
     };
+    if let Some(sidecars) = sidecars {
+        apply_patches(&staged, &sidecars.patches)?;
+    }
     publish(&staged, dest_dir)?;
     Ok(dest_dir.into())
 }

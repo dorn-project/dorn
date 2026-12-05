@@ -162,14 +162,19 @@ fn keeps_internal_symlinks_after_stripping() {
 
 #[test]
 fn explicit_strip_counts_and_ordered_patches_leave_cas_untouched() {
+    let strip = |strip_components| SourceSidecars {
+        strip_components,
+        ..SourceSidecars::default()
+    };
     let dir = tempfile::tempdir().unwrap();
     let cas = LocalCas::open(dir.path().join("cas")).unwrap();
     let nested = cas
         .put_bytes(&tar(&[("a/b/src/main.c", EntryType::Regular, b"one\n")]))
         .unwrap();
-    let staged = stage_source_with(&cas, &nested, &dir.path().join("two"), Some(2)).unwrap();
+    let staged =
+        stage_source_with(&cas, &nested, &dir.path().join("two"), Some(&strip(2))).unwrap();
     assert_eq!(fs::read(staged.join("src/main.c")).unwrap(), b"one\n");
-    let kept = stage_source_with(&cas, &nested, &dir.path().join("zero"), Some(0)).unwrap();
+    let kept = stage_source_with(&cas, &nested, &dir.path().join("zero"), Some(&strip(0))).unwrap();
     assert!(kept.join("a/b/src/main.c").is_file());
     let roots = cas
         .put_bytes(&tar(&[
@@ -178,17 +183,22 @@ fn explicit_strip_counts_and_ordered_patches_leave_cas_untouched() {
         ]))
         .unwrap();
     assert!(matches!(
-        stage_source_with(&cas, &roots, &dir.path().join("roots"), Some(1)),
+        stage_source_with(&cas, &roots, &dir.path().join("roots"), Some(&strip(1))),
         Err(Error::Strip(1))
     ));
 
     let patch = |from: &str, to: &str| {
         format!("--- a/src/main.c\n+++ b/src/main.c\n@@ -1 +1 @@\n-{from}\n+{to}\n").into_bytes()
     };
-    apply_patches(&staged, &[patch("one", "two"), patch("two", "three")]).unwrap();
-    assert_eq!(fs::read(staged.join("src/main.c")).unwrap(), b"three\n");
+    let sidecars = SourceSidecars {
+        strip_components: 2,
+        recipe: None,
+        patches: vec![patch("one", "two"), patch("two", "three")],
+    };
+    let patched = stage_source_with(&cas, &nested, &dir.path().join("p"), Some(&sidecars)).unwrap();
+    assert_eq!(fs::read(patched.join("src/main.c")).unwrap(), b"three\n");
     assert!(matches!(
-        apply_patches(&staged, &[patch("one", "four")]),
+        apply_patches(&patched, &[patch("one", "four")]),
         Err(Error::Patch(1, _))
     ));
     fs::write(staged.join("lines"), "x\nb\ny\nb\n").unwrap();

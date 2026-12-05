@@ -17,7 +17,7 @@ use dorn_toolchain::{ProbeEnv, Toolchain};
 
 use crate::{
     BuildBackend, BuildContext, Error,
-    staging::{SourceSidecars, apply_patches, stage_source_with},
+    staging::{SourceSidecars, stage_source_with},
 };
 
 pub struct ExecutionContext<'a> {
@@ -168,15 +168,7 @@ fn execute_unit(
         }
     }
     let sidecars = ctx.sidecars.get(&unit.package);
-    let source_dir = stage_source_with(
-        ctx.cache.cas,
-        archive,
-        &source,
-        sidecars.map(|sidecars| sidecars.strip_components),
-    )?;
-    if let Some(sidecars) = sidecars {
-        apply_patches(&source_dir, &sidecars.patches)?;
-    }
+    let source_dir = stage_source_with(ctx.cache.cas, archive, &source, sidecars)?;
     fs::create_dir_all(&install_dir)?;
     let context = BuildContext {
         package: unit.package.clone(),
