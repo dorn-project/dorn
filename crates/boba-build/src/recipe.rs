@@ -424,14 +424,17 @@ fn msvc_compile_args(
     }
     if let Some(standard) = standard {
         let mode = if cxx { "c++" } else { "c" };
-        let version = standard.strip_prefix(mode).unwrap_or(standard);
         if clang {
-            args.push(match (cxx, version) {
-                (true, "latest") => "/std:c++latest".into(),
-                (true, "23preview") => "/clang:-std=c++23".into(),
-                _ => format!("/clang:-std={mode}{version}").into(),
+            args.push(match (cxx, standard) {
+                (true, "latest" | "c++latest") => "/std:c++latest".into(),
+                (true, "23preview" | "c++23preview") => "/clang:-std=c++23".into(),
+                _ if standard.as_bytes().first().is_some_and(u8::is_ascii_digit) => {
+                    format!("/clang:-std={mode}{standard}").into()
+                }
+                _ => format!("/clang:-std={standard}").into(),
             });
         } else {
+            let version = standard.strip_prefix(mode).unwrap_or(standard);
             if !cxx && !matches!(version, "11" | "17") {
                 return Err(invalid(format!(
                     "MSVC does not support C standard {standard}"
@@ -917,16 +920,23 @@ mod tests {
     }
 
     #[test]
-    fn clang_cl_translates_msvc_cpp_standard_aliases() {
-        for (standard, expected) in [
-            ("c++latest", "/std:c++latest"),
-            ("23preview", "/clang:-std=c++23"),
-            ("c++17", "/clang:-std=c++17"),
+    fn clang_cl_maps_explicit_dialects_and_standard_shorthand() {
+        for (cxx, standard, expected) in [
+            (false, "11", "/clang:-std=c11"),
+            (false, "c11", "/clang:-std=c11"),
+            (false, "gnu11", "/clang:-std=gnu11"),
+            (true, "17", "/clang:-std=c++17"),
+            (true, "c++17", "/clang:-std=c++17"),
+            (true, "gnu++17", "/clang:-std=gnu++17"),
+            (true, "latest", "/std:c++latest"),
+            (true, "c++latest", "/std:c++latest"),
+            (true, "23preview", "/clang:-std=c++23"),
+            (true, "c++23preview", "/clang:-std=c++23"),
         ] {
             let args = msvc_compile_args(
                 Path::new("0.obj"),
                 false,
-                true,
+                cxx,
                 Some(standard),
                 true,
                 &[],
@@ -934,6 +944,20 @@ mod tests {
             )
             .unwrap();
             assert_eq!(args.last().unwrap(), expected);
+        }
+        for (cxx, standard) in [(false, "gnu11"), (true, "gnu++17")] {
+            assert!(
+                msvc_compile_args(
+                    Path::new("0.obj"),
+                    false,
+                    cxx,
+                    Some(standard),
+                    false,
+                    &[],
+                    &BTreeMap::new(),
+                )
+                .is_err()
+            );
         }
     }
 
