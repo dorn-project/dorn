@@ -90,6 +90,7 @@ fn conan_folder(
         ".variables[",
         ".cache_variables[",
         "build_script_folder",
+        "src_folder",
         "variables=",
     ]
     .into_iter()

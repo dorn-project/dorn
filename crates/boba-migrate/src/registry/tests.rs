@@ -201,7 +201,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
         &[
             (
                 "recipes/demo/config.yml",
-                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n  \"3.0.0\": {folder: script}\n  \"4.0.0\": {folder: copies}\n  \"5.0.0\": {folder: vars}\n",
+                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n  \"3.0.0\": {folder: script}\n  \"4.0.0\": {folder: copies}\n  \"5.0.0\": {folder: vars}\n  \"6.0.0\": {folder: srcdir}\n",
             ),
             ("recipes/demo/all/conanfile.py", RECIPE),
             (
@@ -230,6 +230,14 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
                 ),
             ),
             ("recipes/demo/copies/conandata.yml", "sources: {}\n"),
+            (
+                "recipes/demo/srcdir/conanfile.py",
+                &RECIPE.replace(
+                    "cmake_layout(self)",
+                    "cmake_layout(self, src_folder=\"src\")",
+                ),
+            ),
+            ("recipes/demo/srcdir/conandata.yml", "sources: {}\n"),
             (
                 "recipes/demo/vars/conanfile.py",
                 &format!(
@@ -287,6 +295,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             "conan/demo 3.0.0: conanfile.py uses imperative \"build_script_folder\"",
             "conan/demo 4.0.0: conanfile.py copies files outside CMake install rules",
             "conan/demo 5.0.0: conanfile.py uses imperative \"variables=\"",
+            "conan/demo 6.0.0: conanfile.py uses imperative \"src_folder\"",
         ]
     );
 
