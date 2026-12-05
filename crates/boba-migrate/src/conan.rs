@@ -191,6 +191,7 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
     let mut section = "";
     let mut requirements_indent = None;
     let mut body_indent = None;
+    let mut control_flow = false;
     let mut class_body = Some(0);
     let mut helper_class = false;
     let mut triple = None;
@@ -248,10 +249,33 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
         }
         if line == "def requirements(self):" && class_body == Some(indent) {
             requirements_indent = Some(indent);
+            control_flow = false;
             continue;
         }
         if requirements_indent.is_some() && body_indent.is_none() {
             body_indent = Some(indent);
+        }
+        if requirements_indent.is_some()
+            && matches!(
+                line.split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+                    .next(),
+                Some(
+                    "if" | "for"
+                        | "while"
+                        | "try"
+                        | "with"
+                        | "match"
+                        | "return"
+                        | "raise"
+                        | "yield"
+                        | "assert"
+                        | "async"
+                        | "break"
+                        | "continue"
+                )
+            )
+        {
+            control_flow = true;
         }
         if let Some(value) = assignment(line, "default_options") {
             let mut value = value.to_owned();
@@ -349,7 +373,9 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
                 .strip_prefix("self.requires(")
                 .and_then(|s| s.strip_suffix(')'))
                 .and_then(literal);
-            if let (Some(reference), true) = (reference, body_indent == Some(indent)) {
+            if let (Some(reference), true) =
+                (reference, body_indent == Some(indent) && !control_flow)
+            {
                 add(import, number, reference);
             } else {
                 import.warn(format!(
@@ -398,6 +424,26 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requires_after_control_flow_is_reported_not_imported() {
+        for flow in [
+            "if flag:\n            return",
+            "return",
+            "raise RuntimeError()",
+            "for item in items:\n            pass",
+        ] {
+            let (deps, warnings) = parse(&format!(
+                "class Recipe(ConanFile):\n    def requirements(self):\n        self.requires('fmt/1.0')\n        {flow}\n        self.requires('fake/1.0')"
+            ));
+            assert_eq!(deps.len(), 1);
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains("review") && w.contains("fake/1.0"))
+            );
+        }
+    }
 
     #[test]
     fn short_carets_use_the_last_specified_zero_component() {
