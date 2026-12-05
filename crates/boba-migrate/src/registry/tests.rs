@@ -213,7 +213,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
         &[
             (
                 "recipes/demo/config.yml",
-                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n  \"3.0.0\": {folder: script}\n  \"4.0.0\": {folder: copies}\n  \"5.0.0\": {folder: vars}\n  \"6.0.0\": {folder: srcdir}\n",
+                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n  \"3.0.0\": {folder: script}\n  \"4.0.0\": {folder: copies}\n  \"5.0.0\": {folder: vars}\n  \"6.0.0\": {folder: srcdir}\n  \"7.0.0\": {folder: hook}\n",
             ),
             ("recipes/demo/all/conanfile.py", RECIPE),
             (
@@ -252,6 +252,11 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
                 ),
             ),
             ("recipes/demo/srcdir/conandata.yml", "sources: {}\n"),
+            (
+                "recipes/demo/hook/conanfile.py",
+                &format!("{RECIPE}\n    def source (self):\n        pass\n"),
+            ),
+            ("recipes/demo/hook/conandata.yml", "sources: {}\n"),
             (
                 "recipes/demo/vars/conanfile.py",
                 &format!(
@@ -310,6 +315,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             "conan/demo 4.0.0: conanfile.py copies files outside CMake install rules",
             "conan/demo 5.0.0: conanfile.py uses imperative \"variables=\"",
             "conan/demo 6.0.0: conanfile.py uses imperative \"src_folder\"",
+            "conan/demo 7.0.0: conanfile.py uses imperative \"def source(\"",
         ]
     );
 
