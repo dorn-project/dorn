@@ -299,8 +299,9 @@ profiles auto at all three budgets on conflicts and at 5 s on the other
 families. Use the `--cell` filter with `BOBA_BENCH_PROFILE=1` and the same
 fixtures for comparisons across builds.
 
-The neighborhood runner reproduces the retained blocker operator but not the
-discarded adaptive prototype. The incremental runner pins selected direct
+The neighborhood runner compares blocker search (`hybrid`) to the old
+cost-guided operator (`guided`) with the same seed selection and wall budget.
+It does not reproduce the discarded adaptive prototype. The incremental runner pins selected direct
 dependencies to the prior lock's versions, then compares a cold hybrid seed
 to a PubGrub-revalidated prior lock using the same blocker search and budget.
 The process deadline includes startup and I/O. Budgeted Rust optimizer trials

@@ -44,12 +44,15 @@ class SolverBoundsTest(unittest.TestCase):
                     "--stage", "neighborhoods"]
             with patch("sys.argv", argv), patch("sys.platform", "linux"), \
                     patch.object(solver_bounds, "FAMILIES", ("hubs",)), \
-                    patch.object(solver_bounds, "rust_trial", side_effect=lambda *args: {}), \
+                    patch.object(solver_bounds, "rust_trial", side_effect=lambda *args: {}) as trial, \
                     patch.object(solver_bounds, "measure", side_effect=lambda *args: {}) as worker, \
                     patch("builtins.print"):
                 solver_bounds.main()
             self.assertEqual(worker.call_count, 9)
             self.assertTrue(all(call.args[0] == work.resolve() for call in worker.call_args_list))
+            self.assertEqual([call.args[-2:] for call in trial.call_args_list],
+                             [("hybrid", 5), ("guided", 5), ("guided", 5),
+                              ("hybrid", 5), ("hybrid", 5), ("guided", 5)])
 
     def test_incremental_preserves_arm64_fixture_target(self):
         with TemporaryDirectory() as tmp:

@@ -109,7 +109,7 @@ def main():
         costs = json.loads((work / "costs.json").read_text())
         for repeat in range(3):
             if args.stage == "neighborhoods":
-                modes = ["hybrid", "core", "clingo", "clingo-bb", "rc2"]
+                modes = ["hybrid", "guided", "clingo", "clingo-bb", "rc2"]
                 for mode in modes[repeat:] + modes[:repeat]:
                     output = args.output / f"{family}-{repeat}-{mode}"
                     row = (measure(work, mode, output, BUDGET) if mode.startswith("clingo") or mode == "rc2"

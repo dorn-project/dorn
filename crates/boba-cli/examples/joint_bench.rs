@@ -144,7 +144,7 @@ impl CostModel for Model {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, hybrid, auto, auto-guided, resolvo, bounds, core, warm, or lp";
+    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, hybrid, guided, auto, auto-guided, resolvo, bounds, core, warm, or lp";
     let started = Instant::now();
     let profile = env::var_os("BOBA_BENCH_PROFILE").is_some();
     let mut args = env::args().skip(1);
@@ -299,7 +299,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             },
             lns::research::Search::new(lns::research::Strategy::CostGuided, false),
         )?,
-        "pubgrub" | "lns" | "hybrid" | "auto" | "auto-guided" | "core" | "warm" | "lp" => {
+        "pubgrub" | "lns" | "hybrid" | "guided" | "auto" | "auto-guided" | "core" | "warm"
+        | "lp" => {
             let baseline = Instant::now();
             let optimize = !matches!(mode.as_str(), "pubgrub" | "lns");
             let seed = if optimize {
@@ -466,7 +467,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             Some(warm_seed),
                         )
                     })()
-                } else if mode == "auto-guided" {
+                } else if matches!(mode.as_str(), "guided" | "auto-guided") {
                     lns::research::guided_hybrid(
                         &request,
                         &registries,

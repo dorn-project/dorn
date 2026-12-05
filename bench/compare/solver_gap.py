@@ -17,7 +17,7 @@ from solver_baselines import measure, measure_process
 import universe
 
 SOLVERS = ("pubgrub", "resolvo", "exact", "hybrid", "auto", "clingo", "rc2")
-EXPERIMENTAL = ("core", "lp", "auto-guided")
+EXPERIMENTAL = ("core", "lp", "guided", "auto-guided")
 BUDGETS = (1, 5, 30)
 
 
@@ -41,7 +41,7 @@ def score(model, costs, variants, lock, default):
 
 def rust_trial(exe, work, output, model, costs, solver, budget):
     argv = [str(exe), solver]
-    finish_baseline = solver in ("hybrid", "auto", "auto-guided", "core", "warm", "lp")
+    finish_baseline = solver in ("hybrid", "guided", "auto", "auto-guided", "core", "warm", "lp")
     if finish_baseline:
         argv.append(str(budget))
     code, wall, rss = measure_process(argv, output, budget, cwd=work,
