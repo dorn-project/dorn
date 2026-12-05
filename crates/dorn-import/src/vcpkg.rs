@@ -12,7 +12,7 @@ use crate::{
         Ecosystem, QuarantineEntry, RawCandidate, RawDependency, RawPatch, is_hex,
         normalize_homepage, parse_semver, validate_https_url,
     },
-    patch::validate_unified_patch,
+    patch::normalize_unified_patch,
     spdx_norm::normalize_license,
 };
 
@@ -195,10 +195,53 @@ fn convert_port(
         })
         .collect();
 
-    for (cmd, args) in &cmds {
+    let mut idx = 0;
+    while idx < cmds.len() {
+        let (cmd, args) = &cmds[idx];
         let lower = cmd.to_ascii_lowercase();
         match lower.as_str() {
-            "if" | "foreach" | "while" | "function" | "macro" => {
+            "if" => {
+                // Allow simple `if (...) ... endif()` blocks that contain ONLY harmless vcpkg
+                // post-install housekeeping commands (e.g. `vcpkg_copy_pdbs()`, `file(REMOVE_RECURSE ...)`).
+                let mut end = idx + 1;
+                let mut depth = 1usize;
+                let mut safe = true;
+                while end < cmds.len() && depth > 0 {
+                    let inner_cmd = cmds[end].0.to_ascii_lowercase();
+                    let inner_args = &cmds[end].1;
+                    match inner_cmd.as_str() {
+                        "if" => {
+                            depth += 1;
+                            safe = false;
+                        }
+                        "endif" => depth -= 1,
+                        "else" | "elseif" => safe = false,
+                        "vcpkg_copy_pdbs"
+                        | "vcpkg_fixup_pkgconfig"
+                        | "vcpkg_cmake_config_fixup"
+                        | "vcpkg_copy_tools"
+                        | "vcpkg_clean_executables_in_bin"
+                        | "vcpkg_install_copyright"
+                        | "vcpkg_check_linkage" => {}
+                        "file"
+                            if inner_args.first().is_some_and(|op| {
+                                matches!(op.as_str(), "REMOVE" | "REMOVE_RECURSE" | "INSTALL")
+                            }) => {}
+                        _ => safe = false,
+                    }
+                    end += 1;
+                }
+                if !safe || depth != 0 {
+                    return Err((
+                        Some(raw_version.to_owned()),
+                        "dynamic_portfile".into(),
+                        "portfile uses dynamic control flow `if`".into(),
+                    ));
+                }
+                idx = end;
+                continue;
+            }
+            "foreach" | "while" | "function" | "macro" => {
                 return Err((
                     Some(raw_version.to_owned()),
                     "dynamic_portfile".into(),
@@ -302,6 +345,55 @@ fn convert_port(
                 let repo_name = repo.rsplit('/').next().unwrap_or(&repo);
                 let url = format!("{base}/{repo}/-/archive/{ref_val}/{repo_name}-{ref_val}.tar.gz");
                 source_url = validate_https_url(&url);
+                sha512 = Some(sum.to_ascii_lowercase());
+                source_var = arg_after(args, "OUT_SOURCE_PATH").map(|v| format!("${{{v}}}"));
+                collect_patches(args, &mut patch_names);
+            }
+            "vcpkg_from_sourceforge" => {
+                let sub = |s: &str| {
+                    let mut out = s
+                        .replace("${VERSION}", raw_version)
+                        .replace("${PORT}", port);
+                    for (k, v) in &static_vars {
+                        out = out.replace(&format!("${{{k}}}"), v);
+                    }
+                    out
+                };
+                let project = arg_after(args, "PROJECT").map(sub);
+                let filename = arg_after(args, "FILENAME").map(sub);
+                let sum = arg_after(args, "SHA512").filter(|s| is_hex(s, 128));
+                let Some(((project, filename), sum)) = project.zip(filename).zip(sum) else {
+                    return Err((
+                        Some(raw_version.to_owned()),
+                        "dynamic_source".into(),
+                        "vcpkg_from_sourceforge missing static PROJECT/FILENAME/SHA512".into(),
+                    ));
+                };
+                let repo = arg_after(args, "REPO").map(sub);
+                let ref_val = arg_after(args, "REF").map(sub);
+                if project.contains('$')
+                    || filename.contains('$')
+                    || repo.as_deref().is_some_and(|s| s.contains('$'))
+                    || ref_val.as_deref().is_some_and(|s| s.contains('$'))
+                {
+                    return Err((
+                        Some(raw_version.to_owned()),
+                        "dynamic_source".into(),
+                        "vcpkg_from_sourceforge uses dynamic variable expansion".into(),
+                    ));
+                }
+                let mut path = format!("https://sourceforge.net/projects/{project}/files");
+                if let Some(r) = repo.filter(|s| !s.is_empty()) {
+                    path.push('/');
+                    path.push_str(r.trim_matches('/'));
+                }
+                if let Some(rf) = ref_val.filter(|s| !s.is_empty()) {
+                    path.push('/');
+                    path.push_str(rf.trim_matches('/'));
+                }
+                path.push('/');
+                path.push_str(filename.trim_start_matches('/'));
+                source_url = validate_https_url(&path);
                 sha512 = Some(sum.to_ascii_lowercase());
                 source_var = arg_after(args, "OUT_SOURCE_PATH").map(|v| format!("${{{v}}}"));
                 collect_patches(args, &mut patch_names);
@@ -410,6 +502,7 @@ fn convert_port(
                 ));
             }
         }
+        idx += 1;
     }
 
     let source_url = source_url.ok_or_else(|| {
@@ -445,14 +538,14 @@ fn convert_port(
             ));
         }
         let ppath = dir.join(&pname);
-        let bytes = fs::read(&ppath).map_err(|e| {
+        let raw_bytes = fs::read(&ppath).map_err(|e| {
             (
                 Some(raw_version.to_owned()),
                 "unsupported_patch".into(),
                 format!("missing patch file {pname}: {e}"),
             )
         })?;
-        validate_unified_patch(&bytes).map_err(|r| {
+        let bytes = normalize_unified_patch(&raw_bytes).map_err(|r| {
             (
                 Some(raw_version.to_owned()),
                 "unsupported_patch".into(),

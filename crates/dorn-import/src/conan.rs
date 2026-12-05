@@ -12,7 +12,7 @@ use crate::{
         Ecosystem, QuarantineEntry, RawCandidate, RawDependency, RawPatch, is_hex,
         normalize_homepage, parse_semver, validate_https_url,
     },
-    patch::validate_unified_patch,
+    patch::normalize_unified_patch,
     spdx_norm::normalize_license,
 };
 
@@ -213,11 +213,14 @@ pub fn scan_conan_center(
                     };
                     let patch_path = folder_dir.join(rel_patch);
                     match fs::read(&patch_path) {
-                        Ok(bytes) => {
-                            if let Err(reason) = validate_unified_patch(&bytes) {
-                                patch_err = Some(format!("patch {rel_patch}: {reason}"));
-                                break;
-                            }
+                        Ok(raw_bytes) => {
+                            let bytes = match normalize_unified_patch(&raw_bytes) {
+                                Ok(b) => b,
+                                Err(reason) => {
+                                    patch_err = Some(format!("patch {rel_patch}: {reason}"));
+                                    break;
+                                }
+                            };
                             patches.push(RawPatch {
                                 name: rel_patch.to_owned(),
                                 bytes,
@@ -326,12 +329,13 @@ fn parse_folder(port: &str, dir: &Path) -> Result<ParsedFolder, (String, String)
     })?;
 
     // Check for untranslatable dynamic build/package mutations.
-    if let Some(reason) = check_untranslatable_python(&text, backend) {
+    let default_bools = extract_default_bool_options(&text);
+    if let Some(reason) = check_untranslatable_python(&text, backend, &default_bools) {
         return Err(("dynamic_recipe".into(), reason));
     }
 
     let (dependencies, features) = extract_dependencies(&text)?;
-    let options = extract_static_options(&text, backend);
+    let options = extract_static_options(&text, backend, &default_bools);
 
     Ok(ParsedFolder {
         data,
@@ -440,7 +444,101 @@ fn detect_backend(text: &str) -> Option<Backend> {
     }
 }
 
-fn check_untranslatable_python(text: &str, backend: Backend) -> Option<String> {
+fn extract_default_bool_options(text: &str) -> BTreeMap<String, bool> {
+    let mut map = BTreeMap::new();
+    let mut in_block = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !in_block {
+            if trimmed.starts_with("default_options") && trimmed.contains('{') {
+                in_block = true;
+            } else {
+                continue;
+            }
+        }
+        if let Some((k_part, v_part)) = trimmed.split_once(':') {
+            let k_clean = k_part.trim().trim_start_matches('{').trim();
+            if let Some(k) = python_string_literal(k_clean) {
+                let v = strip_python_comment(v_part.trim())
+                    .trim_end_matches('}')
+                    .trim_end_matches(',')
+                    .trim();
+                match v {
+                    "True" => {
+                        map.insert(k.to_owned(), true);
+                    }
+                    "False" => {
+                        map.insert(k.to_owned(), false);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if trimmed.contains('}') {
+            in_block = false;
+        }
+    }
+    map
+}
+
+fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, bool>) -> Option<String> {
+    let rhs = strip_python_comment(rhs.trim());
+    match rhs {
+        "True" => return Some("ON".to_owned()),
+        "False" => return Some("OFF".to_owned()),
+        _ => {}
+    }
+    if let Some(lit) = python_string_literal(rhs) {
+        return Some(lit.to_owned());
+    }
+    if rhs.parse::<i64>().is_ok() {
+        return Some(rhs.to_owned());
+    }
+    let (negated, inner) = if let Some(rest) = rhs.strip_prefix("not ") {
+        (true, rest.trim())
+    } else {
+        (false, rhs)
+    };
+    let inner = inner
+        .strip_prefix("bool(")
+        .and_then(|s| s.strip_suffix(')'))
+        .map(str::trim)
+        .unwrap_or(inner);
+    if let Some(opt) = inner
+        .strip_prefix("self.options.")
+        .filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    {
+        let default_val = defaults
+            .get(opt)
+            .copied()
+            .or_else(|| (opt == "shared").then_some(false))
+            .or_else(|| (opt == "fPIC").then_some(true))?;
+        let effective = if negated { !default_val } else { default_val };
+        return Some(if effective { "ON" } else { "OFF" }.to_owned());
+    }
+    if let Some(args) = inner
+        .strip_prefix("self.options.get_safe(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let mut parts = args.splitn(2, ',');
+        let opt = python_string_literal(parts.next()?.trim())?;
+        let fallback = parts.next().and_then(|s| match s.trim() {
+            "True" => Some(true),
+            "False" => Some(false),
+            _ => None,
+        });
+        let default_val = defaults.get(opt).copied().or(fallback)?;
+        let effective = if negated { !default_val } else { default_val };
+        return Some(if effective { "ON" } else { "OFF" }.to_owned());
+    }
+    None
+}
+
+fn check_untranslatable_python(
+    text: &str,
+    backend: Backend,
+    defaults: &BTreeMap<String, bool>,
+) -> Option<String> {
     // Reject recipes that rewrite upstream build files or invoke custom tools/scripts.
     let forbidden = [
         (
@@ -491,17 +589,7 @@ fn check_untranslatable_python(text: &str, backend: Backend) -> Option<String> {
                 let trimmed = line.trim();
                 if trimmed.contains("tc.cache_variables[") || trimmed.contains("tc.variables[") {
                     if let Some((_, rhs)) = trimmed.split_once('=') {
-                        let rhs = strip_python_comment(rhs.trim());
-                        let is_static = matches!(rhs, "True" | "False")
-                            || python_string_literal(rhs).is_some()
-                            || rhs.parse::<i64>().is_ok()
-                            || rhs == "self.options.shared"
-                            || rhs == "bool(self.options.shared)"
-                            || rhs == "not self.options.shared"
-                            || rhs == "not bool(self.options.shared)"
-                            || rhs == "self.options.get_safe(\"fPIC\", True)"
-                            || rhs == "self.options.get_safe(\"shared\", False)";
-                        if !is_static {
+                        if eval_static_conan_rhs(rhs, defaults).is_none() {
                             return Some(format!(
                                 "generate() sets dynamic CMake variable: {trimmed}"
                             ));
@@ -514,7 +602,11 @@ fn check_untranslatable_python(text: &str, backend: Backend) -> Option<String> {
     None
 }
 
-fn extract_static_options(text: &str, backend: Backend) -> BTreeMap<String, String> {
+fn extract_static_options(
+    text: &str,
+    backend: Backend,
+    defaults: &BTreeMap<String, bool>,
+) -> BTreeMap<String, String> {
     let mut opts = BTreeMap::new();
     if backend == Backend::Cmake {
         if let Some(gen_body) = extract_method_body(text, "generate") {
@@ -534,23 +626,7 @@ fn extract_static_options(text: &str, backend: Backend) -> BTreeMap<String, Stri
                         let Some(key) = python_string_literal(key_part.trim()) else {
                             continue;
                         };
-                        let rhs = strip_python_comment(rhs.trim());
-                        let val = match rhs {
-                            "True"
-                            | "not self.options.shared"
-                            | "not bool(self.options.shared)"
-                            | "self.options.get_safe(\"fPIC\", True)" => Some("ON".to_owned()),
-                            "False"
-                            | "self.options.shared"
-                            | "bool(self.options.shared)"
-                            | "self.options.get_safe(\"shared\", False)" => Some("OFF".to_owned()),
-                            s if python_string_literal(s).is_some() => {
-                                python_string_literal(s).map(ToOwned::to_owned)
-                            }
-                            s if s.parse::<i64>().is_ok() => Some(s.to_owned()),
-                            _ => None,
-                        };
-                        if let Some(v) = val {
+                        if let Some(v) = eval_static_conan_rhs(rhs, defaults) {
                             if !key.is_empty() && !key.chars().any(char::is_control) {
                                 opts.insert(format!("cmake.{key}"), v);
                             }
@@ -571,6 +647,7 @@ fn extract_dependencies(text: &str) -> Result<ExtractedDeps, (String, String)> {
 
     if let Some(body) = extract_method_body(text, "requirements") {
         let mut current_opt_feature: Option<(String, usize)> = None;
+        let mut current_cfg: Option<(dorn_core::cfg::CfgExpr, usize)> = None;
         for line in body.lines() {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -582,7 +659,13 @@ fn extract_dependencies(text: &str) -> Result<ExtractedDeps, (String, String)> {
                     current_opt_feature = None;
                 }
             }
-            // Handle simple `if self.options.with_foo:` or `if self.options.get_safe("with_foo"):`
+            if let Some((_, if_indent)) = &current_cfg {
+                if indent <= *if_indent {
+                    current_cfg = None;
+                }
+            }
+            // Handle simple `if self.options.with_foo:`, `if self.options.get_safe("with_foo"):`,
+            // and `if self.settings.os == "Linux":` / `in ["Linux", "FreeBSD"]`.
             if let Some(rest) = trimmed
                 .strip_prefix("if ")
                 .and_then(|s| s.strip_suffix(':'))
@@ -594,6 +677,22 @@ fn extract_dependencies(text: &str) -> Result<ExtractedDeps, (String, String)> {
                 {
                     let feat = opt_name.replace('_', "-");
                     current_opt_feature = Some((feat, indent));
+                    continue;
+                }
+                if let Some(arg) = cond
+                    .strip_prefix("self.options.get_safe(")
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    if let Some(opt_name) = python_string_literal(arg.trim())
+                        .filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                    {
+                        let feat = opt_name.replace('_', "-");
+                        current_opt_feature = Some((feat, indent));
+                        continue;
+                    }
+                }
+                if let Some(cfg_expr) = parse_conan_os_cond(cond) {
+                    current_cfg = Some((cfg_expr, indent));
                     continue;
                 }
                 return Err((
@@ -637,7 +736,7 @@ fn extract_dependencies(text: &str) -> Result<ExtractedDeps, (String, String)> {
                     deps.push(RawDependency {
                         upstream_name: dep_name,
                         req,
-                        cfg: None,
+                        cfg: current_cfg.as_ref().map(|(c, _)| c.clone()),
                         features: Vec::new(),
                         optional,
                         default_features: true,
@@ -648,6 +747,24 @@ fn extract_dependencies(text: &str) -> Result<ExtractedDeps, (String, String)> {
     }
 
     Ok((deps, features))
+}
+
+fn parse_conan_os_cond(cond: &str) -> Option<dorn_core::cfg::CfgExpr> {
+    let expr = match cond {
+        "self.settings.os == \"Linux\"" | "self.settings.os == 'Linux'" => "target_os == \"linux\"",
+        "self.settings.os == \"Windows\"" | "self.settings.os == 'Windows'" => {
+            "target_os == \"windows\""
+        }
+        "self.settings.os == \"Macos\"" | "self.settings.os == 'Macos'" => "target_os == \"macos\"",
+        "self.settings.os in [\"Linux\", \"FreeBSD\"]"
+        | "self.settings.os in (\"Linux\", \"FreeBSD\")"
+        | "self.settings.os in [\"FreeBSD\", \"Linux\"]"
+        | "self.settings.os in (\"FreeBSD\", \"Linux\")" => {
+            "target_os == \"linux\" || target_os == \"freebsd\""
+        }
+        _ => return None,
+    };
+    expr.parse().ok()
 }
 
 fn parse_conan_ref(reference: &str) -> Option<(String, VersionReq)> {
