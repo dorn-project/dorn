@@ -222,7 +222,11 @@ pub fn run_import(
                 sc.winner.sha256.as_deref(),
                 sc.winner.sha512.as_deref(),
             );
-            if cache.entries.contains_key(&key) {
+            let cache_fresh = cache
+                .entries
+                .get(&key)
+                .is_some_and(|v| !opts.verify_archives || v.root_files_checked);
+            if cache_fresh {
                 stats.archive_cache_hits += 1;
             } else if opts.verify_archives && seen_keys.insert(key) {
                 verify_targets.push((
@@ -468,10 +472,10 @@ pub fn run_import(
             let mut build_options = sc.winner.options.clone();
             if sc.winner.backend == dorn_index::Backend::Cmake {
                 build_options
-                    .entry("BUILD_SHARED_LIBS".to_owned())
+                    .entry("cmake.BUILD_SHARED_LIBS".to_owned())
                     .or_insert_with(|| "OFF".to_owned());
                 build_options
-                    .entry("BUILD_TESTING".to_owned())
+                    .entry("cmake.BUILD_TESTING".to_owned())
                     .or_insert_with(|| "OFF".to_owned());
             }
 

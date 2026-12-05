@@ -356,10 +356,10 @@ patches:
     let (v_pkgs, v_rels) = validate_registry_dir(&out).unwrap();
     assert_eq!((v_pkgs, v_rels), (5, 6));
 
-    // CMake releases default BUILD_SHARED_LIBS=OFF and BUILD_TESTING=OFF unless overridden.
+    // CMake releases default cmake.BUILD_SHARED_LIBS=OFF and cmake.BUILD_TESTING=OFF unless overridden.
     let fmt_idx = fs::read_to_string(out.join("packages/fmt/index.json")).unwrap();
-    assert!(fmt_idx.contains("\"BUILD_SHARED_LIBS\":\"OFF\""));
-    assert!(fmt_idx.contains("\"BUILD_TESTING\":\"OFF\""));
+    assert!(fmt_idx.contains("\"cmake.BUILD_SHARED_LIBS\":\"OFF\""));
+    assert!(fmt_idx.contains("\"cmake.BUILD_TESTING\":\"OFF\""));
 
     // Idempotent re-run: preserves existing releases byte-for-byte
     let zlib_shard = out.join(dorn_index::package_index_path(&"zlib".parse().unwrap()));
