@@ -159,6 +159,28 @@ def summarize(report, rows):
             ])) + " |")
             report["entries"].append(dict(workload=workload, solver=solver, samples=samples,
                                           optimum=optimum, gap=gap))
+    if any("spack" in entries for entries in rows.values()):
+        text += [
+            "", "## Spack breakdown", "",
+            "Native timers and spec counts are medians over completed trials. Builds count non-external, non-reused "
+            "nodes (including the root, marker misses, and any non-external implicit specs). Reuse counts marker hashes "
+            "found in the synthetic DB. No actual binaries were built or installed.",
+            "", "| Workload | Completed / attempted | Errors | Setup s | Load s | Ground s | Solve s | Construct specs s | Builds | Reused markers | Marker builds | Implicit specs |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for workload, entries in rows.items():
+            if "spack" not in entries:
+                continue
+            trials = entries["spack"]
+            completed = [s for s in trials if s["status"] == "feasible"]
+            phases = [s["spack_phases_seconds"] for s in completed]
+            times = [metric(phases, phase) for phase in
+                     ("setup", "load", "ground", "solve", "construct_specs")]
+            counts = [str(median(s[field] for s in completed)) if completed else "—"
+                      for field in ("spack_builds", "spack_reused", "cache_markers_built", "implicit_specs")]
+            errors = sum(s["status"] == "error" for s in trials)
+            text.append("| " + " | ".join([workload, f"{len(completed)} / {len(trials)}",
+                                            str(errors), *times, *counts]) + " |")
     return "\n".join(text) + "\n"
 
 
@@ -168,13 +190,18 @@ def write_report(output, report, rows):
     output.with_suffix(".md").write_text(table, encoding="utf-8")
 
 
+def report_rows(report):
+    rows = {}
+    for entry in report["entries"]:
+        rows.setdefault(entry["workload"], {})[entry["solver"]] = entry["samples"]
+    return rows
+
+
 def add_resolvo(report, resolvo, output):
     for field in ("repeat", "timeout_seconds", "seed", "platform"):
         if report[field] != resolvo[field]:
             raise ValueError(f"Resolvo report has different {field}")
-    rows = {}
-    for entry in report["entries"]:
-        rows.setdefault(entry["workload"], {})[entry["solver"]] = entry["samples"]
+    rows = report_rows(report)
     seen = set()
     for entry in resolvo["entries"]:
         workload = entry["workload"]
@@ -199,6 +226,35 @@ def add_resolvo(report, resolvo, output):
     write_report(output, report, rows)
 
 
+def add_spack(report, spack, output):
+    for field in ("repeat", "timeout_seconds", "seed", "platform"):
+        if report[field] != spack[field]:
+            raise ValueError(f"Spack report has different {field}")
+    rows = report_rows(report)
+    seen = set()
+    for entry in spack["entries"]:
+        workload, samples = entry["workload"], entry["samples"]
+        cutoff = workload.startswith("4000 /") and samples and samples[-1]["status"] in {"timeout", "error"}
+        if (entry["solver"] != "spack" or workload not in rows or workload in seen
+                or len(samples) != report["repeat"] and not (cutoff and len(samples) < report["repeat"])):
+            raise ValueError(f"unexpected Spack trial count or workload: {workload}")
+        seen.add(workload)
+        rows[workload]["spack"] = samples
+    if seen != rows.keys():
+        raise ValueError("missing Spack workloads")
+    report["entries"] = []
+    report["spack_revision"] = spack["spack_revision"]
+    note = ("Spack ran serially and used its native objective with metadata-only cache markers; "
+            "the shared objective and gap are scored afterward. See also the Spack breakdown.")
+    notes = report.setdefault("measurement_notes", [])
+    if note not in notes:
+        notes.append(note)
+    if any(s["status"] == "error" for samples in rows.values() for s in samples["spack"]):
+        notes.append("Spack process errors are counted separately from timeouts below; "
+                     "the raw JSON records their diagnostics.")
+    write_report(output, report, rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path)
@@ -207,18 +263,22 @@ def main():
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--boba", type=Path)
-    parser.add_argument("--add-resolvo", type=Path, metavar="JOINT_REPORT",
+    merge = parser.add_mutually_exclusive_group()
+    merge.add_argument("--add-resolvo", type=Path, metavar="JOINT_REPORT",
                         help="merge a serial Resolvo report into an existing report (inputs)")
+    merge.add_argument("--add-spack", type=Path, metavar="JOINT_REPORT",
+                        help="merge a serial Spack report into an existing report (inputs)")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--scratch", type=Path)
     args = parser.parse_args()
     if args.worker:
         return worker(args.worker, args.inputs, args.timeout)
-    if args.add_resolvo:
+    if solver_report := args.add_resolvo or args.add_spack:
         if not args.output:
-            parser.error("--add-resolvo requires --output")
+            parser.error("merging a solver report requires --output")
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        return add_resolvo(load(args.inputs), load(args.add_resolvo), args.output)
+        add_solver = add_resolvo if args.add_resolvo else add_spack
+        return add_solver(load(args.inputs), load(solver_report), args.output)
     if not all((args.boba, args.output, args.scratch)) or min(args.jobs, args.repeat, args.timeout) <= 0:
         parser.error("expected positive jobs/repeat/timeout and --boba, --output, --scratch")
     args.output.parent.mkdir(parents=True, exist_ok=True)

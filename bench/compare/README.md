@@ -242,15 +242,43 @@ scheduling and teardown and may exceed that limit. Boba rows reuse the
 earlier serial LNS report; it did not isolate encoding or preserve
 timed-out RSS.
 
-**Primary package-level competitor: Spack.** The pinned concretizer's
-`concretize.lp` optimizes reuse by build count and has separate criteria
-for root/dependency version badness, variant defaults, and other policies.
-Its ordinary CLI does not express arbitrary per-variant miss costs followed
-by an ABI-relaxation penalty. Its package-level dependency results in the
-comparative resolve suite therefore do not establish a joint optimum under
-these constraints. A like-for-like concretizer comparison needs an explicit
-objective override and validation of Spack-specific defaults; Clingo with
-a standalone model must not be reported as that comparison.
+**Primary concretizer competitor: Spack.** The joint runner uses the pinned
+Spack checkout and the existing version/dependency projection with a Boolean
+`tuned` variant. For each selected release and variant, an extra dependency
+forces the matching cache marker. A metadata-only install DB registers the
+marker for each exact hit or permitted ABI-relaxed hit; it registers nothing
+for incompatible entries. The native solver reads that DB with
+`concretizer:reuse:true`, no active environment or mirrors, and isolated
+configuration, store and cache paths. No binary or source is built.
+
+A Spack DAG hash identifies a specific compiler, variant and concrete
+dependency DAG. Seeding one actual package spec per synthetic hit would pin
+its dependencies, while the joint fixture permits hits independently of
+dependency selections. The marker is a proxy that leaves those selections
+free. It adds one node per selected dependency, so timing includes that
+extra modeling work and reuse counts are **markers**, not package binaries.
+Spack optimizes unit build counts alongside its own version, default-variant,
+and other preferences. It does not express weighted compile-miss costs or
+an exact-versus-relaxed penalty here. Both hit types look the same to Spack;
+the final projected solution is validated, then scored using the shared
+weights, ABI rules and version distance. Its result is not a proof of the
+shared optimum.
+
+On Linux with GNU `time` and `timeout`, with the pinned Spack in the tools
+directory:
+
+```sh
+python3 -B bench/compare/spack_joint.py --output /path/to/spack-trials.json
+python3 -B bench/compare/solver_baselines.py /path/to/solver-baselines.json \
+    --add-spack /path/to/spack-trials.json --output /path/to/results-stem
+```
+
+Projection, compiler detection, and fake DB preparation are outside the
+measured process. Native setup, loading, grounding, solving and spec
+construction are reported separately for completed trials. The watchdog
+stops the native process at 60 s; wall time includes startup and teardown.
+Five trials run serially per workload through 1000 packages; each
+4000-package workload stops at the first timeout or failure.
 
 **CDCL resolution: Resolvo.** The `joint_bench` example reads the same
 serialized version ranges and tries newest releases first. It keeps the

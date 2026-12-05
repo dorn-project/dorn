@@ -7,7 +7,9 @@
   "measurement_notes": [
     "The independent exact trials overlapped a build-suite refresh. Treat time comparisons as indicative, not controlled serial speedups.",
     "The 60 s watchdog requests termination; maximum measured wall including scheduling and teardown was 60.660 s.",
-    "Resolvo ran serially, newest-first, and did not optimize the joint objective. Its encoding counts candidate releases and requirements."
+    "Resolvo ran serially, newest-first, and did not optimize the joint objective. Its encoding counts candidate releases and requirements.",
+    "Spack ran serially and used its native objective with metadata-only cache markers; the shared objective and gap are scored afterward. See also the Spack breakdown.",
+    "Spack process errors are counted separately from timeouts below; the raw JSON records their diagnostics."
   ],
   "entries": [
     {
@@ -990,6 +992,147 @@
       ],
       "gap": [
         256,
+        0,
+        -9
+      ]
+    },
+    {
+      "workload": "small / lower-only",
+      "solver": "spack",
+      "samples": [
+        {
+          "encoding_seconds": 7.179,
+          "solve_seconds": 4.533,
+          "spack_phases_seconds": {
+            "setup": 7.179,
+            "load": 0.643,
+            "ground": 3.175,
+            "solve": 4.533,
+            "construct_specs": 0.872,
+            "total": 16.415
+          },
+          "spack_reused": 2,
+          "spack_builds": 16,
+          "cache_markers_built": 6,
+          "implicit_specs": 2,
+          "objective": [
+            308,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 18.077191717995447,
+          "peak_rss_bytes": 802357248
+        },
+        {
+          "encoding_seconds": 7.352,
+          "solve_seconds": 4.841,
+          "spack_phases_seconds": {
+            "setup": 7.352,
+            "load": 0.572,
+            "ground": 3.38,
+            "solve": 4.841,
+            "construct_specs": 0.903,
+            "total": 17.062
+          },
+          "spack_reused": 2,
+          "spack_builds": 16,
+          "cache_markers_built": 6,
+          "implicit_specs": 2,
+          "objective": [
+            308,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 18.744148297999345,
+          "peak_rss_bytes": 802353152
+        },
+        {
+          "encoding_seconds": 7.591,
+          "solve_seconds": 4.866,
+          "spack_phases_seconds": {
+            "setup": 7.591,
+            "load": 0.657,
+            "ground": 3.577,
+            "solve": 4.866,
+            "construct_specs": 0.916,
+            "total": 17.62
+          },
+          "spack_reused": 2,
+          "spack_builds": 16,
+          "cache_markers_built": 6,
+          "implicit_specs": 2,
+          "objective": [
+            308,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 19.397029617000953,
+          "peak_rss_bytes": 802267136
+        },
+        {
+          "encoding_seconds": 7.54,
+          "solve_seconds": 4.669,
+          "spack_phases_seconds": {
+            "setup": 7.54,
+            "load": 0.652,
+            "ground": 3.61,
+            "solve": 4.669,
+            "construct_specs": 0.916,
+            "total": 17.4
+          },
+          "spack_reused": 2,
+          "spack_builds": 16,
+          "cache_markers_built": 6,
+          "implicit_specs": 2,
+          "objective": [
+            308,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 18.93139060300018,
+          "peak_rss_bytes": 835846144
+        },
+        {
+          "encoding_seconds": 7.316,
+          "solve_seconds": 4.677,
+          "spack_phases_seconds": {
+            "setup": 7.316,
+            "load": 0.658,
+            "ground": 3.51,
+            "solve": 4.677,
+            "construct_specs": 0.883,
+            "total": 17.057
+          },
+          "spack_reused": 2,
+          "spack_builds": 16,
+          "cache_markers_built": 6,
+          "implicit_specs": 2,
+          "objective": [
+            308,
+            0,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 18.531767178996233,
+          "peak_rss_bytes": 835940352
+        }
+      ],
+      "optimum": [
+        25,
+        0,
+        9
+      ],
+      "gap": [
+        283,
         0,
         -9
       ]
@@ -1979,6 +2122,147 @@
       ]
     },
     {
+      "workload": "small / bounded",
+      "solver": "spack",
+      "samples": [
+        {
+          "encoding_seconds": 7.303,
+          "solve_seconds": 5.302,
+          "spack_phases_seconds": {
+            "setup": 7.303,
+            "load": 0.612,
+            "ground": 3.595,
+            "solve": 5.302,
+            "construct_specs": 0.902,
+            "total": 17.727
+          },
+          "spack_reused": 3,
+          "spack_builds": 15,
+          "cache_markers_built": 5,
+          "implicit_specs": 2,
+          "objective": [
+            259,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 19.27829227100301,
+          "peak_rss_bytes": 829829120
+        },
+        {
+          "encoding_seconds": 7.178,
+          "solve_seconds": 5.461,
+          "spack_phases_seconds": {
+            "setup": 7.178,
+            "load": 0.568,
+            "ground": 3.31,
+            "solve": 5.461,
+            "construct_specs": 0.9,
+            "total": 17.429
+          },
+          "spack_reused": 3,
+          "spack_builds": 15,
+          "cache_markers_built": 5,
+          "implicit_specs": 2,
+          "objective": [
+            259,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 18.967889831998036,
+          "peak_rss_bytes": 829804544
+        },
+        {
+          "encoding_seconds": 7.25,
+          "solve_seconds": 5.088,
+          "spack_phases_seconds": {
+            "setup": 7.25,
+            "load": 0.61,
+            "ground": 3.52,
+            "solve": 5.088,
+            "construct_specs": 0.919,
+            "total": 17.399
+          },
+          "spack_reused": 3,
+          "spack_builds": 15,
+          "cache_markers_built": 5,
+          "implicit_specs": 2,
+          "objective": [
+            259,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 18.960455975000514,
+          "peak_rss_bytes": 863162368
+        },
+        {
+          "encoding_seconds": 7.177,
+          "solve_seconds": 5.216,
+          "spack_phases_seconds": {
+            "setup": 7.177,
+            "load": 0.575,
+            "ground": 3.141,
+            "solve": 5.216,
+            "construct_specs": 0.915,
+            "total": 17.038
+          },
+          "spack_reused": 3,
+          "spack_builds": 15,
+          "cache_markers_built": 5,
+          "implicit_specs": 2,
+          "objective": [
+            259,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 18.54106702900026,
+          "peak_rss_bytes": 829640704
+        },
+        {
+          "encoding_seconds": 7.404,
+          "solve_seconds": 5.66,
+          "spack_phases_seconds": {
+            "setup": 7.404,
+            "load": 0.606,
+            "ground": 3.655,
+            "solve": 5.66,
+            "construct_specs": 0.903,
+            "total": 18.241
+          },
+          "spack_reused": 3,
+          "spack_builds": 15,
+          "cache_markers_built": 5,
+          "implicit_specs": 2,
+          "objective": [
+            259,
+            0,
+            3
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 19.92067689200485,
+          "peak_rss_bytes": 863379456
+        }
+      ],
+      "optimum": [
+        25,
+        0,
+        9
+      ],
+      "gap": [
+        234,
+        0,
+        -6
+      ]
+    },
+    {
       "workload": "medium / lower-only",
       "solver": "pubgrub",
       "samples": [
@@ -2959,6 +3243,147 @@
       "gap": [
         558,
         1,
+        -55
+      ]
+    },
+    {
+      "workload": "medium / lower-only",
+      "solver": "spack",
+      "samples": [
+        {
+          "encoding_seconds": 7.68,
+          "solve_seconds": 5.472,
+          "spack_phases_seconds": {
+            "setup": 7.68,
+            "load": 0.68,
+            "ground": 3.662,
+            "solve": 5.472,
+            "construct_specs": 1.213,
+            "total": 18.719
+          },
+          "spack_reused": 6,
+          "spack_builds": 44,
+          "cache_markers_built": 18,
+          "implicit_specs": 2,
+          "objective": [
+            1116,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 20.507733133003057,
+          "peak_rss_bytes": 864354304
+        },
+        {
+          "encoding_seconds": 8.706,
+          "solve_seconds": 5.468,
+          "spack_phases_seconds": {
+            "setup": 8.706,
+            "load": 0.61,
+            "ground": 4.322,
+            "solve": 5.468,
+            "construct_specs": 1.186,
+            "total": 20.304
+          },
+          "spack_reused": 6,
+          "spack_builds": 44,
+          "cache_markers_built": 18,
+          "implicit_specs": 2,
+          "objective": [
+            1116,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 21.964965257000586,
+          "peak_rss_bytes": 864841728
+        },
+        {
+          "encoding_seconds": 7.793,
+          "solve_seconds": 5.858,
+          "spack_phases_seconds": {
+            "setup": 7.793,
+            "load": 0.608,
+            "ground": 3.698,
+            "solve": 5.858,
+            "construct_specs": 1.176,
+            "total": 19.145
+          },
+          "spack_reused": 6,
+          "spack_builds": 44,
+          "cache_markers_built": 18,
+          "implicit_specs": 2,
+          "objective": [
+            1116,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 20.980802868994942,
+          "peak_rss_bytes": 864477184
+        },
+        {
+          "encoding_seconds": 7.815,
+          "solve_seconds": 5.326,
+          "spack_phases_seconds": {
+            "setup": 7.815,
+            "load": 0.637,
+            "ground": 3.693,
+            "solve": 5.326,
+            "construct_specs": 1.191,
+            "total": 18.675
+          },
+          "spack_reused": 6,
+          "spack_builds": 44,
+          "cache_markers_built": 18,
+          "implicit_specs": 2,
+          "objective": [
+            1116,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 20.421428082001512,
+          "peak_rss_bytes": 864489472
+        },
+        {
+          "encoding_seconds": 8.354,
+          "solve_seconds": 6.257,
+          "spack_phases_seconds": {
+            "setup": 8.354,
+            "load": 0.88,
+            "ground": 4.474,
+            "solve": 6.257,
+            "construct_specs": 1.219,
+            "total": 21.197
+          },
+          "spack_reused": 6,
+          "spack_builds": 44,
+          "cache_markers_built": 18,
+          "implicit_specs": 2,
+          "objective": [
+            1116,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 22.855488158995286,
+          "peak_rss_bytes": 864673792
+        }
+      ],
+      "optimum": [
+        53,
+        2,
+        55
+      ],
+      "gap": [
+        1063,
+        0,
         -55
       ]
     },
@@ -3947,6 +4372,147 @@
       ]
     },
     {
+      "workload": "medium / bounded",
+      "solver": "spack",
+      "samples": [
+        {
+          "encoding_seconds": 8.998,
+          "solve_seconds": 6.654,
+          "spack_phases_seconds": {
+            "setup": 8.998,
+            "load": 0.83,
+            "ground": 4.189,
+            "solve": 6.654,
+            "construct_specs": 1.185,
+            "total": 21.869
+          },
+          "spack_reused": 4,
+          "spack_builds": 46,
+          "cache_markers_built": 20,
+          "implicit_specs": 2,
+          "objective": [
+            1270,
+            1,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 23.556349113001488,
+          "peak_rss_bytes": 891211776
+        },
+        {
+          "encoding_seconds": 7.683,
+          "solve_seconds": 5.463,
+          "spack_phases_seconds": {
+            "setup": 7.683,
+            "load": 0.686,
+            "ground": 3.632,
+            "solve": 5.463,
+            "construct_specs": 1.194,
+            "total": 18.671
+          },
+          "spack_reused": 4,
+          "spack_builds": 46,
+          "cache_markers_built": 20,
+          "implicit_specs": 2,
+          "objective": [
+            1270,
+            1,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 20.2977103000012,
+          "peak_rss_bytes": 890937344
+        },
+        {
+          "encoding_seconds": 7.837,
+          "solve_seconds": 5.885,
+          "spack_phases_seconds": {
+            "setup": 7.837,
+            "load": 0.612,
+            "ground": 3.662,
+            "solve": 5.885,
+            "construct_specs": 1.4,
+            "total": 19.409
+          },
+          "spack_reused": 4,
+          "spack_builds": 46,
+          "cache_markers_built": 20,
+          "implicit_specs": 2,
+          "objective": [
+            1270,
+            1,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 21.589772298000753,
+          "peak_rss_bytes": 890687488
+        },
+        {
+          "encoding_seconds": 8.502,
+          "solve_seconds": 5.829,
+          "spack_phases_seconds": {
+            "setup": 8.502,
+            "load": 0.684,
+            "ground": 3.821,
+            "solve": 5.829,
+            "construct_specs": 1.203,
+            "total": 20.051
+          },
+          "spack_reused": 4,
+          "spack_builds": 46,
+          "cache_markers_built": 20,
+          "implicit_specs": 2,
+          "objective": [
+            1270,
+            1,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 21.83145300400065,
+          "peak_rss_bytes": 891125760
+        },
+        {
+          "encoding_seconds": 7.848,
+          "solve_seconds": 5.708,
+          "spack_phases_seconds": {
+            "setup": 7.848,
+            "load": 0.623,
+            "ground": 3.634,
+            "solve": 5.708,
+            "construct_specs": 1.196,
+            "total": 19.023
+          },
+          "spack_reused": 4,
+          "spack_builds": 46,
+          "cache_markers_built": 20,
+          "implicit_specs": 2,
+          "objective": [
+            1270,
+            1,
+            4
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 21.010148853994906,
+          "peak_rss_bytes": 891023360
+        }
+      ],
+      "optimum": [
+        53,
+        2,
+        55
+      ],
+      "gap": [
+        1217,
+        -1,
+        -51
+      ]
+    },
+    {
       "workload": "large / lower-only",
       "solver": "pubgrub",
       "samples": [
@@ -4927,6 +5493,147 @@
       "gap": [
         1583,
         -5,
+        -221
+      ]
+    },
+    {
+      "workload": "large / lower-only",
+      "solver": "spack",
+      "samples": [
+        {
+          "encoding_seconds": 9.534,
+          "solve_seconds": 9.158,
+          "spack_phases_seconds": {
+            "setup": 9.534,
+            "load": 0.962,
+            "ground": 4.784,
+            "solve": 9.158,
+            "construct_specs": 2.494,
+            "total": 26.945
+          },
+          "spack_reused": 7,
+          "spack_builds": 123,
+          "cache_markers_built": 57,
+          "implicit_specs": 2,
+          "objective": [
+            2696,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 29.13886604999425,
+          "peak_rss_bytes": 977649664
+        },
+        {
+          "encoding_seconds": 9.377,
+          "solve_seconds": 9.975,
+          "spack_phases_seconds": {
+            "setup": 9.377,
+            "load": 0.838,
+            "ground": 4.642,
+            "solve": 9.975,
+            "construct_specs": 2.491,
+            "total": 27.337
+          },
+          "spack_reused": 7,
+          "spack_builds": 123,
+          "cache_markers_built": 57,
+          "implicit_specs": 2,
+          "objective": [
+            2696,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 29.328132325004844,
+          "peak_rss_bytes": 977551360
+        },
+        {
+          "encoding_seconds": 9.222,
+          "solve_seconds": 8.923,
+          "spack_phases_seconds": {
+            "setup": 9.222,
+            "load": 0.753,
+            "ground": 4.366,
+            "solve": 8.923,
+            "construct_specs": 2.481,
+            "total": 25.758
+          },
+          "spack_reused": 7,
+          "spack_builds": 123,
+          "cache_markers_built": 57,
+          "implicit_specs": 2,
+          "objective": [
+            2696,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 27.812144645002263,
+          "peak_rss_bytes": 977666048
+        },
+        {
+          "encoding_seconds": 9.095,
+          "solve_seconds": 8.985,
+          "spack_phases_seconds": {
+            "setup": 9.095,
+            "load": 0.754,
+            "ground": 4.353,
+            "solve": 8.985,
+            "construct_specs": 2.472,
+            "total": 25.672
+          },
+          "spack_reused": 7,
+          "spack_builds": 123,
+          "cache_markers_built": 57,
+          "implicit_specs": 2,
+          "objective": [
+            2696,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 27.851260705996538,
+          "peak_rss_bytes": 977563648
+        },
+        {
+          "encoding_seconds": 9.125,
+          "solve_seconds": 8.691,
+          "spack_phases_seconds": {
+            "setup": 9.125,
+            "load": 0.755,
+            "ground": 4.271,
+            "solve": 8.691,
+            "construct_specs": 2.427,
+            "total": 25.282
+          },
+          "spack_reused": 7,
+          "spack_builds": 123,
+          "cache_markers_built": 57,
+          "implicit_specs": 2,
+          "objective": [
+            2696,
+            2,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 27.26679445699847,
+          "peak_rss_bytes": 977186816
+        }
+      ],
+      "optimum": [
+        79,
+        10,
+        221
+      ],
+      "gap": [
+        2617,
+        -8,
         -221
       ]
     },
@@ -5912,6 +6619,147 @@
         1575,
         -5,
         -216
+      ]
+    },
+    {
+      "workload": "large / bounded",
+      "solver": "spack",
+      "samples": [
+        {
+          "encoding_seconds": 9.022,
+          "solve_seconds": 9.309,
+          "spack_phases_seconds": {
+            "setup": 9.022,
+            "load": 0.759,
+            "ground": 4.121,
+            "solve": 9.309,
+            "construct_specs": 2.47,
+            "total": 25.693
+          },
+          "spack_reused": 9,
+          "spack_builds": 121,
+          "cache_markers_built": 55,
+          "implicit_specs": 2,
+          "objective": [
+            2607,
+            2,
+            7
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 27.710001268998894,
+          "peak_rss_bytes": 1001668608
+        },
+        {
+          "encoding_seconds": 9.031,
+          "solve_seconds": 9.511,
+          "spack_phases_seconds": {
+            "setup": 9.031,
+            "load": 0.777,
+            "ground": 4.325,
+            "solve": 9.511,
+            "construct_specs": 2.487,
+            "total": 26.144
+          },
+          "spack_reused": 9,
+          "spack_builds": 121,
+          "cache_markers_built": 55,
+          "implicit_specs": 2,
+          "objective": [
+            2607,
+            2,
+            7
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 28.152647579998302,
+          "peak_rss_bytes": 1001766912
+        },
+        {
+          "encoding_seconds": 9.015,
+          "solve_seconds": 9.27,
+          "spack_phases_seconds": {
+            "setup": 9.015,
+            "load": 0.741,
+            "ground": 4.143,
+            "solve": 9.27,
+            "construct_specs": 2.437,
+            "total": 25.618
+          },
+          "spack_reused": 9,
+          "spack_builds": 121,
+          "cache_markers_built": 55,
+          "implicit_specs": 2,
+          "objective": [
+            2607,
+            2,
+            7
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 27.60399946400139,
+          "peak_rss_bytes": 1001766912
+        },
+        {
+          "encoding_seconds": 9.598,
+          "solve_seconds": 9.42,
+          "spack_phases_seconds": {
+            "setup": 9.598,
+            "load": 0.762,
+            "ground": 4.112,
+            "solve": 9.42,
+            "construct_specs": 2.516,
+            "total": 26.421
+          },
+          "spack_reused": 9,
+          "spack_builds": 121,
+          "cache_markers_built": 55,
+          "implicit_specs": 2,
+          "objective": [
+            2607,
+            2,
+            7
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 28.337402630000724,
+          "peak_rss_bytes": 1001676800
+        },
+        {
+          "encoding_seconds": 9.118,
+          "solve_seconds": 9.442,
+          "spack_phases_seconds": {
+            "setup": 9.118,
+            "load": 0.813,
+            "ground": 4.166,
+            "solve": 9.442,
+            "construct_specs": 2.46,
+            "total": 26.012
+          },
+          "spack_reused": 9,
+          "spack_builds": 121,
+          "cache_markers_built": 55,
+          "implicit_specs": 2,
+          "objective": [
+            2607,
+            2,
+            7
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 27.956129031001183,
+          "peak_rss_bytes": 1001861120
+        }
+      ],
+      "optimum": [
+        79,
+        10,
+        222
+      ],
+      "gap": [
+        2528,
+        -8,
+        -215
       ]
     },
     {
@@ -6907,6 +7755,129 @@
       ]
     },
     {
+      "workload": "250 / lower-only",
+      "solver": "spack",
+      "samples": [
+        {
+          "encoding_seconds": 15.155,
+          "solve_seconds": 13.056,
+          "spack_phases_seconds": {
+            "setup": 15.155,
+            "load": 1.421,
+            "ground": 7.253,
+            "solve": 13.056,
+            "construct_specs": 17.269,
+            "total": 54.167
+          },
+          "spack_reused": 48,
+          "spack_builds": 454,
+          "cache_markers_built": 202,
+          "implicit_specs": 2,
+          "objective": [
+            9221,
+            14,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 58.52415250000195,
+          "peak_rss_bytes": 1566285824
+        },
+        {
+          "encoding_seconds": 16.031,
+          "solve_seconds": 14.702,
+          "spack_phases_seconds": {
+            "setup": 16.031,
+            "load": 1.424,
+            "ground": 7.661,
+            "solve": 14.702,
+            "construct_specs": 15.77,
+            "total": 55.602
+          },
+          "spack_reused": 48,
+          "spack_builds": 454,
+          "cache_markers_built": 202,
+          "implicit_specs": 2,
+          "objective": [
+            9221,
+            14,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 59.154348579002544,
+          "peak_rss_bytes": 1566138368
+        },
+        {
+          "encoding_seconds": 14.961,
+          "solve_seconds": 13.446,
+          "spack_phases_seconds": {
+            "setup": 14.961,
+            "load": 1.277,
+            "ground": 7.342,
+            "solve": 13.446,
+            "construct_specs": 16.029,
+            "total": 53.067
+          },
+          "spack_reused": 48,
+          "spack_builds": 454,
+          "cache_markers_built": 202,
+          "implicit_specs": 2,
+          "objective": [
+            9221,
+            14,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 56.706741961999796,
+          "peak_rss_bytes": 1566646272
+        },
+        {
+          "status": "timeout",
+          "proven_optimal": false,
+          "wall_seconds": 60.07725474600011,
+          "peak_rss_bytes": 1566257152,
+          "diagnostic": "timeout --no-env exited 124: timeout: sending signal TERM to command '/home/ubuntu/boba-compare-tools/venv/bin/python'"
+        },
+        {
+          "encoding_seconds": 16.118,
+          "solve_seconds": 12.37,
+          "spack_phases_seconds": {
+            "setup": 16.118,
+            "load": 1.486,
+            "ground": 8.018,
+            "solve": 12.37,
+            "construct_specs": 15.507,
+            "total": 53.512
+          },
+          "spack_reused": 48,
+          "spack_builds": 454,
+          "cache_markers_built": 202,
+          "implicit_specs": 2,
+          "objective": [
+            9221,
+            14,
+            0
+          ],
+          "status": "feasible",
+          "proven_optimal": false,
+          "wall_seconds": 56.98067238499789,
+          "peak_rss_bytes": 1565814784
+        }
+      ],
+      "optimum": [
+        273,
+        26,
+        739
+      ],
+      "gap": [
+        8948,
+        -12,
+        -739
+      ]
+    },
+    {
       "workload": "250 / bounded",
       "solver": "pubgrub",
       "samples": [
@@ -7889,6 +8860,53 @@
         2,
         -733
       ]
+    },
+    {
+      "workload": "250 / bounded",
+      "solver": "spack",
+      "samples": [
+        {
+          "status": "timeout",
+          "proven_optimal": false,
+          "wall_seconds": 60.09226531699824,
+          "peak_rss_bytes": 1581162496,
+          "diagnostic": "timeout --no-env exited 124: timeout: sending signal TERM to command '/home/ubuntu/boba-compare-tools/venv/bin/python'"
+        },
+        {
+          "status": "timeout",
+          "proven_optimal": false,
+          "wall_seconds": 60.0876722719986,
+          "peak_rss_bytes": 1580765184,
+          "diagnostic": "timeout --no-env exited 124: timeout: sending signal TERM to command '/home/ubuntu/boba-compare-tools/venv/bin/python'"
+        },
+        {
+          "status": "timeout",
+          "proven_optimal": false,
+          "wall_seconds": 60.09106146099657,
+          "peak_rss_bytes": 1580130304,
+          "diagnostic": "timeout --no-env exited 124: timeout: sending signal TERM to command '/home/ubuntu/boba-compare-tools/venv/bin/python'"
+        },
+        {
+          "status": "timeout",
+          "proven_optimal": false,
+          "wall_seconds": 60.09415673700278,
+          "peak_rss_bytes": 1580765184,
+          "diagnostic": "timeout --no-env exited 124: timeout: sending signal TERM to command '/home/ubuntu/boba-compare-tools/venv/bin/python'"
+        },
+        {
+          "status": "timeout",
+          "proven_optimal": false,
+          "wall_seconds": 60.091075852003996,
+          "peak_rss_bytes": 1580109824,
+          "diagnostic": "timeout --no-env exited 124: timeout: sending signal TERM to command '/home/ubuntu/boba-compare-tools/venv/bin/python'"
+        }
+      ],
+      "optimum": [
+        273,
+        26,
+        739
+      ],
+      "gap": null
     },
     {
       "workload": "1000 / lower-only",
@@ -8877,6 +9895,53 @@
         -29,
         -2943
       ]
+    },
+    {
+      "workload": "1000 / lower-only",
+      "solver": "spack",
+      "samples": [
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 14.144026088004466,
+          "peak_rss_bytes": 290918400,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        },
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 13.008110447997751,
+          "peak_rss_bytes": 291057664,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        },
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 13.720067420996202,
+          "peak_rss_bytes": 290783232,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        },
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 12.959573827996792,
+          "peak_rss_bytes": 290848768,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        },
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 13.090616225003032,
+          "peak_rss_bytes": 290652160,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        }
+      ],
+      "optimum": [
+        1153,
+        126,
+        2943
+      ],
+      "gap": null
     },
     {
       "workload": "1000 / bounded",
@@ -9879,6 +10944,53 @@
       ]
     },
     {
+      "workload": "1000 / bounded",
+      "solver": "spack",
+      "samples": [
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 13.181233563002024,
+          "peak_rss_bytes": 290770944,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        },
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 13.254594813995936,
+          "peak_rss_bytes": 290787328,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        },
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 13.832944997004233,
+          "peak_rss_bytes": 290996224,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        },
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 14.22574749400519,
+          "peak_rss_bytes": 290856960,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        },
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 13.06158308400336,
+          "peak_rss_bytes": 290848768,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib958' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        }
+      ],
+      "optimum": [
+        1153,
+        126,
+        2943
+      ],
+      "gap": null
+    },
+    {
       "workload": "4000 / lower-only",
       "solver": "pubgrub",
       "samples": [
@@ -10749,6 +11861,25 @@
       ]
     },
     {
+      "workload": "4000 / lower-only",
+      "solver": "spack",
+      "samples": [
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 18.17432366900175,
+          "peak_rss_bytes": 363540480,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib1866' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        }
+      ],
+      "optimum": [
+        4459,
+        464,
+        11111
+      ],
+      "gap": null
+    },
+    {
       "workload": "4000 / bounded",
       "solver": "pubgrub",
       "samples": [
@@ -11593,7 +12724,27 @@
         -130,
         -11112
       ]
+    },
+    {
+      "workload": "4000 / bounded",
+      "solver": "spack",
+      "samples": [
+        {
+          "status": "error",
+          "proven_optimal": false,
+          "wall_seconds": 17.47962280199863,
+          "peak_rss_bytes": 363667456,
+          "diagnostic": "timeout --no-env exited 1: ==> Error: cannot load package 'bench-lib1866' from the 'benchcompare' repository: maximum recursion depth exceeded"
+        }
+      ],
+      "optimum": [
+        4474,
+        465,
+        11117
+      ],
+      "gap": null
     }
   ],
-  "resolvo_version": "0.12.2"
+  "resolvo_version": "0.12.2",
+  "spack_revision": "2bfcc69fa870d3c6919be87593f22647981b648a"
 }

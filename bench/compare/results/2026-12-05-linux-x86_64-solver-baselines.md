@@ -7,6 +7,8 @@ PubGrub, ExactSolver, and LNS rows come from the earlier serial LNS benchmark; t
 The independent exact trials overlapped a build-suite refresh. Treat time comparisons as indicative, not controlled serial speedups.
 The 60 s watchdog requests termination; maximum measured wall including scheduling and teardown was 60.660 s.
 Resolvo ran serially, newest-first, and did not optimize the joint objective. Its encoding counts candidate releases and requirements.
+Spack ran serially and used its native objective with metadata-only cache markers; the shared objective and gap are scored afterward. See also the Spack breakdown.
+Spack process errors are counted separately from timeouts below; the raw JSON records their diagnostics.
 
 | Workload | Solver | Encode s | Variables / rows | Solve s | Wall s | RSS MiB | First s | Objective | Proved / timeout | Timeout bound | Gap |
 |---|---|---:|---:|---:|---:|---:|---:|---|---:|---|---|
@@ -19,6 +21,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | small / lower-only | z3 | 0.069 | 24 / 50 | 0.031 | 0.325 | 53.828 | 0.003 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / lower-only | cp-sat | 0.460 | 24 / 50 | 0.004 | 0.660 | 93.797 | 0.004 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / lower-only | resolvo | 0.000 | 24 / 42 | 0.000 | 0.003 | 4.750 | 0.000 | (281, 0, 0) | 0 / 0 | — | (256, 0, -9) |
+| small / lower-only | spack | 7.352 | — | 4.677 | 18.744 | 765.188 | — | (308, 0, 0) | 0 / 0 | — | (283, 0, -9) |
 | small / bounded | pubgrub | — | — | 0.002 | 0.004 | 4.750 | — | (141, 0, 6) | 0 / 0 | — | (116, 0, -3) |
 | small / bounded | exact | — | — | 0.001 | 0.003 | 4.750 | — | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / bounded | lns-5s | — | — | 0.009 | 0.011 | 5.125 | — | (25, 0, 9) | 0 / 0 | — | (0, 0, 0) |
@@ -28,6 +31,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | small / bounded | z3 | 0.069 | 24 / 50 | 0.026 | 0.253 | 53.887 | 0.003 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / bounded | cp-sat | 0.486 | 24 / 50 | 0.004 | 0.730 | 94.023 | 0.003 | (25, 0, 9) | 5 / 0 | — | (0, 0, 0) |
 | small / bounded | resolvo | 0.000 | 24 / 42 | 0.000 | 0.003 | 4.750 | 0.000 | (232, 0, 3) | 0 / 0 | — | (207, 0, -6) |
+| small / bounded | spack | 7.250 | — | 5.302 | 18.968 | 791.387 | — | (259, 0, 3) | 0 / 0 | — | (234, 0, -6) |
 | medium / lower-only | pubgrub | — | — | 0.005 | 0.007 | 5.125 | — | (537, 2, 14) | 0 / 0 | — | (484, 0, -41) |
 | medium / lower-only | exact | — | — | 0.003 | 0.005 | 5.625 | — | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / lower-only | lns-5s | — | — | 0.056 | 0.059 | 6.000 | — | (53, 2, 55) | 0 / 0 | — | (0, 0, 0) |
@@ -37,6 +41,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | medium / lower-only | z3 | 0.165 | 120 / 252 | 0.361 | 0.628 | 56.984 | 0.006 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / lower-only | cp-sat | 0.459 | 120 / 252 | 0.016 | 0.705 | 96.129 | 0.009 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / lower-only | resolvo | 0.000 | 120 / 228 | 0.000 | 0.005 | 5.125 | 0.000 | (611, 3, 0) | 0 / 0 | — | (558, 1, -55) |
+| medium / lower-only | spack | 7.815 | — | 5.472 | 20.981 | 824.441 | — | (1116, 2, 0) | 0 / 0 | — | (1063, 0, -55) |
 | medium / bounded | pubgrub | — | — | 0.005 | 0.007 | 5.250 | — | (719, 1, 16) | 0 / 0 | — | (666, -1, -39) |
 | medium / bounded | exact | — | — | 0.003 | 0.005 | 5.500 | — | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / bounded | lns-5s | — | — | 0.056 | 0.059 | 6.000 | — | (53, 2, 55) | 0 / 0 | — | (0, 0, 0) |
@@ -46,6 +51,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | medium / bounded | z3 | 0.129 | 120 / 252 | 0.230 | 0.563 | 56.605 | 0.006 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / bounded | cp-sat | 0.460 | 120 / 252 | 0.017 | 0.664 | 96.117 | 0.009 | (53, 2, 55) | 5 / 0 | — | (0, 0, 0) |
 | medium / bounded | resolvo | 0.000 | 120 / 228 | 0.000 | 0.004 | 5.125 | 0.000 | (729, 2, 4) | 0 / 0 | — | (676, 0, -51) |
+| medium / bounded | spack | 7.848 | — | 5.829 | 21.590 | 849.746 | — | (1270, 1, 4) | 0 / 0 | — | (1217, -1, -51) |
 | large / lower-only | pubgrub | — | — | 0.015 | 0.018 | 6.625 | — | (2707, 3, 48) | 0 / 0 | — | (2628, -7, -173) |
 | large / lower-only | exact | — | — | 0.018 | 0.021 | 8.125 | — | (79, 10, 221) | 5 / 0 | — | (0, 0, 0) |
 | large / lower-only | lns-5s | — | — | 0.178 | 0.182 | 7.500 | — | (101, 7, 145) | 0 / 0 | — | (22, -3, -76) |
@@ -55,6 +61,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | large / lower-only | z3 | 0.405 | 512 / 1067 | 2.373 | 2.898 | 76.180 | 0.020 | (79, 10, 221) | 5 / 0 | — | (0, 0, 0) |
 | large / lower-only | cp-sat | 0.436 | 512 / 1067 | 0.362 | 1.060 | 99.660 | 0.031 | (79, 10, 221) | 5 / 0 | — | (0, 0, 0) |
 | large / lower-only | resolvo | 0.000 | 512 / 1003 | 0.001 | 0.010 | 6.250 | 0.001 | (1662, 5, 0) | 0 / 0 | — | (1583, -5, -221) |
+| large / lower-only | spack | 9.222 | — | 8.985 | 27.851 | 932.277 | — | (2696, 2, 0) | 0 / 0 | — | (2617, -8, -221) |
 | large / bounded | pubgrub | — | — | 0.015 | 0.019 | 6.594 | — | (2541, 3, 53) | 0 / 0 | — | (2462, -7, -169) |
 | large / bounded | exact | — | — | 0.019 | 0.023 | 8.125 | — | (79, 10, 222) | 5 / 0 | — | (0, 0, 0) |
 | large / bounded | lns-5s | — | — | 0.193 | 0.198 | 7.594 | — | (101, 7, 148) | 0 / 0 | — | (22, -3, -74) |
@@ -64,6 +71,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | large / bounded | z3 | 0.392 | 512 / 1067 | 1.669 | 2.180 | 71.051 | 0.020 | (79, 10, 222) | 5 / 0 | — | (0, 0, 0) |
 | large / bounded | cp-sat | 0.444 | 512 / 1067 | 0.217 | 0.934 | 99.438 | 0.032 | (79, 10, 222) | 5 / 0 | — | (0, 0, 0) |
 | large / bounded | resolvo | 0.000 | 512 / 1003 | 0.001 | 0.010 | 6.250 | 0.001 | (1654, 5, 6) | 0 / 0 | — | (1575, -5, -216) |
+| large / bounded | spack | 9.031 | — | 9.420 | 27.956 | 955.359 | — | (2607, 2, 7) | 0 / 0 | — | (2528, -8, -215) |
 | 250 / lower-only | pubgrub | — | — | 0.061 | 0.069 | 12.441 | — | (8447, 20, 145) | 0 / 0 | — | (8174, -6, -594) |
 | 250 / lower-only | exact | — | — | 0.337 | 0.347 | 26.508 | — | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / lower-only | lns-5s | — | — | 1.071 | 1.079 | 13.191 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
@@ -73,6 +81,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | 250 / lower-only | z3 | 1.264 | 2000 / 4229 | 58.042 | 59.464 | 308.102 | 0.081 | (273, 26, 742) | 0 / 5 | 273 compile_cost | (0, 0, 3) |
 | 250 / lower-only | cp-sat | 0.550 | 2000 / 4229 | 58.715 | 59.525 | 133.465 | 0.135 | (979, 19, 640) | 0 / 5 | 34735180 weighted | (706, -7, -99) |
 | 250 / lower-only | resolvo | 0.001 | 2000 / 3979 | 0.004 | 0.033 | 10.273 | 0.004 | (5246, 27, 0) | 0 / 0 | — | (4973, 1, -739) |
+| 250 / lower-only | spack | 15.593 | — | 13.251 | 58.524 | 1493.699 | — | (9221, 14, 0) | 0 / 1 | — | (8948, -12, -739) |
 | 250 / bounded | pubgrub | — | — | 0.060 | 0.067 | 12.461 | — | (8333, 21, 156) | 0 / 0 | — | (8060, -5, -583) |
 | 250 / bounded | exact | — | — | 0.328 | 0.336 | 26.508 | — | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / bounded | lns-5s | — | — | 1.109 | 1.117 | 13.211 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
@@ -82,6 +91,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | 250 / bounded | z3 | 1.333 | 2000 / 4229 | 37.638 | 39.060 | 244.426 | 0.077 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / bounded | cp-sat | 0.626 | 2000 / 4229 | 58.639 | 59.493 | 134.176 | 0.153 | (891, 22, 508) | 0 / 5 | 34735189 weighted | (618, -4, -231) |
 | 250 / bounded | resolvo | 0.001 | 2000 / 3979 | 0.004 | 0.034 | 10.648 | 0.004 | (5157, 28, 6) | 0 / 0 | — | (4884, 2, -733) |
+| 250 / bounded | spack | — | — | — | 60.091 | 1507.535 | — | — | 0 / 5 | — | — |
 | 1000 / lower-only | pubgrub | — | — | 0.273 | 0.296 | 35.922 | — | (36738, 83, 678) | 0 / 0 | — | (35585, -43, -2265) |
 | 1000 / lower-only | exact | — | — | 7.151 | 7.177 | 61.734 | — | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / lower-only | lns-5s | — | — | 4.763 | 4.789 | 37.297 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
@@ -91,6 +101,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | 1000 / lower-only | z3 | 6.397 | 8000 / 16979 | 52.977 | 59.636 | 268.773 | 0.488 | (4646, 167, 3338) | 0 / 5 | 398 compile_cost | (3493, 41, 395) |
 | 1000 / lower-only | cp-sat | 2.106 | 8000 / 16979 | 57.176 | 59.792 | 233.941 | 0.937 | (7280, 90, 3034) | 0 / 5 | 3518473262 weighted | (6127, -36, 91) |
 | 1000 / lower-only | resolvo | 0.005 | 8000 / 15979 | 0.017 | 0.135 | 28.500 | 0.017 | (23247, 97, 0) | 0 / 0 | — | (22094, -29, -2943) |
+| 1000 / lower-only | spack | — | — | — | 13.091 | 277.375 | — | — | 0 / 0 | — | — |
 | 1000 / bounded | pubgrub | — | — | 0.266 | 0.289 | 35.957 | — | (36738, 83, 678) | 0 / 0 | — | (35585, -43, -2265) |
 | 1000 / bounded | exact | — | — | 7.533 | 7.562 | 61.109 | — | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / bounded | lns-5s | — | — | 4.594 | 4.619 | 36.707 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
@@ -100,6 +111,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | 1000 / bounded | z3 | 5.916 | 8000 / 16979 | 53.401 | 59.583 | 285.344 | 0.548 | (4549, 163, 3316) | 0 / 5 | 398 compile_cost | (3396, 37, 373) |
 | 1000 / bounded | cp-sat | 1.548 | 8000 / 16979 | 57.754 | 59.601 | 266.719 | 1.013 | (7790, 116, 5515) | 0 / 5 | 3518473262 weighted | (6637, -10, 2572) |
 | 1000 / bounded | resolvo | 0.005 | 8000 / 15979 | 0.017 | 0.134 | 28.500 | 0.017 | (23290, 97, 5) | 0 / 0 | — | (22137, -29, -2938) |
+| 1000 / bounded | spack | — | — | — | 13.255 | 277.375 | — | — | 0 / 0 | — | — |
 | 4000 / lower-only | pubgrub | — | — | 1.354 | 1.447 | 128.336 | — | (140904, 340, 2507) | 0 / 0 | — | (136445, -124, -8604) |
 | 4000 / lower-only | exact | — | — | — | 60.000 | — | — | — | 0 / 5 | — | — |
 | 4000 / lower-only | lns-5s | — | — | 4.818 | 4.912 | 129.465 | — | (10747, 410, 7750) | 0 / 0 | — | (6288, -54, -3361) |
@@ -109,6 +121,7 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | 4000 / lower-only | z3 | 21.748 | 32000 / 67979 | 38.252 | 60.048 | 515.242 | 2.512 | (68839, 372, 12993) | 0 / 5 | 0 compile_cost | (64380, -92, 1882) |
 | 4000 / lower-only | cp-sat | 4.469 | 32000 / 67979 | 54.897 | 59.742 | 395.516 | — | — | 0 / 5 | 203455944009 weighted | — |
 | 4000 / lower-only | resolvo | 0.026 | 32000 / 63979 | 0.081 | 0.579 | 99.879 | 0.081 | (92852, 335, 0) | 0 / 0 | — | (88393, -129, -11111) |
+| 4000 / lower-only | spack | — | — | — | 18.174 | 346.699 | — | — | 0 / 0 | — | — |
 | 4000 / bounded | pubgrub | — | — | 1.236 | 1.332 | 128.477 | — | (140751, 337, 2545) | 0 / 0 | — | (136277, -128, -8572) |
 | 4000 / bounded | exact | — | — | — | 60.000 | — | — | — | 0 / 5 | — | — |
 | 4000 / bounded | lns-5s | — | — | 4.825 | 4.928 | 129.352 | — | (10896, 408, 7707) | 0 / 0 | — | (6422, -57, -3410) |
@@ -118,3 +131,23 @@ Resolvo ran serially, newest-first, and did not optimize the joint objective. It
 | 4000 / bounded | z3 | 24.302 | 32000 / 67979 | 35.698 | 59.818 | 515.484 | 2.447 | (92102, 355, 2944) | 0 / 5 | 0 compile_cost | (87628, -110, -8173) |
 | 4000 / bounded | cp-sat | 5.703 | 32000 / 67979 | 53.670 | 59.728 | 394.637 | — | — | 0 / 5 | 203455944011 weighted | — |
 | 4000 / bounded | resolvo | 0.026 | 32000 / 63979 | 0.083 | 0.588 | 99.883 | 0.083 | (92854, 335, 5) | 0 / 0 | — | (88380, -130, -11112) |
+| 4000 / bounded | spack | — | — | — | 17.480 | 346.820 | — | — | 0 / 0 | — | — |
+
+## Spack breakdown
+
+Native timers and spec counts are medians over completed trials. Builds count non-external, non-reused nodes (including the root, marker misses, and any non-external implicit specs). Reuse counts marker hashes found in the synthetic DB. No actual binaries were built or installed.
+
+| Workload | Completed / attempted | Errors | Setup s | Load s | Ground s | Solve s | Construct specs s | Builds | Reused markers | Marker builds | Implicit specs |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| small / lower-only | 5 / 5 | 0 | 7.352 | 0.652 | 3.510 | 4.677 | 0.903 | 16 | 2 | 6 | 2 |
+| small / bounded | 5 / 5 | 0 | 7.250 | 0.606 | 3.520 | 5.302 | 0.903 | 15 | 3 | 5 | 2 |
+| medium / lower-only | 5 / 5 | 0 | 7.815 | 0.637 | 3.698 | 5.472 | 1.191 | 44 | 6 | 18 | 2 |
+| medium / bounded | 5 / 5 | 0 | 7.848 | 0.684 | 3.662 | 5.829 | 1.196 | 46 | 4 | 20 | 2 |
+| large / lower-only | 5 / 5 | 0 | 9.222 | 0.755 | 4.366 | 8.985 | 2.481 | 123 | 7 | 57 | 2 |
+| large / bounded | 5 / 5 | 0 | 9.031 | 0.762 | 4.143 | 9.420 | 2.470 | 121 | 9 | 55 | 2 |
+| 250 / lower-only | 4 / 5 | 0 | 15.593 | 1.422 | 7.502 | 13.251 | 15.899 | 454.0 | 48.0 | 202.0 | 2.0 |
+| 250 / bounded | 0 / 5 | 0 | — | — | — | — | — | — | — | — | — |
+| 1000 / lower-only | 0 / 5 | 5 | — | — | — | — | — | — | — | — | — |
+| 1000 / bounded | 0 / 5 | 5 | — | — | — | — | — | — | — | — | — |
+| 4000 / lower-only | 0 / 1 | 1 | — | — | — | — | — | — | — | — | — |
+| 4000 / bounded | 0 / 1 | 1 | — | — | — | — | — | — | — | — | — |

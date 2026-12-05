@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import json
 import unittest
 
-from solver_baselines import ADAPTERS, add_resolvo, measure, summarize
+from solver_baselines import ADAPTERS, add_resolvo, add_spack, measure, summarize
+from spack_joint import cache_entries, decode
 
 
 class BaselinesTest(unittest.TestCase):
@@ -62,6 +63,48 @@ class BaselinesTest(unittest.TestCase):
             self.assertEqual(exact_row["samples"], exact["samples"])
             self.assertEqual(resolvo_row["gap"], [1, 0, -2])
             self.assertFalse(resolvo_row["samples"][0]["proven_optimal"])
+
+    def test_spack_cache_marker_projection(self):
+        version = "1.0.0"
+        model = dict(roots={"lib": [version, None]}, packages={"lib": {version: {}}})
+        costs = {"lib": {version: [
+            dict(name="default", cost=17, c_only=True, cached_abis=["alternate_cxx"]),
+            dict(name="tuned", cost=7, c_only=False, cached_abis=["incompatible_compiler"]),
+        ]}}
+        self.assertEqual(cache_entries(costs), [("lib-cache", version, "~tuned")])
+        self.assertEqual(cache_entries({}), [])
+        phases = "setup 1s\nground 30ms\nsolve 250us\n"
+        root = dict(name="bench-root", dependencies=[dict(name="lib", hash="selected")])
+        node = dict(name="lib", version=version, hash="selected", parameters={"tuned": False},
+                    dependencies=[dict(name="lib-cache", hash="synthetic")])
+        marker = dict(name="lib-cache", version=version, hash="synthetic", parameters={"tuned": False})
+        def encoded(nodes):
+            return phases + json.dumps({"spec": {"nodes": nodes}})
+        sample = decode(encoded([root, node, marker]), model, costs, {"synthetic"})
+        self.assertEqual(sample["objective"], [0, 1, 0])
+        self.assertEqual((sample["spack_builds"], sample["spack_reused"]), (2, 1))
+        self.assertEqual(sample["spack_phases_seconds"]["ground"], 0.03)
+        empty = decode(encoded([{"name": "bench-root"}]), dict(roots={}, packages={}), {}, set())
+        self.assertEqual(empty["objective"], [0, 0, 0])
+        marker["parameters"]["tuned"] = True
+        with self.assertRaisesRegex(ValueError, "cache marker disagrees"):
+            decode(encoded([root, node, marker]), model, costs, {"synthetic"})
+
+    def test_add_spack_retains_timeout_probe(self):
+        metadata = dict(platform="linux", seed=42, repeat=5, timeout_seconds=60)
+        workload = "4000 / bounded"
+        exact = dict(workload=workload, solver="exact", samples=[
+            dict(status="optimal", proven_optimal=True, objective=[1, 0, 2])])
+        probe = dict(status="timeout", proven_optimal=False, wall_seconds=60.01, peak_rss_bytes=1024)
+        spack = dict(metadata, spack_revision="test", entries=[
+            dict(workload=workload, solver="spack", samples=[probe])])
+        with TemporaryDirectory() as scratch:
+            stem = Path(scratch) / "report"
+            add_spack(dict(metadata, jobs=1, entries=[exact]), spack, stem)
+            self.assertIn("0 / 1", stem.with_suffix(".md").read_text())
+            rows = json.loads(stem.with_suffix(".json").read_text())["entries"]
+            self.assertEqual(rows[0]["samples"], exact["samples"])
+            self.assertEqual(rows[1]["samples"], [probe])
 
 
 if __name__ == "__main__":
