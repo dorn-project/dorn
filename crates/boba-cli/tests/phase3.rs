@@ -329,7 +329,7 @@ fn adaptive_lock_prefers_a_cached_compatible_version() {
     assert_eq!(selected(), "1.2.0");
     success(boba(&consumer, &["lock", "--locked"]));
 
-    let (other_target, cfg) = if boba_core::Target::host().os == boba_core::Os::Windows {
+    let (other_target, other_os) = if boba_core::Target::host().os == boba_core::Os::Windows {
         ("x86_64-linux-gnu", "linux")
     } else {
         ("x86_64-windows-msvc", "windows")
@@ -354,9 +354,10 @@ fn adaptive_lock_prefers_a_cached_compatible_version() {
         .unwrap()
         .as_table_mut()
         .unwrap();
-    let dependency: toml::Table = format!("name = 'bad'\nreq = '*'\ncfg = 'cfg({cfg})'\n")
-        .parse()
-        .unwrap();
+    let dependency: toml::Table =
+        format!("name = 'bad'\nreq = '*'\ncfg = 'cfg(target_os = \"{other_os}\")'\n")
+            .parse()
+            .unwrap();
     cached_release.insert("dependency".into(), vec![dependency].into());
     fs::write(index, toml::to_string(&contents).unwrap()).unwrap();
     fs::write(
