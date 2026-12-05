@@ -63,16 +63,7 @@ pub(crate) fn attribute<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         }
         let indent = line.len() - line.trim_start().len();
         if indent == 0 {
-            recipe = trimmed
-                .strip_prefix("class ")
-                .and_then(|line| line.split_once('('))
-                .and_then(|(_, bases)| bases.split_once(')'))
-                .is_some_and(|(bases, tail)| {
-                    tail.trim() == ":"
-                        && bases
-                            .split(',')
-                            .any(|base| matches!(base.trim().rsplit('.').next(), Some("ConanFile")))
-                });
+            recipe = recipe_class(trimmed);
             body_indent = None;
             return None;
         }
@@ -81,6 +72,18 @@ pub(crate) fn attribute<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         }
         literal(assignment(trimmed, key)?)
     })
+}
+
+fn recipe_class(line: &str) -> bool {
+    line.strip_prefix("class ")
+        .and_then(|line| line.split_once('('))
+        .and_then(|(_, bases)| bases.split_once(')'))
+        .is_some_and(|(bases, tail)| {
+            tail.trim() == ":"
+                && bases
+                    .split(',')
+                    .any(|base| matches!(base.trim().rsplit('.').next(), Some("ConanFile")))
+        })
 }
 
 fn python_line<'a>(line: &'a str, triple: &mut Option<u8>) -> Option<&'a str> {
@@ -189,6 +192,7 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
     let mut requirements_indent = None;
     let mut body_indent = None;
     let mut class_body = Some(0);
+    let mut helper_class = false;
     let mut triple = None;
     let mut lines = text
         .lines()
@@ -226,6 +230,7 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
         }
         let indent = raw.len() - raw.trim_start().len();
         if indent == 0 {
+            helper_class = line.starts_with("class ") && !recipe_class(line);
             class_body = if line.starts_with("class ") && line.ends_with(':') {
                 None
             } else {
@@ -237,6 +242,9 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
         if requirements_indent.is_some_and(|depth| indent <= depth) {
             requirements_indent = None;
             body_indent = None;
+        }
+        if helper_class {
+            continue;
         }
         if line == "def requirements(self):" && class_body == Some(indent) {
             requirements_indent = Some(indent);
@@ -376,6 +384,15 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_class_requires_are_not_imported() {
+        let (deps, _) = parse(
+            "class Helper:\n    requires = 'fake/1.0'\n    def requirements(self):\n        self.requires('other/1.0')\nclass Recipe(ConanFile):\n    requires = 'fmt/11.1.4'\n",
+        );
+        assert_eq!(deps.len(), 1);
+        assert_eq!(deps[0].name.to_string(), "fmtlib/fmt");
+    }
 
     #[test]
     fn ignores_backend_names_in_comments_and_strings() {
