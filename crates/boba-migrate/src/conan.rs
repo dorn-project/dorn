@@ -262,7 +262,18 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
         if helper_class {
             continue;
         }
-        if line == "def requirements(self):" && class_body == Some(indent) {
+        if class_body == Some(indent)
+            && line
+                .strip_prefix("def requirements(self)")
+                .and_then(|tail| tail.strip_suffix(':'))
+                .is_some_and(|tail| {
+                    let tail = tail.trim();
+                    tail.is_empty()
+                        || tail
+                            .strip_prefix("->")
+                            .is_some_and(|ty| !ty.trim().is_empty())
+                })
+        {
             requirements_indent = Some(indent);
             control_flow = false;
             continue;
@@ -440,6 +451,16 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_annotated_requirements_method() {
+        let (deps, warnings) = parse(
+            "class Recipe(ConanFile):\n    def requirements(self) -> None:\n        self.requires('fmt/1.0')",
+        );
+        assert_eq!(deps.len(), 1);
+        assert_eq!(deps[0].name.to_string(), "fmtlib/fmt");
+        assert!(warnings.is_empty());
+    }
 
     #[test]
     fn requires_allows_a_spaced_trailing_comma() {
