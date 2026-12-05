@@ -33,7 +33,7 @@ pub(super) struct LockedProject {
     pub cache: Option<boba_manifest::Cache>,
 }
 
-pub(super) fn read_lock(manifest_path: &Path) -> Result<Lockfile, Error> {
+pub(crate) fn read_lock(manifest_path: &Path) -> Result<Lockfile, Error> {
     let path = project_dir(manifest_path).join("boba.lock");
     let input = fs::read_to_string(&path).map_err(|source| {
         if source.kind() == io::ErrorKind::NotFound {
@@ -52,7 +52,7 @@ pub(super) fn read_lock(manifest_path: &Path) -> Result<Lockfile, Error> {
 impl LockedProject {
     pub fn open(manifest_path: &Path, paths: &CachePaths, offline: bool) -> Result<Self, Error> {
         let lock = read_lock(manifest_path)?;
-        let project = load_project(manifest_path, Some(paths), offline)?;
+        let project = load_project(manifest_path, Some(paths), offline, false)?;
         Ok(Self {
             lock,
             registries: project.registries,

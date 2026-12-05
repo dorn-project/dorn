@@ -179,7 +179,9 @@ fn compile_consumer(root: &Path, prefix: &Path, shared: bool, dll_dir: Option<&P
 cmake_minimum_required(VERSION 3.24)
 project(zlib_consumer C)
 find_package(ZLIB REQUIRED)
-cmake_path(IS_PREFIX CMAKE_PREFIX_PATH "${ZLIB_LIBRARY_RELEASE}" NORMALIZE installed_zlib)
+file(REAL_PATH "${CMAKE_PREFIX_PATH}" boba_prefix)
+file(REAL_PATH "${ZLIB_LIBRARY_RELEASE}" zlib_library)
+cmake_path(IS_PREFIX boba_prefix "${zlib_library}" NORMALIZE installed_zlib)
 if(NOT installed_zlib)
   message(FATAL_ERROR "ZLIB must be linked from the Boba prefix: ${ZLIB_LIBRARY_RELEASE}")
 endif()
@@ -396,8 +398,8 @@ fn zlib_shared_library_is_relocatable() {
             )
         );
     };
-    run(&["lock"]);
     run(&["install"]);
+    assert!(root.join("boba.lock").is_file());
     let prefix = root.join(".boba/prefix");
     #[cfg(target_os = "linux")]
     {

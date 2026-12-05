@@ -33,7 +33,7 @@ fn display_path(path: &Path) -> Cow<'_, str> {
     text
 }
 
-fn prefix(
+pub(crate) fn prefix(
     manifest: &Path,
     explicit: Option<PathBuf>,
     paths: &CachePaths,
@@ -51,14 +51,13 @@ fn prefix(
 
 pub(crate) fn run(
     manifest: &Path,
-    explicit: Option<PathBuf>,
+    prefix: PathBuf,
     paths: &CachePaths,
     target: Target,
     profile: &str,
     verify: bool,
     policy: build::BuildPolicy,
 ) -> Result<(), Error> {
-    let prefix = prefix(manifest, explicit, paths)?;
     if verify {
         boba_install::verify(&prefix, &paths.root).map_err(Box::new)?;
         return Ok(());

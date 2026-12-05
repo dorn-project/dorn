@@ -216,9 +216,9 @@ Locks record the enabled features per package and target. The planner adds
 neither the planner nor the resolver depends on the other.
 **Rationale:** Keep the baseline independent while allowing later tradeoffs across versions,
 ABI, build configuration, compile cost, and cache reuse.
-**Consequences:** `boba lock --prefer-cached` asks PubGrub for its newest-version
-resolution and one that prefers the highest eligible cached version of each
-source-aware package. The local `binary-cache/versions-v1` index records build keys
+**Consequences:** For a fresh lock, the adaptive solver's PubGrub baseline can compare its
+normal resolution with one that prefers the highest eligible cached version
+of each source-aware package. The local `binary-cache/versions-v1` index records build keys
 with their package identities after a source build; older entries and remote-only
 artifacts without this metadata provide no version hints. Hints do not override
 constraints or guarantee a cache hit.
@@ -229,13 +229,26 @@ compile cost, count of ABI-relaxed hits, then the sorted build-key byte sequence
 Equal costs use canonical lockfile bytes as the final tie-break. The CLI scores
 release builds for `--target` (host by default), with one compile-cost unit per
 source build and only local cache lookups. It writes the winning universal lock;
-it does not build anything or search all possible resolutions. Without the flag,
-locking still prefers existing locked versions when possible, or the newest
-eligible versions for a fresh lock.
+it does not build anything or search all possible resolutions. The baseline
+prefers existing locked versions when possible, or the newest eligible
+versions for a fresh lock, unless cache-aware planning finds a better candidate.
+A cache-preferred candidate must have supported backends and valid build order
+on every locked target.
 
-The exact solver experiment is a separate `Solver` path, exercised by
-`bench/compare/joint.py` rather than by the production CLI. For each target,
-it uses binary version variables, at-most-one constraints and implications
+#### Lock solver pipeline
+
+```text
+manifest + registry + prior lock/cache hints
+  -> validated Resolvo seed or PubGrub baseline
+  -> prepared reduced model + static estimate
+       |-- estimate fits -> exact: components -> path DP / MILP
+       `-- otherwise -> partial exact -> blockers -> gated exact refinement
+  -> validated result / completed checkpoint / baseline -> validate/write
+```
+
+The object-safe `Solver` contract returns a lock without depending on the
+planner. ExactSolver and Resolvo implement it. For each target, ExactSolver
+uses binary version variables, at-most-one constraints and implications
 for active required dependencies. Each version has a set of build-option
 variants with source compile costs and cached producer ABI profiles. Cache
 entries are scoped to package identity (including version) and exact build
@@ -248,9 +261,88 @@ this model, the solver can eliminate worse variants of each version before
 optimization; equal-scoring variants use sorted option maps as a tie-break.
 `solve_with_variants` returns target-specific options alongside the unchanged
 version lock. Feature selection, cross-package variant constraints, and
-dependency-key-sensitive cache hits remain outside this experiment.
+dependency-key-sensitive cache hits remain outside the exact model.
 
-#### Solver research and recommendation
+`boba lock` always uses the adaptive engine. `boba install` uses it when
+there is no lockfile and otherwise consumes the existing lock. Algorithm
+selection and the budget are internal. A fresh one-root, one-target lock uses the feature-free
+Resolvo seed as its fallback and reuses it if hybrid is selected. Resolution
+and lock assembly check active target dependencies and version ranges;
+the CLI checks the selected build backends and target build order before
+accepting the seed. PubGrub supplies the fallback when no usable seed exists,
+including feature selection, multi-target or multi-root resolution, or a
+prior lock. When there is a prior lock, PubGrub re-resolves with its
+target-specific selections preferred over newer releases; the cost optimizer
+does not replace them. A single-target
+conditional dependency can use the seed because both resolvers evaluate
+its condition against that target. When Resolvo cannot seed the solve, the
+PubGrub baseline can use cache preferences for the selected target.
+Resolvo loads online sparse dependency
+indexes on demand; local and offline metadata can still be prefetched.
+The adaptive engine uses local cached-version hints and the default build config;
+when hints exist JointPlanner checks changed target plans against the baseline
+using real build keys. It rejects increases in plan cost, not ties. The exact
+hint-only objective does not need a toolchain; changed plans that need cache
+validation still use the target toolchain. The hints alone do not prove cache
+availability for a target.
+Hybrid search starts with Resolvo and uses fixed-boundary, miss-cost blocker
+neighborhoods. Cost-guided hybrid remains a historical benchmark control.
+It supports one root, one target, and an unconditional feature-free fixed
+package set. Exact can handle independent target graphs but not feature selection.
+
+Auto estimates exact solve time using candidate count, variables after reduction,
+dependency edge count, compile-cost spread, and connected component sizes.
+The solve term uses the density of edges that exclude at least one release
+from a target with multiple live releases; the setup term still counts all
+edges. Live releases and components use the exact solver's required-domain
+reduction. The solve term is also capped by a linear estimate based on
+live releases plus dependency edges, a proxy for the number of rows in the
+root LP. Both initial routing and post-blocker refinement use this cap
+as an empirical estimate, not a runtime guarantee. The terms are calibrated
+on the Linux gap benchmarks with leave-one-family-out validation.
+Within 60% of the requested budget it uses exact per independent component;
+otherwise it chooses hybrid with miss-cost blocker neighborhoods. With a
+Resolvo seed and a complete single-target model, hybrid auto first spends up
+to 25% of the requested budget in estimated work solving independent
+components exactly, smallest first. It keeps those results fixed and scales
+blocker work by the fraction of selected packages outside those components.
+Auto reuses its reduced candidate model, component partition and catalog
+for exact solving and lock assembly.
+Required-domain reduction indexes release support and reverse dependencies
+once per target. When every domain in an exact component has at most one
+release, exact takes the required dependency closure without encoding the
+dependency constraints or running the integer solver.
+When all live releases form one mandatory chain from a single root
+dependency, exact instead minimizes the same lexicographic objective with
+backward dynamic programming, then reconstructs the lock from the best
+compatible suffixes. Auto estimates this route using the sum of adjacent
+release-domain products, an upper bound on the number of transitions.
+The CLI reports the choice and reason.
+
+The internal optimization budget is five seconds and includes project and
+fallback preparation. If preparation exhausts the budget, the CLI finishes
+the fallback rather than starting optimization. Blocker search visits
+neighborhoods in deterministic order, admits at most 128 release variables and
+768 dependency-edge visits per neighborhood, and charges a deterministic work
+budget based on squared release variables and boundary/constraint work. It
+reserves estimated setup time based on the release and root dependency
+counts, plus time for finishing the lock. Blocker search uses 800,000 work
+units per estimated available second. The work allowance does not depend on
+elapsed time. Search accepts
+only strict lexicographic improvements. When auto's blocker search exhausts
+its neighborhoods with deterministic work left, it estimates exact on the
+components not already proved. Refinement runs only when that estimate fits
+60% of the budget left after the static setup reserve, partial exact estimate,
+and charged blocker work. It checkpoints the validated blocker lock first.
+The exact model bounds its weighted lexicographic objective by the incumbent's score.
+Only a proved strict improvement replaces the checkpoint. Wall time is a
+safety cap, not an iteration selector: crossing it discards unfinished
+optimization and returns the last completed checkpoint, or the baseline if
+none exists. Machines that hit the cap can therefore return a different lock
+from machines that complete the proof.
+Unsupported inputs and optimization errors also fall back.
+
+#### Evidence and research-only alternatives
 
 The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)
 compares the same mandatory-package fixtures and lexicographic objective across
@@ -261,20 +353,24 @@ external concretizer comparison: its metadata-only cache markers exercise native
 reuse, but unit build counts cannot express weighted misses or penalize ABI
 relaxation, so its locks are also scored afterward.
 
-For these synthetic graphs, use ExactSolver for roughly 250 packages or fewer,
-and prefer Resolvo-seeded, cost-guided LNS for larger graphs when an anytime
-answer matters. Clingo is the reference oracle; RC2 supplies an independent
-optimum check where it finishes. Guided LNS uses fixed-boundary neighborhoods
-and returns a feasible incumbent without claiming optimality. Its equal-budget
-results against random LNS were mixed, with the biggest gains at 4000 packages.
-The in-process BatSat prototype was dropped: no optima proved and no objective
-gain over guided LNS at equal budget.
-
-The dominance presolve prototype was also dropped. After ExactSolver's
-existing ABI/cache and variant normalization, preserving incoming constraints
-limited the full-model variable reduction to at most 1%. Fixing mandatory
-singletons removed many neighborhood variables, but did not consistently
-improve solve time, memory, or equal-budget LNS objectives.
+- Retained: [blockers and component decomposition](bench/compare/results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md),
+  [checkpointed refinement](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md),
+  [mandatory-path DP](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md),
+  and the [reduced-model estimator cap](bench/compare/results/2026-12-05-linux-x86_64-solver-root-lp-estimate.md).
+  Clingo is the reference oracle; RC2 supplies an independent optimum check
+  where it finishes.
+- Benchmark only: cost-guided and random LNS are historical controls.
+  [Warm starts and LP bounds](bench/compare/results/2026-12-05-linux-x86_64-solver-gap-rerun.md#five-second-bounds-and-search-follow-up)
+  did not consistently improve both quality and resource use.
+  [LP-guided search](bench/compare/results/2026-12-05-linux-x86_64-solver-lp.md)
+  did not improve held-out dispatch; its bound certifies miss cost, not ABI
+  and version tie-breaks.
+- Dropped: SAT-core and dominance presolve did not show a repeatable win
+  ([baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)).
+  [Seeded walks](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
+  added work without improving the final result. [Exact windows and wider
+  separator DP](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md)
+  did not demonstrate a general end-to-end improvement over the retained path DP.
 
 ### ADR-16 — Accepted: declarative-first recipes
 
@@ -423,19 +519,20 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Lockfile | `Lockfile::from_str` parses v3 TOML; `to_string` validates and sorts targets, roots, feature coverage, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Path-source entries omit checksums; other sources require one. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
 | Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; publishing maps `recipe` and `boba-native` to the recipe backend. |
 | Install | `boba_install::install` takes a `LocalCas` and `InstallRequest` with an absolute prefix, protected cache root, package-owned artifacts, and preferred strategies. | Preflight rejects conflicting ownership and links within the prefix. Reflinks use FICLONE on Linux, fclonefileat on macOS, and ReFS block cloning on Windows; unsupported volumes fall back to verified copies. Unix hardlinks are opt-in and require suitable CAS permissions. Only flagged pkg-config and CMake text is patched during installation. |
-| CLI | `boba_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build and install accept a release or debug profile and require a lock. Install defaults to the project's `.boba/prefix`; an explicit prefix must be absolute. Verify and uninstall read receipts instead of building. |
+| CLI | `boba_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build requires a lock; install creates one if absent. Both accept a release or debug profile. Install defaults to the project's `.boba/prefix`; an explicit prefix must be absolute. Verify and uninstall read receipts instead of building. |
 
 ### CLI commands
 
 | Command | Purpose |
 | --- | --- |
 | `init` | Write a project manifest without overwriting one. |
-| `lock` | Resolve the workspace or project; `--prefer-cached` scores cache-aware candidates, and `--locked` checks without replacing the lockfile. |
+| `lock` | Resolve the workspace or project with the adaptive engine; `--locked` checks without replacing the lockfile. |
 | `fetch` | Fetch verified archives for the selected locked target. |
 | `sbom` | Export the locked graph as CycloneDX 1.5 JSON. |
 | `publish` | Pack and publish to a local registry. |
+| `migrate` | Import Conan or vcpkg projects and recipes without executing them. |
 | `build` | Plan and build locked dependencies; optionally export compiler commands. |
-| `install` | Build and materialize a prefix, or `--verify` existing receipts. |
+| `install` | Resolve if the lock is missing, then build and materialize a prefix; `--verify` checks existing receipts without resolving or building. |
 | `uninstall` | Remove matching files owned by a package's receipts. |
 | `toolchain` | `list` probes compilers and prints candidates. |
 | `cache` | `gc` marks and sweeps, `verify` rehashes, `push` publishes signed artifacts; `stats` is a stub. |

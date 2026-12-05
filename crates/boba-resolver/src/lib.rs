@@ -1,10 +1,16 @@
 //! Resolves dependency requests to a lockfile. Does not build or install packages.
 
 mod exact;
+mod resolvo;
 #[cfg(test)]
 mod tests;
 
-pub use exact::{BuildVariant, ExactSolver, SelectedVariant};
+#[doc(hidden)]
+pub use exact::research;
+pub use exact::{
+    BuildVariant, ExactSolver, ExactSubset, ModelFeatures, PreparedExact, SelectedVariant,
+};
+pub use resolvo::{ResolvoSolver, ResolvoStats};
 
 use std::{
     cell::RefCell,
@@ -215,11 +221,10 @@ impl DependencyProvider for Provider<'_> {
                     return Some(version.clone());
                 }
             }
-            let locked = self.locked.get(key).filter(|version| allowed(version));
+            if let Some(locked) = self.locked.get(key).filter(|version| allowed(version)) {
+                return Some(locked.clone());
+            }
             if let Some(reused) = self.reused.get(key) {
-                if let Some(locked) = locked.filter(|version| reused.contains(*version)) {
-                    return Some(locked.clone());
-                }
                 let found = match self.req.policy {
                     VersionPolicy::Minimal => reused.iter().find(|version| allowed(version)),
                     _ => reused.iter().rev().find(|version| allowed(version)),
@@ -227,9 +232,6 @@ impl DependencyProvider for Provider<'_> {
                 if let Some(version) = found {
                     return Some(version.clone());
                 }
-            }
-            if let Some(locked) = locked {
-                return Some(locked.clone());
             }
             match self.req.policy {
                 VersionPolicy::Minimal => versions
@@ -367,14 +369,29 @@ impl Solver for PubGrubSolver {
     }
 
     fn solve(&self, req: &ResolveRequest, registries: &Registries) -> Result<Lockfile, Error> {
-        solve(req, registries, None)
+        solve(req, registries, |_| Ok(None))
     }
 }
 
 fn solve(
     req: &ResolveRequest,
     registries: &Registries,
-    mut exact: Option<(&ExactSolver<'_>, &mut Vec<SelectedVariant>)>,
+    optimize: impl FnMut(&Provider<'_>) -> Result<Option<Selection>, Error>,
+) -> Result<Lockfile, Error> {
+    solve_catalog(
+        req,
+        &Catalog {
+            registries,
+            entries: RefCell::default(),
+        },
+        optimize,
+    )
+}
+
+fn solve_catalog(
+    req: &ResolveRequest,
+    catalog: &Catalog<'_>,
+    mut optimize: impl FnMut(&Provider<'_>) -> Result<Option<Selection>, Error>,
 ) -> Result<Lockfile, Error> {
     if req
         .roots
@@ -395,10 +412,6 @@ fn solve(
         .collect();
     targets.sort_by_cached_key(ToString::to_string);
     targets.dedup();
-    let catalog = Catalog {
-        registries,
-        entries: RefCell::default(),
-    };
     let mut reused = BTreeMap::<_, BTreeSet<_>>::new();
     let mut packages: BTreeMap<_, _> = req
         .roots
@@ -429,7 +442,7 @@ fn solve(
         }
         let provider = Provider {
             req,
-            catalog: &catalog,
+            catalog,
             target,
             reused: &reused,
             locked,
@@ -440,8 +453,8 @@ fn solve(
                 .collect(),
         };
         let mut enabled = BTreeMap::<_, BTreeSet<_>>::new();
-        let selected: Selection = if let Some((solver, variants)) = exact.as_mut() {
-            solver.select(&provider, variants)?
+        let selected: Selection = if let Some(selected) = optimize(&provider)? {
+            selected
         } else {
             let resolved = pubgrub::resolve(&provider, Node::Root, Version::new(0, 0, 0)).map_err(
                 |error| match error {
@@ -560,6 +573,7 @@ fn record_edges<'a>(
     for dep in deps {
         let version = selected
             .get(&dep_key(dep))
+            .filter(|version| dep.req.matches(version))
             .ok_or(Error::Request("solver omitted an active dependency"))?;
         let to = PackageId {
             source: dep.source.clone(),

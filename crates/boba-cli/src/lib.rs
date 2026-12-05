@@ -1,6 +1,8 @@
 //! Parses CLI arguments and dispatches commands. Does not implement subsystem policy.
 
 mod commands;
+#[doc(hidden)]
+pub mod joint_search;
 pub mod paths;
 
 use std::{path::PathBuf, process::ExitCode};
@@ -100,9 +102,6 @@ enum Command {
         /// Fail if the lockfile is missing or would need to change.
         #[arg(long)]
         locked: bool,
-        /// Compare newest and cache-preferred resolutions for the selected target.
-        #[arg(long)]
-        prefer_cached: bool,
     },
     /// Fetch locked package sources.
     Fetch,
@@ -143,7 +142,7 @@ enum Command {
         #[arg(long)]
         compile_commands: bool,
     },
-    /// Materialize package artifacts.
+    /// Resolve dependencies if needed and materialize package artifacts.
     Install {
         /// Absolute destination (default: .boba/prefix in the project).
         #[arg(long)]
@@ -269,15 +268,13 @@ pub fn run() -> ExitCode {
             cli.target.as_ref().unwrap_or(&host),
             timestamp,
         ),
-        Command::Lock {
-            locked,
-            prefer_cached,
-        } => commands::lock::run(
+        Command::Lock { locked } => commands::lock::run(
             &manifest_path(),
             locked,
             cache_paths().as_ref(),
             cli.offline,
-            prefer_cached.then(|| cli.target.as_ref().unwrap_or(&host)),
+            cli.target.as_ref().unwrap_or(&host),
+            cli.verbose > 0,
         ),
         Command::Fetch => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::fetch::run(
@@ -305,11 +302,29 @@ pub fn run() -> ExitCode {
             profile,
             verify,
         } => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
+            let manifest = manifest_path();
+            let target = cli.target.unwrap_or(host);
+            let prefix = commands::install::prefix(&manifest, prefix, &paths)?;
+            if !verify {
+                match commands::fetch::read_lock(&manifest) {
+                    Err(Error::MissingLock(_)) => commands::lock::run(
+                        &manifest,
+                        false,
+                        Some(&paths),
+                        cli.offline,
+                        &target,
+                        cli.verbose > 0,
+                    )?,
+                    result => {
+                        result?;
+                    }
+                }
+            }
             commands::install::run(
-                &manifest_path(),
+                &manifest,
                 prefix,
                 &paths,
-                cli.target.unwrap_or(host),
+                target,
                 profile.as_str(),
                 verify,
                 build_policy,

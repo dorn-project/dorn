@@ -2,6 +2,12 @@ use crate::{BuildBackend, BuildContext, Error};
 
 pub struct AutotoolsBackend;
 
+impl AutotoolsBackend {
+    pub fn supports_target(target: &boba_core::Target) -> bool {
+        target.os != boba_core::Os::Windows
+    }
+}
+
 impl BuildBackend for AutotoolsBackend {
     fn name(&self) -> &'static str {
         "autotools"
@@ -94,7 +100,7 @@ impl BuildBackend for AutotoolsBackend {
 }
 
 fn platform(ctx: &BuildContext) -> Result<(), Error> {
-    if !cfg!(unix) || ctx.toolchain.target.os == boba_core::Os::Windows {
+    if !cfg!(unix) || !AutotoolsBackend::supports_target(&ctx.toolchain.target) {
         return Err(Error::UnsupportedPlatform("autotools"));
     }
     Ok(())

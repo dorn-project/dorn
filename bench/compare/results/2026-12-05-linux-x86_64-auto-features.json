@@ -1,0 +1,30 @@
+{
+  "before": {
+    "chain-250": {"candidates": 4000, "components": {"2000": 1}, "edges": 1993, "seconds": 0.034617061, "spread": 99, "variables": 2000},
+    "chain-4000": {"candidates": 64000, "components": {"32000": 1}, "edges": 31993, "seconds": 0.605742653, "spread": 99, "variables": 32000},
+    "conflicts-250": {"candidates": 4000, "components": {"1919": 1}, "edges": 18770, "seconds": 0.083962618, "spread": 99, "variables": 1919},
+    "conflicts-4000": {"candidates": 64000, "components": {"30684": 1}, "edges": 306767, "seconds": 1.7245079730000001, "spread": 99, "variables": 30684},
+    "diamonds-250": {"candidates": 4000, "components": {"16": 1, "32": 62}, "edges": 2055, "seconds": 0.052843691, "spread": 99, "variables": 2000},
+    "diamonds-4000": {"candidates": 64000, "components": {"32": 1000}, "edges": 33000, "seconds": 0.83005645, "spread": 99, "variables": 32000},
+    "hubs-250": {"candidates": 4000, "components": {"2000": 1}, "edges": 5577, "seconds": 0.043042748, "spread": 99, "variables": 2000},
+    "hubs-4000": {"candidates": 64000, "components": {"32000": 1}, "edges": 90658, "seconds": 1.8276593509999999, "spread": 99, "variables": 32000},
+    "modular-250": {"candidates": 4000, "components": {"208": 1, "256": 5, "512": 1}, "edges": 7375, "seconds": 0.066638716, "spread": 99, "variables": 2000},
+    "modular-4000": {"candidates": 64000, "components": {"256": 93, "512": 16}, "edges": 118237, "seconds": 0.759912976, "spread": 99, "variables": 32000},
+    "spack-1000": {"candidates": 6492, "components": {"1": 253, "2": 108, "3": 68, "4": 41, "5": 20, "6": 23, "7": 18, "8": 96, "9": 3, "10": 2, "11": 3, "13": 2, "15": 2, "16": 1, "42": 1, "46": 1, "102": 1, "289": 1, "646": 1}, "edges": 2186, "seconds": 0.078389358, "spread": 99, "variables": 3246},
+    "vcpkg-1000": {"candidates": 10002, "components": {"1": 76, "2": 77, "3": 94, "4": 71, "5": 43, "6": 30, "7": 28, "8": 99, "9": 1, "10": 2, "11": 2, "12": 1, "13": 1, "14": 1, "15": 1, "16": 4, "17": 1, "18": 1, "19": 1, "24": 2, "27": 1, "35": 1, "82": 1, "108": 1, "2299": 1}, "edges": 6220, "seconds": 0.175924238, "spread": 99, "variables": 5001}
+  },
+  "after": {
+    "chain-250": {"candidates": 4000, "components": {"2000": 1}, "edges": 1993, "seconds": 0.029335075, "spread": 99, "variables": 2000},
+    "chain-4000": {"candidates": 64000, "components": {"32000": 1}, "edges": 31993, "seconds": 0.714949338, "spread": 99, "variables": 32000},
+    "conflicts-250": {"candidates": 4000, "components": {"250": 1}, "edges": 2465, "seconds": 0.163409161, "spread": 99, "variables": 250},
+    "conflicts-4000": {"candidates": 64000, "components": {"4000": 1}, "edges": 40312, "seconds": 2.616792591, "spread": 99, "variables": 4000},
+    "diamonds-250": {"candidates": 4000, "components": {"16": 1, "32": 62}, "edges": 2055, "seconds": 0.029329033, "spread": 99, "variables": 2000},
+    "diamonds-4000": {"candidates": 64000, "components": {"32": 1000}, "edges": 33000, "seconds": 0.526718725, "spread": 99, "variables": 32000},
+    "hubs-250": {"candidates": 4000, "components": {"2000": 1}, "edges": 5577, "seconds": 0.040477239, "spread": 99, "variables": 2000},
+    "hubs-4000": {"candidates": 64000, "components": {"32000": 1}, "edges": 90658, "seconds": 0.776866338, "spread": 99, "variables": 32000},
+    "modular-250": {"candidates": 4000, "components": {"208": 1, "256": 5, "512": 1}, "edges": 7375, "seconds": 0.050882601, "spread": 99, "variables": 2000},
+    "modular-4000": {"candidates": 64000, "components": {"256": 93, "512": 16}, "edges": 118237, "seconds": 0.980420618, "spread": 99, "variables": 32000},
+    "spack-1000": {"candidates": 6492, "components": {"1": 253, "2": 109, "3": 68, "4": 41, "5": 20, "6": 23, "7": 18, "8": 96, "9": 3, "10": 2, "11": 4, "13": 1, "14": 1, "15": 1, "16": 1, "42": 1, "46": 1, "92": 1, "288": 1, "623": 1}, "edges": 2183, "seconds": 0.0552596, "spread": 99, "variables": 3211},
+    "vcpkg-1000": {"candidates": 10002, "components": {"1": 76, "2": 77, "3": 94, "4": 71, "5": 43, "6": 31, "7": 28, "8": 98, "9": 1, "10": 2, "11": 2, "12": 1, "13": 1, "14": 1, "15": 1, "16": 4, "17": 1, "18": 1, "19": 1, "24": 2, "27": 1, "35": 1, "82": 1, "108": 1, "2213": 1}, "edges": 5997, "seconds": 0.087149142, "spread": 99, "variables": 4913}
+  }
+}

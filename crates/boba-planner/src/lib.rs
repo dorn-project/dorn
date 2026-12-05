@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use boba_abi::AbiProfile;
 use boba_cache::{BinaryCache, BuildKey, BuildKeyInput};
 use boba_core::{PackageId, PackageKey, Target};
-use boba_lockfile::Lockfile;
+use boba_lockfile::{Lockfile, TargetGraph};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -68,6 +68,12 @@ pub struct Cost {
     pub keys: Vec<BuildKey>,
 }
 
+impl Cost {
+    pub fn objective(&self) -> (usize, u64, usize) {
+        (self.cache_misses, self.compile_cost, self.abi_relaxations)
+    }
+}
+
 pub trait CostModel {
     fn compile_cost(&self, unit: &PlannedUnit) -> u64;
 }
@@ -86,6 +92,31 @@ pub struct GreedyPlanner;
 pub struct JointPlanner;
 
 impl JointPlanner {
+    pub fn cost(
+        &self,
+        request: &PlanRequest<'_>,
+        cache: &dyn BinaryCache,
+        model: &dyn CostModel,
+    ) -> Result<Cost, Error> {
+        let plan = GreedyPlanner.plan(request, cache, model)?;
+        let mut cost = Cost::default();
+        for unit in &plan.units {
+            match unit.action {
+                Action::BuildFromSource { .. } => {
+                    cost.cache_misses += 1;
+                    cost.compile_cost = cost.compile_cost.saturating_add(model.compile_cost(unit));
+                }
+                Action::FetchBinary { key } if key != BuildKey::compute(&unit.key_input) => {
+                    cost.abi_relaxations += 1;
+                }
+                Action::FetchBinary { .. } => {}
+            }
+            cost.keys.push(unit.key);
+        }
+        cost.keys.sort_unstable();
+        Ok(cost)
+    }
+
     pub fn choose<'a>(
         &self,
         candidates: impl IntoIterator<Item = PlanRequest<'a>>,
@@ -94,23 +125,7 @@ impl JointPlanner {
     ) -> Result<Option<&'a Lockfile>, Error> {
         let mut best = None;
         for request in candidates {
-            let plan = GreedyPlanner.plan(&request, cache, model)?;
-            let mut cost = Cost::default();
-            for unit in &plan.units {
-                match unit.action {
-                    Action::BuildFromSource { .. } => {
-                        cost.cache_misses += 1;
-                        cost.compile_cost =
-                            cost.compile_cost.saturating_add(model.compile_cost(unit));
-                    }
-                    Action::FetchBinary { key } if key != BuildKey::compute(&unit.key_input) => {
-                        cost.abi_relaxations += 1;
-                    }
-                    Action::FetchBinary { .. } => {}
-                }
-                cost.keys.push(unit.key);
-            }
-            cost.keys.sort_unstable();
+            let cost = self.cost(&request, cache, model)?;
             let rank = (cost, request.lock.to_string()?);
             if best.as_ref().is_none_or(|(current, _)| rank < *current) {
                 best = Some((rank, request.lock));
@@ -120,21 +135,16 @@ impl JointPlanner {
     }
 }
 
-impl Planner for GreedyPlanner {
-    fn plan(
-        &self,
-        req: &PlanRequest<'_>,
-        cache: &dyn BinaryCache,
-        _cost: &dyn CostModel,
-    ) -> Result<Plan, Error> {
-        let graph = req.lock.graph_for(&req.target)?;
-        if req.target != req.abi.target {
-            return Err(Error::AbiTarget);
-        }
+impl GreedyPlanner {
+    pub fn validate_build_order(&self, lock: &Lockfile, target: &Target) -> Result<(), Error> {
+        Self::build_order(&lock.graph_for(target)?).map(|_| ())
+    }
+
+    fn build_order(graph: &TargetGraph<'_>) -> Result<(Vec<usize>, Vec<Vec<usize>>), Error> {
         let count = graph.packages.len();
         let mut dependencies = vec![Vec::new(); count];
         let mut dependents = vec![Vec::new(); count];
-        for (from, to) in graph.edges {
+        for &(from, to) in &graph.edges {
             dependencies[from].push(to);
             dependents[to].push(from);
         }
@@ -153,9 +163,24 @@ impl Planner for GreedyPlanner {
         if order.len() != count {
             return Err(Error::Cycle);
         }
+        Ok((order, dependencies))
+    }
+}
 
+impl Planner for GreedyPlanner {
+    fn plan(
+        &self,
+        req: &PlanRequest<'_>,
+        cache: &dyn BinaryCache,
+        _cost: &dyn CostModel,
+    ) -> Result<Plan, Error> {
+        let graph = req.lock.graph_for(&req.target)?;
+        if req.target != req.abi.target {
+            return Err(Error::AbiTarget);
+        }
+        let (order, dependencies) = Self::build_order(&graph)?;
         let mut units: Vec<PlannedUnit> = Vec::new();
-        let mut unit_index = vec![None; count];
+        let mut unit_index = vec![None; graph.packages.len()];
         let abi_fingerprint = req.abi.fingerprint();
         for index in order {
             let locked = graph.packages[index];

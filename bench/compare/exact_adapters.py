@@ -67,10 +67,10 @@ class Problem:
         return tuple(sum(self.coeffs[v][i] for v in selected) for i in range(3))
 
 
-def clingo(problem, trial):
+def clingo(problem, trial, strategy="usc,one"):
     import clingo as asp
 
-    solver = asp.Control(["--parallel-mode=1", "--opt-strategy=usc,one"])
+    solver = asp.Control(["--parallel-mode=1", f"--opt-strategy={strategy}"])
 
     def term(literal):
         return f"x({literal})" if literal > 0 else f"not x({-literal})"
@@ -100,6 +100,10 @@ def clingo(problem, trial):
         trial.bound("lexicographic", [int(value) for value in lower], final=True)
         return "timeout"
     return "optimal" if result.satisfiable and result.exhausted else "infeasible"
+
+
+def clingo_bb(problem, trial):
+    return clingo(problem, trial, "bb")
 
 
 def maxsat(problem, trial):
@@ -257,4 +261,5 @@ def cp_sat(problem, trial):
             cp_model.FEASIBLE: "timeout", cp_model.UNKNOWN: "timeout"}[status]
 
 
-ADAPTERS = {"clingo": clingo, "rc2": maxsat, "pb-exact": pseudo_boolean, "z3": smt, "cp-sat": cp_sat}
+ADAPTERS = {"clingo": clingo, "clingo-bb": clingo_bb, "rc2": maxsat, "pb-exact": pseudo_boolean,
+            "z3": smt, "cp-sat": cp_sat}

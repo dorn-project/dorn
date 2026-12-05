@@ -76,9 +76,9 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |
 | [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |
-| [x] **P3** Joint solver | planner, cli | R1, P2, K1 | Any | `lock --prefer-cached` compares two resolver policies with deterministic greedy-plan costs; coupling lives in the CLI. |
+| [x] **P3** Joint solver | planner, cli | R1, P2, K1 | Any | `lock` automatically selects the resolution strategy and validates cache-aware candidates; coupling lives in the CLI. |
 
-#### Joint solver research (benchmark-only)
+#### Adaptive solver and research
 
 The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)
 records MILP, Clingo/ASP, RC2/weighted MaxSAT, Exact/pseudo-Boolean, Z3/SMT, and
@@ -88,10 +88,47 @@ BatSat prototype did not improve on guided LNS or prove an optimum and was dropp
 The dominance presolve prototype was dropped after reducing neighborhood
 size without a repeatable time, memory, or equal-budget objective gain.
 
-Recommendation for follow-on research: use ExactSolver through roughly 250
-packages, guided LNS above that threshold for budgeted answers, and Clingo as the
-reference oracle. This is a benchmark decision, not a change to production
-`boba lock`; validate on real, feature-bearing dependency graphs before rollout.
+Production `boba lock` and first-time `boba install` use one adaptive
+engine without solver or budget flags. It estimates cost from model structure
+and can solve independent components separately. PubGrub is an internal
+fallback. Clingo remains the reference oracle.
+Linux fixtures exercise family-held-out calibration and size-bounded
+neighborhoods. Native Windows and macOS validation, more real graphs, feature
+support in joint optimization, and dependency-sensitive cache modeling remain
+open.
+
+The 4,000-package, 5 s follow-up found tight component LP bounds, but no
+comparable incumbent quality from local search. Keep the bounds as a benchmark
+diagnostic. The adaptive engine's hybrid route uses miss-cost blockers;
+cost-guided, warm, LP, direct strategy selection and budget experiments
+remain benchmark-only.
+Auto reuses the reduced exact model instead of rebuilding it after dispatch.
+Adaptive locks reuse a build-order- and backend-validated Resolvo seed
+as the fallback when it can honor the request; PubGrub still handles
+feature, multi-target, and prior-version cases for the fallback.
+The [dense-conflicts rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-dense.md)
+measures indexed required-domain propagation and skipping the integer solver
+when all reduced domains are singletons.
+The [short-budget rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-short-budget.md)
+measures hybrid work limits and fallback delivery at 1 and 5 s.
+The [hybrid decomposition rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md)
+measures partial exact solving and a larger static blocker allowance at 5 and 30 s.
+The [exact refinement rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
+measures exact after blocker exhaustion, with the validated blocker lock
+retained if the proof misses the safety cap.
+The [chain rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md)
+proves the 4,000-package optimum at 5 s via exact path dynamic programming.
+The [exact-estimate rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-root-lp-estimate.md)
+closes the 5 s hubs gap using a reduced-model size proxy for root-LP work,
+without changing the deterministic routing budget.
+Wider separator DP remains experimental; the prototype did not show a win
+beyond paths on this workload set.
+Test warm starts with invalidated incumbents and real manifest edits; the
+lock-compatible prototype improved quality but not re-lock latency or RSS.
+Evaluate reducing or deferring the separate LP certification solve before
+retesting LP-guided auto. The held-out portfolio trial found no quality gain
+over exact/blocker dispatch, so it did not qualify for production.
+A floating-point primal objective alone is not a proof of optimality.
 
 ### Phase 3 — Cross-platform workflows and ecosystem
 

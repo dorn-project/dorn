@@ -14,7 +14,6 @@ boba-core.workspace = true
 boba-abi.workspace = true
 boba-lockfile.workspace = true
 boba-cache.workspace = true
-boba-toolchain.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -105,7 +105,7 @@ are exact, an alternate C++ standard, and an incompatible compiler version.
 Bounded and lower-only graphs of the same size share the same assignments.
 Both paths use the real ABI rules but omit dependency keys from synthetic cache
 membership; this is not a measurement against a real artifact store.
-The baseline uses the two `--prefer-cached` candidate policies and the real
+The baseline compares newest-version and cache-preferred candidates with the real
 `JointPlanner` with its usual unit compile cost and default options. Both
 paths are scored against the synthetic estimates. Scaling runs write
 `*-joint-scaling.{json,md}`; runs over the original sizes use
@@ -229,6 +229,118 @@ python3 -m venv "$venv"
     --boba /path/to/joint-lns.json --output /path/to/results-stem \
     --scratch "$HOME/boba-solver-baseline-trials" --jobs 8
 ```
+
+### Equal-budget solver gaps (Linux)
+
+Build the release example and use the same solver venv:
+
+```sh
+cargo build -p boba-cli --example joint_bench --release --locked
+"$venv/bin/python" -B bench/compare/solver_gap.py "$HOME/gap-trials" "$HOME/gap-results"
+```
+
+The runner is serial and uses GNU time and Linux /proc. Run on an idle machine;
+by default it takes three repeats at 1, 5, and 30 seconds. It writes JSON and
+Markdown after each completed graph. Use a new scratch path for each run.
+The harness exposes solver choices and budgets for comparison. The production
+`boba lock` and first-time `boba install` select a strategy automatically;
+the production optimization budget is fixed at five seconds.
+See the [first gap report](results/2026-12-05-linux-x86_64-solver-gap.md)
+and [raw trials](results/2026-12-05-linux-x86_64-solver-gap.json).
+See the [hybrid/auto rerun](results/2026-12-05-linux-x86_64-solver-gap-rerun.md)
+for the before/after comparison and held-out calibration.
+Use repeatable `--cell GRAPH:SECONDS` and `--solver hybrid auto` to rerun
+selected cells without rewriting the full baseline. Set `BOBA_BENCH_PROFILE=1`
+for the example's phase timings on stderr. The `features` mode prints model
+features for use with `calibrate_auto.py` and the historical gap samples.
+
+To reproduce the 4,000-package, 5 s follow-up, reuse the scratch directory
+containing `hubs-4000`, `modular-4000` and `diamonds-4000` from
+`solver_gap.py`:
+
+```sh
+for stage in bounds neighborhoods incremental; do
+    "$venv/bin/python" -B bench/compare/solver_bounds.py \
+        target/release/examples/joint_bench "$HOME/gap-trials" \
+        "$HOME/gap-$stage" --stage "$stage"
+done
+```
+
+For the LP-guided incumbent and disagreement-neighborhood experiment, use:
+
+```sh
+"$venv/bin/python" -B bench/compare/solver_gap.py \
+    "$HOME/lp-gap-trials" "$HOME/lp-gap-results" \
+    --exe target/release/examples/joint_bench --sizes 4000 \
+    --solver lp core auto clingo rc2
+```
+
+`lp` includes model building, both LP solves, Resolvo seed repair, and any
+neighborhoods in its process-wall budget. `miss-optimal` certifies only
+compile-miss cost, not ABI relaxations or version distance. The certificate
+uses integer arithmetic to verify a lower bound from approximate dual prices.
+
+To repeat the setup and auto-policy comparison, use the same seven fixtures
+and `--solver auto --sizes 4000 --repeat 3` (all three budgets are the default).
+Set `BOBA_BENCH_PROFILE=1` to capture phase timings in each trial's `errors`
+file. To reproduce the calibration, pass the historical `*-solver-lp.json`
+and `*-auto-features.json` in that order to `calibrate_portfolio.py`. The
+script holds out the entire graph family when fitting the LP rule; no rerun
+outcomes are needed.
+
+For the fallback follow-up, use `--solver auto auto-guided --sizes 4000 --repeat 3`.
+Both modes charge Resolvo seed validation to the process deadline and reuse
+that fallback as the hybrid incumbent. `auto-guided` is a benchmark-only
+control that keeps the pre-blocker neighborhood strategy with the same
+fallback and exact estimator.
+
+The [dense-conflicts follow-up](results/2026-12-05-linux-x86_64-solver-dense.md)
+profiles auto at all three budgets on conflicts and at 5 s on the other
+families. Use the `--cell` filter with `BOBA_BENCH_PROFILE=1` and the same
+fixtures for comparisons across builds.
+
+The neighborhood runner compares blocker search (`hybrid`) to the old
+cost-guided operator (`guided`) with the same seed selection and wall budget.
+It does not reproduce the discarded adaptive prototype. The incremental runner pins selected direct
+dependencies to the prior lock's versions, then compares a cold hybrid seed
+to a PubGrub-revalidated prior lock using the same blocker search and budget.
+The process deadline includes startup and I/O. Budgeted Rust optimizer trials
+let an unfinished baseline finish and report its lock even if it exceeds the
+optimization deadline, like the CLI. The worker skips optimization in that
+case, and the harness keeps a separate watchdog for a stuck baseline.
+The independent solvers still use a hard process deadline. Native solver
+cancellation can reserve time inside the process deadline.
+
+The [short-budget follow-up](results/2026-12-05-linux-x86_64-solver-short-budget.md)
+uses `--solver auto --sizes 4000` with `--cell GRAPH:1 --cell GRAPH:5` for
+each family (vcpkg and Spack use 1,000 packages), five repeats for hubs and
+three for the others. Set `BOBA_BENCH_PROFILE=1` for phase timings.
+The [hybrid decomposition follow-up](results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md)
+uses the same fixtures and repeat counts at 5 and 30 s.
+The [exact refinement follow-up](results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
+uses five repeats on hubs and modular and three on the other families at 5
+and 30 s. Auto can emit a blocker checkpoint before exact refinement. If
+the watchdog interrupts the proof, the harness scores that checkpoint as
+feasible, not optimal or a baseline fallback.
+
+Use the vcpkg and Spack checkouts pinned in `versions.toml` (override their
+parent with `--tools`). Prepare vcpkg's Git history before running: a shallow
+checkout usually lacks historical version-tree objects. Extraction itself
+does not fetch, invoke either tool, or evaluate recipe code. The report hashes
+the read inputs, extracted releases/dependencies and projected fixtures.
+
+Real-world fixtures are **projections**, not native solutions. The extractor
+samples port/recipe names alphabetically at even intervals and caps each port
+at eight release records. vcpkg uses version DB order and literal unconditional
+non-host manifest dependencies. Spack reads class-body literal `version` and
+`depends_on` calls, matching simple numeric ranges on the parent and child.
+Both project releases onto ordinal Boba versions and add a `port-` prefix to
+package names (Boba identifiers cannot start with a digit). Missing historical trees,
+virtual or out-of-sample packages, conditional features/platforms, unsupported
+selectors/ranges and cyclic edges are omitted; counts are in the report. All
+projected packages are mandatory, and cache/ABI/cost data is synthetic. The
+runner uses the production hybrid/auto search policy but does not use a real
+toolchain or run the CLI's final real-cache plan comparison.
 
 All adapters read only the serialized fixture, assert that all packages are
 mandatory, and validate each returned incumbent against root and dependency
