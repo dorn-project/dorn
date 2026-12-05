@@ -461,17 +461,12 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                     ));
                 }
                 if let Some(start) = args.iter().position(|arg| arg == "OPTIONS") {
-                    for option in args
-                        .iter()
-                        .skip(start + 1)
-                        .take_while(|arg| {
-                            !matches!(
-                                arg.as_str(),
-                                "OPTIONS_DEBUG" | "OPTIONS_RELEASE" | "MAYBE_UNUSED_VARIABLES"
-                            )
-                        })
-                        .flat_map(|arg| cmake_list(arg))
-                    {
+                    for option in args.iter().skip(start + 1).take_while(|arg| {
+                        !matches!(
+                            arg.as_str(),
+                            "OPTIONS_DEBUG" | "OPTIONS_RELEASE" | "MAYBE_UNUSED_VARIABLES"
+                        )
+                    }) {
                         match option.strip_prefix("-D").and_then(|s| s.split_once('=')) {
                             Some((key, val)) if !key.is_empty() && !option.contains('$') => {
                                 options.insert(format!("{kind}.{key}"), string(val));
@@ -504,21 +499,50 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
     })
 }
 
-fn cmake_list(value: &str) -> Vec<String> {
-    let mut items = vec![String::new()];
-    let mut chars = value.chars().peekable();
+fn cmake_args(raw: &str, split_options: bool) -> Vec<String> {
+    let mut sentinel = "\u{1f}".to_owned();
+    while raw.contains(&sentinel) {
+        sentinel.push('\u{1f}');
+    }
+    let mut quoted = false;
+    let mut masked = String::new();
+    let mut chars = raw.chars();
     while let Some(ch) = chars.next() {
-        if ch == ';' {
-            items.push(String::new());
-        } else if let Some(item) = items.last_mut() {
-            if ch == '\\' && chars.next_if_eq(&';').is_some() {
-                item.push(';');
-            } else {
-                item.push(ch);
+        match ch {
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    if next == ';' {
+                        masked.push(';');
+                    } else {
+                        masked.extend(['\\', next]);
+                    }
+                } else {
+                    masked.push(ch);
+                }
             }
+            '"' => {
+                quoted = !quoted;
+                masked.push(ch);
+            }
+            ';' if split_options && !quoted => masked.push_str(&sentinel),
+            _ => masked.push(ch),
         }
     }
-    items
+    let mut in_options = false;
+    let mut args = Vec::new();
+    for arg in shlex::split(&masked).unwrap_or_default() {
+        match arg.as_str() {
+            "OPTIONS" => in_options = split_options,
+            "OPTIONS_DEBUG" | "OPTIONS_RELEASE" | "MAYBE_UNUSED_VARIABLES" => in_options = false,
+            _ if in_options => {
+                args.extend(arg.split(&sentinel).map(str::to_owned));
+                continue;
+            }
+            _ => {}
+        }
+        args.push(arg.replace(&sentinel, ";"));
+    }
+    args
 }
 
 fn hex(text: &str, length: usize) -> bool {
@@ -606,17 +630,15 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
                         depth -= 1;
                         if depth == 0 {
                             let raw = &text[open + 1..i];
-                            let mut sentinel = "\u{1f}".to_owned();
-                            while raw.contains(&sentinel) {
-                                sentinel.push('\u{1f}');
-                            }
-                            let escaped = raw.replace("\\;", &sentinel);
-                            let args = shlex::split(&escaped)
-                                .unwrap_or_default()
-                                .into_iter()
-                                .map(|arg| arg.replace(&sentinel, "\\;"))
-                                .collect();
-                            commands.push((text[start..end].to_ascii_lowercase(), args));
+                            let name = text[start..end].to_ascii_lowercase();
+                            let args = cmake_args(
+                                raw,
+                                matches!(
+                                    name.as_str(),
+                                    "vcpkg_cmake_configure" | "vcpkg_configure_meson"
+                                ),
+                            );
+                            commands.push((name, args));
                             break;
                         }
                     }
@@ -636,12 +658,13 @@ mod tests {
     fn splits_unescaped_semicolons_in_cmake_options() {
         let (port, _) = parse_vcpkg(
             r#"vcpkg_from_github(REPO test/demo REF v1 SHA512 @SHA@)
-vcpkg_cmake_configure(OPTIONS -DA=ON;-DB=OFF -DC=left\;right)"#,
+vcpkg_cmake_configure(OPTIONS -DA=ON;-DB=OFF -DC=left\;right "-DBACKENDS=cpu;gpu")"#,
         );
         let port = port.unwrap();
         assert_eq!(port.options["cmake.A"].as_str(), Some("ON"));
         assert_eq!(port.options["cmake.B"].as_str(), Some("OFF"));
         assert_eq!(port.options["cmake.C"].as_str(), Some("left;right"));
+        assert_eq!(port.options["cmake.BACKENDS"].as_str(), Some("cpu;gpu"));
     }
 
     #[test]
