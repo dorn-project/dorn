@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version label (e.g. 0.1.0); defaults to Cargo.toml version"
+        description: "Release version label (e.g. 0.1.0); must match Cargo.toml version"
         required: false
         type: string
 
@@ -45,7 +45,16 @@ jobs:
             archive: zip
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout (SHA-256 repo, actions/checkout#1843)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraHeader="Authorization: Basic ${auth}" fetch --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -66,24 +75,28 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $cargoVersion = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           $version = "${{ inputs.version }}"
           if (-not $version -and $env:GITHUB_REF -like "refs/tags/v*") {
             $version = $env:GITHUB_REF.Substring("refs/tags/v".Length)
           }
           if (-not $version) {
-            $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+            $version = $cargoVersion
+          } elseif ($version -ne $cargoVersion) {
+            throw "Requested version '$version' does not match Cargo.toml version '$cargoVersion'"
           }
-          cargo build --release --locked --target ${{ matrix.target }} -p dorn-cli
+          $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PWD "target" }
+          cargo build --release --locked --target-dir $targetDir --target ${{ matrix.target }} -p dorn-cli
           $pkg = "dorn-$version-${{ matrix.target }}"
           $stage = Join-Path (Join-Path $PWD "dist-out") $pkg
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "completions") | Out-Null
-          $bin = "target\${{ matrix.target }}\release\dorn.exe"
+          $bin = Join-Path $targetDir "${{ matrix.target }}\release\dorn.exe"
           Copy-Item $bin (Join-Path $stage "dorn.exe")
           Copy-Item LICENSE-MIT, LICENSE-APACHE, README.md $stage
           foreach ($pair in @(@("bash","dorn.bash"), @("zsh","dorn.zsh"), @("fish","dorn.fish"), @("powershell","dorn.ps1"), @("elvish","dorn.elv"))) {
             & $bin completions $pair[0] | Set-Content -Encoding utf8 (Join-Path $stage (Join-Path "completions" $pair[1]))
           }
-          Compress-Archive -Path $stage -DestinationPath "dist-out\$pkg.zip" -Force
+          python -c "import os, sys, zipfile; root, pkg, out = sys.argv[1], sys.argv[2], sys.argv[3]; base = os.path.join(root, pkg); files = sorted(os.path.join(d, f) for d, _, fs in os.walk(base) for f in fs); zf = zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9); [zf.writestr(zipfile.ZipInfo(os.path.relpath(p, root).replace(os.sep, '/'), date_time=(1980, 1, 1, 0, 0, 0)), open(p, 'rb').read()) for p in files]; zf.close()" (Join-Path $PWD "dist-out") $pkg "dist-out\$pkg.zip"
           Remove-Item -Recurse -Force $stage
           $hash = (Get-FileHash "dist-out\$pkg.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $pkg.zip" | Set-Content -Encoding ascii "dist-out\$pkg.zip.sha256"
@@ -102,8 +115,6 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -135,6 +146,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
             artifacts/dorn-*.tar.gz \
