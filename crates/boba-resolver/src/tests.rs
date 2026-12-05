@@ -335,6 +335,10 @@ fn exact_handles_empty_conflicting_and_unsupported_requests() {
     assert!(matches!(
         ExactSolver {
             abis: &[],
+            variants: &|_, _| vec![BuildVariant {
+                cached_abis: vec![abis[0].clone()],
+                ..from_source(0)
+            }],
             ..solver
         }
         .solve(&req, &registries),

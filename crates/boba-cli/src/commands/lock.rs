@@ -223,11 +223,6 @@ fn optimize(
         .flat_map(|root| root.targets.iter())
         .map(|target| (target.to_string(), target))
         .collect();
-    let env = boba_toolchain::ProbeEnv::from_process();
-    let abis: Vec<AbiProfile> = targets
-        .values()
-        .map(|target| Ok(toolchain(&env, target)?.abi_profile("release", None)?))
-        .collect::<Result<_, Error>>()?;
     let versions = if let Some(paths) = paths {
         let cas = LocalCas::open(&paths.cas)?;
         let _guard = cas.lock(false)?;
@@ -251,7 +246,7 @@ fn optimize(
         }]
     };
     let exact = ExactSolver {
-        abis: &abis,
+        abis: &[],
         variants: &variants,
     };
     let decompose = matches!(options.mode, SolverMode::Auto);
@@ -281,16 +276,18 @@ fn optimize(
             let [root] = request.roots.as_slice() else {
                 return Err("hybrid requires one root".into());
             };
-            let [abi] = abis.as_slice() else {
+            let [target] = root.targets.as_slice() else {
                 return Err("hybrid requires one target".into());
             };
+            let env = boba_toolchain::ProbeEnv::from_process();
+            let abi: AbiProfile = toolchain(&env, target)?.abi_profile("release", None)?;
             let seed = ResolvoSolver.solve(request, registries)?;
             let (lock, _) = crate::joint_search::search(
                 root,
                 registries,
                 seed,
                 &|id| variants(&abi.target, id),
-                abi,
+                &abi,
                 crate::joint_search::Budget {
                     started,
                     seconds: options.seconds,

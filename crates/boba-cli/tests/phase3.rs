@@ -387,6 +387,46 @@ fn exact_lock_does_not_replace_a_buildable_lock_with_a_cycle() {
 }
 
 #[test]
+fn exact_and_auto_lock_default_targets_without_a_toolchain() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (project, registry) = publisher(dir);
+    success(boba(
+        &project,
+        &["publish", "--registry", registry.to_str().unwrap()],
+    ));
+    fs::write(
+        dir.join("boba.toml"),
+        "[package]\nname = 'consumer'\nversion = '1.0.0'\n\
+         [dependencies]\n\"test/lib\" = { version = '*', registry = 'local' }\n\
+         [registries.local]\nurl = 'registry'\n",
+    )
+    .unwrap();
+    for mode in ["exact", "auto"] {
+        let output = success(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .env_clear()
+                .current_dir(dir)
+                .args([
+                    "--cache-dir",
+                    ".boba/cache",
+                    "--offline",
+                    "lock",
+                    "--solver",
+                    mode,
+                ])
+                .output()
+                .unwrap(),
+        );
+        assert!(output.contains("solver: exact ("), "{output}");
+        let lock =
+            boba_lockfile::Lockfile::from_str(&fs::read_to_string(dir.join("boba.lock")).unwrap())
+                .unwrap();
+        assert_eq!(lock.targets.len(), 6);
+    }
+}
+
+#[test]
 fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

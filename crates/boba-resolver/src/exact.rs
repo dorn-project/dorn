@@ -7,6 +7,7 @@ use super::*;
 /// Experimental target-local optimizer for feature-free dependency graphs.
 /// Variant estimates are independent of the other selected versions.
 pub struct ExactSolver<'a> {
+    /// Consumer profiles are needed only for targets with ABI-aware variants.
     pub abis: &'a [AbiProfile],
     pub variants: &'a dyn Fn(&Target, &PackageId) -> Vec<BuildVariant>,
 }
@@ -187,9 +188,7 @@ impl ExactSolver<'_> {
         }
         let mandatory = |dep: &&DependencySpec| !dep.optional;
         let mut abis = self.abis.iter().filter(|abi| &abi.target == target);
-        let abi = abis
-            .next()
-            .ok_or(Error::Request("exact solver requires an ABI per target"))?;
+        let abi = abis.next();
         if abis.next().is_some() {
             return Err(Error::Request("exact solver requires one ABI per target"));
         }
@@ -230,13 +229,20 @@ impl ExactSolver<'_> {
                     continue;
                 }
                 // Only versions affect the graph, so a worse variant cannot improve the solution.
-                let (miss, relaxed, config) = (self.variants)(target, &summary.id)
+                let variants = (self.variants)(target, &summary.id);
+                if abi.is_none() && variants.iter().any(|v| !v.cached_abis.is_empty()) {
+                    return Err(Error::Request("exact solver requires an ABI per target"));
+                }
+                let (miss, relaxed, config) = variants
                     .into_iter()
                     .map(|variant| {
-                        let (miss, relaxed) = match variant.cached_abi(abi) {
-                            Some(hit) => (0, u64::from(hit != abi)),
-                            None => (u64::from(variant.compile_cost), 0),
-                        };
+                        let (miss, relaxed) = abi
+                            .and_then(|abi| {
+                                variant
+                                    .cached_abi(abi)
+                                    .map(|hit| (0, u64::from(hit != abi)))
+                            })
+                            .unwrap_or((u64::from(variant.compile_cost), 0));
                         (miss, relaxed, variant.options)
                     })
                     .min()
