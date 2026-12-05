@@ -45,7 +45,7 @@ vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO owner/demo REF "v${VERSION}" 
 vcpkg_cmake_configure(SOURCE_PATH "${SOURCE_PATH}" OPTIONS -DDEMO_TESTS=OFF)
 vcpkg_cmake_install()
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include")
-vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/demo)
+vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/${PORT})
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")
 "#;
 
@@ -88,7 +88,7 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
             ("ports/demo/six/vcpkg.json", &manifest("6.0.0", 0)),
             (
                 "ports/demo/six/portfile.cmake",
-                &portfile.replace("lib/cmake/demo", "cmake"),
+                &portfile.replace("lib/cmake/${PORT}", "cmake"),
             ),
             (
                 "ports/demo/five/portfile.cmake",

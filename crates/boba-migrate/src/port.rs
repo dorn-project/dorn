@@ -529,7 +529,9 @@ pub(crate) fn vcpkg_port(
                                 .position(|arg| arg == "PACKAGE_NAME")
                                 .and_then(|at| args.get(at + 1))
                                 .map_or(old_name, |name| name.as_str());
-                            args.get(at + 1).is_some_and(|path| searched(path, package))
+                            let expand = |text: &str| text.replace("${PORT}", old_name);
+                            args.get(at + 1)
+                                .is_some_and(|path| searched(&expand(path), &expand(package)))
                         }) => {}
             "vcpkg_install_copyright" if conditions == 0 => {
                 let key = "boba.vcpkg-copyright";
