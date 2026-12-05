@@ -183,7 +183,56 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
         if requirements_indent.is_some() && body_indent.is_none() {
             body_indent = Some(indent);
         }
-        if let Some(value) = assignment(line, "requires") {
+        if let Some(value) = assignment(line, "default_options") {
+            let mut value = value.to_owned();
+            if value.starts_with('{') {
+                while !value.ends_with('}') {
+                    let Some((_, next)) = lines.next_if(|(_, next)| {
+                        let next = next.trim();
+                        next.is_empty() || next.starts_with(['"', '\'', '}'])
+                    }) else {
+                        break;
+                    };
+                    value.push_str(next.trim());
+                }
+            }
+            let entries = if class_body == Some(indent) {
+                value
+                    .strip_prefix('{')
+                    .and_then(|items| items.strip_suffix('}'))
+                    .and_then(|items| {
+                        let items = items.trim().trim_end_matches(',').trim();
+                        if items.is_empty() {
+                            return Some(Vec::new());
+                        }
+                        items
+                            .split(',')
+                            .map(|item| {
+                                let (key, value) = item.trim().rsplit_once(':')?;
+                                let value = value.trim();
+                                if !matches!(value, "True" | "False" | "None")
+                                    && literal(value).is_none()
+                                    && value.parse::<i64>().is_err()
+                                {
+                                    return None;
+                                }
+                                Some((literal(key.trim())?, value))
+                            })
+                            .collect::<Option<Vec<_>>>()
+                    })
+            } else {
+                None
+            };
+            if let Some(entries) = entries {
+                for (option, value) in entries {
+                    import.warn(format!("line {number}: translate Conan option {option}={value} into native build options"));
+                }
+            } else {
+                import.warn(format!(
+                    "line {number}: review dynamic Conan default_options assignment"
+                ));
+            }
+        } else if let Some(value) = assignment(line, "requires") {
             if class_body != Some(indent) {
                 import.warn(format!(
                     "line {number}: review conditional or nested Conan requires assignment"
@@ -289,6 +338,24 @@ mod tests {
         assert_eq!(deps.len(), 1);
         assert_eq!(deps[0].name.to_string(), "fmtlib/fmt");
         assert_eq!(attribute(text, "name"), Some("real"));
+    }
+
+    #[test]
+    fn reports_static_and_dynamic_default_options() {
+        let (_, warnings) = parse("default_options = {\n 'fmt/*:header_only': True,\n}\n");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("translate Conan option") && w.contains("header_only"))
+        );
+        let (_, warnings) = parse("default_options = choose_options()\n");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("review dynamic Conan default_options"))
+        );
+        let (_, warnings) = parse("default_options = {}\n");
+        assert!(warnings.is_empty());
     }
 
     #[test]
