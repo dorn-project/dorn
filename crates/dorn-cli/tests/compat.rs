@@ -948,6 +948,58 @@ int main(void) {
 "#
 );
 
+package!(
+    LIBARCHIVE,
+    "libarchive/libarchive",
+    "3.8.1",
+    "https://codeload.github.com/libarchive/libarchive/tar.gz/refs/tags/v3.8.1",
+    "ad5dfe0d9a5999494c445b9bc3271d84160950bb1790cf892fb132f563d036b6",
+    "cmake",
+    r#""cmake.CMAKE_INSTALL_LIBDIR" = "lib", "cmake.ENABLE_TEST" = "OFF", "cmake.ENABLE_CPIO" = "OFF", "cmake.ENABLE_CAT" = "OFF", "cmake.ENABLE_UNZIP" = "OFF", "cmake.ENABLE_OPENSSL" = "OFF", "cmake.ENABLE_LIBB2" = "OFF", "cmake.ENABLE_LZ4" = "OFF", "cmake.ENABLE_LZMA" = "OFF", "cmake.ENABLE_BZip2" = "OFF", "cmake.ENABLE_LIBXML2" = "OFF", "cmake.ENABLE_EXPAT" = "OFF", "cmake.ENABLE_PCREPOSIX" = "OFF", "cmake.ENABLE_PCRE2POSIX" = "OFF", "cmake.ENABLE_ACL" = "OFF", "cmake.ENABLE_ICONV" = "OFF", "cmake.ZLIB_USE_STATIC_LIBS" = "ON""#,
+    "",
+    &[&ZLIB, &ZSTD]
+);
+
+#[test]
+#[ignore = "downloads pinned upstream sources and needs a native toolchain"]
+fn bsdtar() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    install(root, &LIBARCHIVE);
+    let executable = root
+        .join("prefix/bin")
+        .join(format!("bsdtar{}", std::env::consts::EXE_SUFFIX));
+    let tar = || {
+        let mut command = Command::new(&executable);
+        command.current_dir(root);
+        command
+    };
+    let version = success(tar().arg("--version"));
+    let version = String::from_utf8(version.stdout).unwrap();
+    for (library, release) in [("zlib", &ZLIB), ("libzstd", &ZSTD)] {
+        let expected = format!("{library}/{}", release.version);
+        assert!(
+            version.split_whitespace().any(|part| part == expected),
+            "{version}"
+        );
+    }
+    let payload = b"archived by Dorn-built bsdtar\n";
+    write(&root.join("input.txt"), payload);
+    for (flag, magic) in [
+        ("--gzip", &[0x1f, 0x8b][..]),
+        ("--zstd", &[0x28, 0xb5, 0x2f, 0xfd][..]),
+    ] {
+        success(tar().args([flag, "-cf", "output.tar", "input.txt"]));
+        assert!(
+            fs::read(root.join("output.tar"))
+                .unwrap()
+                .starts_with(magic)
+        );
+        let extracted = success(tar().args(["-xOf", "output.tar"]));
+        assert_eq!(extracted.stdout, payload);
+    }
+}
+
 #[cfg(unix)]
 package!(
     OPENSSL,

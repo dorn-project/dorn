@@ -42,6 +42,7 @@ every build variant.
 | `icu` | ICU 77.1 | Configure/Make via recipe; static libraries and Unicode data | Local Dorn v1 | Pass | Untested | Pass (bundled data, no Python) |
 | `json_records_cli` | JSON records CLI | CMake app; nlohmann/json, SQLite, fmt | Local Dorn v1 | Pass | Untested | Pass |
 | `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Untested | Pass |
+| `bsdtar` | libarchive 3.8.1 | Upstream CMake CLI; gzip via zlib and Zstandard via zstd | Local Dorn v1 | Pass | Untested | Untested |
 | `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Untested | Pass |
 | `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Untested | Pass |
 | `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Untested | Pass |
@@ -51,6 +52,14 @@ published to the temporary registry. Dorn's build command builds dependencies
 of the root manifest, not the root itself, so each test locks the published
 app from a second manifest, builds and installs it with Dorn, and runs the
 installed executable on sample input.
+
+The standalone upstream `bsdtar` test uses libarchive's own build and install
+targets. Dorn resolves libarchive, zlib, and zstd from a temporary
+`dorn.toml`, then builds and installs them. The installed executable reports
+the pinned codec versions and creates and extracts both gzip- and
+Zstandard-compressed archives. The test sets libarchive's
+`CMAKE_INSTALL_LIBDIR=lib`; otherwise upstream's pkg-config install rule
+targets `/pkgconfig` instead of the staging prefix.
 
 The sparse test uses an immutable HTTPS metadata fixture because the CLI
 rejects plaintext HTTP indexes. The foreign tests exercise the adapters'
@@ -62,12 +71,39 @@ zlib 1.3.1's CMake project always generates both static and shared targets.
 The fixture disables versioned SONAME symlinks, as in the existing zlib e2e
 tests, and links the static archive. On Unix, the libpng fixture switches its
 CMake alias helper from symlinks to copies; the package's compiled sources are
-unchanged. Dorn currently rejects symlinks during artifact capture. The
-OpenSSL recipe removes two build-directory symlinks that upstream's
+unchanged. The OpenSSL recipe removes two build-directory symlinks that upstream's
 out-of-tree build creates and does not need after installation. The ICU recipe
 installs copies of its versioned Make configuration aliases. The zstd fixture
 adds a top-level CMake file that delegates to upstream's `build/cmake`.
 In each repacked fixture Dorn verifies the resulting archive's BLAKE3 checksum.
+
+### Symlink boundary
+
+- **Recipe step outputs:** after each successful argv step,
+  `crates/dorn-build/src/recipe.rs:350–355` checks both build and install
+  trees. `check_step_outputs` rejects non-regular entries without following
+  symlinks (`recipe.rs:374–383`). This is the first rejection for the
+  OpenSSL and ICU recipes; OpenSSL's two links are build-only.
+- **Artifact capture:** all backends that finish installation reach
+  `ArtifactManifest::capture` (`crates/dorn-build/src/executor.rs:182–191`).
+  Stock zlib 1.3.1 without the fixture's CMake override installed the chain
+  `libz.so → libz.so.1 → libz.so.1.3.1` into staging, then failed on
+  `libz.so` at `crates/dorn-cache/src/local.rs:316–324`. The CMake backend
+  does not run recipe step validation. Capture stops before any user-prefix
+  materialization, so a build-only or install-only change cannot preserve
+  these links under the current artifact format.
+
+Proposed cache contract: version the manifest and represent symlinks as
+typed entries with a relative target, not as dereferenced CAS blobs. Validate
+at capture and on manifest read that each target resolves within the same
+artifact; reject escaping, dangling, and cyclic links. Materialize only
+declared links in private dependency and user prefixes after their targets
+exist. Do not follow existing links in destination paths, and verify and
+uninstall links using their recorded targets without modifying CAS content.
+File-link chains cover zlib and libpng; ICU additionally needs directory
+aliases and coordinated recipe validation. OpenSSL's build-only links
+require a separate recipe output rule. The fixtures retain their workarounds
+until those boundaries support stock output.
 
 ## Run
 
@@ -88,4 +124,4 @@ synthetic package through the vcpkg filesystem adapter, real fmt through vcpkg
 metadata migration into a local registry, and additional shared-library,
 cross-build, and signed remote **binary cache** cases. The native Git registry
 format crate is on main, but the CLI client is not. This matrix does not yet
-cover a real MSBuild package or standalone upstream applications.
+cover a real MSBuild package.
