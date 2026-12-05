@@ -1,6 +1,8 @@
 import os
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -26,3 +28,29 @@ class SolverBoundsTest(unittest.TestCase):
                 solver_bounds.main()
             self.assertEqual(worker.call_count, 9)
             self.assertTrue(all(call.args[0] == work for call in worker.call_args_list))
+
+    def test_incremental_preserves_arm64_fixture_target(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work = base / "fixtures" / "hubs-4000"
+            model = dict(roots={"demo": ["1.0.0", None]}, packages={"demo": {"1.0.0": {}}})
+            target = "aarch64-linux-gnu"
+            solver_bounds.universe.boba(work, model, target)
+            (work / "universe.json").write_text(json.dumps(model))
+            (work / "costs.json").write_text("{}")
+            lock = f"targets = ['{target}']\n[[package]]\nname = 'demo'\nversion = '1.0.0'\n"
+
+            def trial(_, fixture, dest, model, costs, mode, budget):
+                if dest.name == "hubs-previous":
+                    dest.mkdir(parents=True)
+                    (dest / "events").write_text("fallback []\n0\n{}\n" + lock)
+                else:
+                    edited_targets = tomllib.loads((fixture / "boba.toml").read_text())["package"]["targets"]
+                    previous_targets = tomllib.loads((fixture / "previous.lock").read_text())["targets"]
+                    self.assertEqual(edited_targets, previous_targets)
+                return {"status": "feasible"}
+
+            with patch.object(solver_bounds, "FAMILIES", ("hubs",)), \
+                    patch.object(solver_bounds, "rust_trial", side_effect=trial), patch("builtins.print"):
+                rows = solver_bounds.incremental(base / "joint_bench", work.parent, base / "out")
+            self.assertEqual(len(rows), 12)
