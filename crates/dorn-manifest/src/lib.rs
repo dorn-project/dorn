@@ -285,7 +285,7 @@ impl TryFrom<ManifestData> for Manifest {
                     format!("registry+dorn+{index}")
                         .parse::<SourceId>()
                         .map_err(|error| format!("registry '{alias}' index: {error}"))?;
-                } else {
+                } else if !(registry_git.contains_key(&alias) && index.contains("://")) {
                     SourceId::path(&index)
                         .map_err(|error| format!("registry '{alias}' index: {error}"))?;
                 }
@@ -670,6 +670,18 @@ extra = { version = "2", registry = "ports" }
         };
         assert_eq!(keys(""), DORN_PROJECT_REGISTRY_KEYS);
         assert_eq!(keys(", trusted-keys = ['k']"), ["k"]);
+    }
+
+    #[test]
+    fn git_registry_accepts_ssh_mirrors() {
+        let manifest = Manifest::from_str(&format!(
+            "{MINIMAL}[registries]\ndefault = {{protocol = 'git', index = 'ssh://git@mirror.example/registry.git'}}\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            manifest.registry_indexes["default"],
+            "ssh://git@mirror.example/registry.git"
+        );
     }
 
     #[test]
