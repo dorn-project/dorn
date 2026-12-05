@@ -41,6 +41,26 @@ pub(crate) fn convert(
     };
     let mut files = Vec::new();
     let mut entries = Vec::new();
+    let mut archives = Vec::new();
+    let mut skipped = None;
+    for release in port.versions {
+        let url = https(&release.url)?;
+        if let Some(ext) = archive_extension(release.filename.as_deref().unwrap_or(url.path())) {
+            archives.push((release, url, ext));
+        } else {
+            let reason = format!(
+                "{}: unsupported source archive format (expected .zip, .tar.gz, or .tgz): {url}",
+                release.version
+            );
+            import.warn(format!("skipped release {reason}"));
+            skipped = Some(reason);
+        }
+    }
+    let Some((latest, _, _)) = archives.last() else {
+        return Err(Error::UnsupportedRecipe(
+            skipped.unwrap_or_else(|| "no convertible source versions".into()),
+        ));
+    };
     let draft = |file: &str| {
         if batch {
             format!("drafts/{}/{file}", port.name)
@@ -50,38 +70,25 @@ pub(crate) fn convert(
     };
     if port.backend.is_none() {
         import.warn("TODO: describe native library/executable sources, compile settings and install rules in recipe.toml");
-        let release = port
-            .versions
-            .last()
-            .ok_or_else(|| Error::UnsupportedRecipe("no convertible source versions".into()))?;
         let recipe = table([
             ("recipe", Value::Integer(1)),
             (
                 "package",
                 Value::Table(table([
                     ("name", string(&port.name)),
-                    ("version", string(&release.version)),
+                    ("version", string(&latest.version)),
                 ])),
             ),
             (
                 "source",
-                Value::Table(table([("url", string(&release.url))])),
+                Value::Table(table([("url", string(&latest.url))])),
             ),
         ]);
         files.push((draft("recipe.toml"), Output::Text(format!(
             "# TODO: add the BLAKE3 checksum, [[library]]/[[executable]] and [[install]] rules; embed this recipe in the archive.\n{recipe}"
         ))));
     }
-    for release in port.versions {
-        let url = https(&release.url)?;
-        let ext = archive_extension(release.filename.as_deref().unwrap_or(url.path())).ok_or_else(
-            || {
-                Error::UnsupportedRecipe(format!(
-                    "{}: unsupported source archive format (expected .zip, .tar.gz, or .tgz)",
-                    release.version
-                ))
-            },
-        )?;
+    for (release, url, ext) in archives {
         import.warn(format!(
             "Review {} source: {}",
             release.version,
@@ -144,11 +151,6 @@ pub(crate) fn convert(
             }
         }
         entries.push(Value::Table(entry));
-    }
-    if entries.is_empty() {
-        return Err(Error::UnsupportedRecipe(
-            "no convertible source versions".into(),
-        ));
     }
     let index = table([("version", Value::Array(entries))]).to_string();
     if fetch && port.backend.is_some() {
@@ -425,6 +427,15 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                             },
                         })
                 {
+                    if command == "vcpkg_download_distfile"
+                        && archive_extension(release.filename.as_deref().unwrap_or_else(|| {
+                            release.url.split(['?', '#']).next().unwrap_or(&release.url)
+                        }))
+                        .is_none()
+                    {
+                        import.warn(format!("skipped unsupported distfile: {}", release.url));
+                        continue;
+                    }
                     let slot = if command == "vcpkg_from_github" {
                         &mut upstream
                     } else {
@@ -776,6 +787,41 @@ vcpkg_cmake_configure(OPTIONS -DA=ON;-DB=OFF -DC=left\;right "-DBACKENDS=cpu;gpu
         write_urls("[]");
         let error = crate::run(Ecosystem::Conan, &recipe, &out, None, None, false).unwrap_err();
         assert!(error.to_string().contains("empty Conan source URL list"));
+    }
+
+    #[test]
+    fn license_distfile_does_not_hide_source_archive() {
+        let (port, warnings) = parse_vcpkg(
+            "vcpkg_download_distfile(LICENSE URLS https://example.com/LICENSE SHA512 @SHA@)\nvcpkg_download_distfile(SOURCE URLS https://example.com/source.zip SHA512 @SHA@)",
+        );
+        assert!(port.unwrap().versions[0].url.ends_with("/source.zip"));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("skipped") && w.contains("LICENSE"))
+        );
+    }
+
+    #[test]
+    fn mixed_conan_archives_import_the_supported_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("conanfile.py");
+        fs::write(&input, "class Demo(ConanFile):\n    name = 'demo'\n").unwrap();
+        fs::write(input.with_file_name("conandata.yml"), format!(
+            "sources:\n  '1.0.0':\n    url: https://example.com/valid.zip\n    sha256: '{0}'\n  '2.0.0':\n    url: https://example.com/unsupported.tar.xz\n    sha256: '{0}'\n",
+            "0".repeat(64)
+        )).unwrap();
+        let out = dir.path().join("out");
+        crate::run(Ecosystem::Conan, &input, &out, None, None, false).unwrap();
+        let index = fs::read_to_string(out.join("index-draft.toml")).unwrap();
+        assert!(index.contains("valid.zip") && !index.contains("unsupported.tar.xz"));
+        let recipe = fs::read_to_string(out.join("recipe.toml")).unwrap();
+        assert!(recipe.contains("1.0.0"));
+        assert!(
+            fs::read_to_string(out.join("MIGRATION.md"))
+                .unwrap()
+                .contains("unsupported source archive format")
+        );
     }
 
     #[test]

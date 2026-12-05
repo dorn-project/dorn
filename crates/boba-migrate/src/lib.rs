@@ -135,7 +135,7 @@ pub fn run(
         for path in paths {
             match port::convert(&mut import, &path, fetch, batch) {
                 Ok(converted) => files.extend(converted),
-                Err(Error::UnsupportedRecipe(reason)) if batch => {
+                Err(reason) if batch => {
                     let relative = path
                         .parent()
                         .and_then(|p| p.strip_prefix(input).ok())
@@ -309,7 +309,25 @@ mod tests {
             "message(FATAL_ERROR unsupported)",
         )
         .unwrap();
+        let dated = ports.join("dated");
+        fs::create_dir(&dated).unwrap();
+        fs::write(
+            dated.join("vcpkg.json"),
+            r#"{"name":"dated","version-date":"2026-01-01"}"#,
+        )
+        .unwrap();
+        fs::copy(
+            ports.join("base/portfile.cmake"),
+            dated.join("portfile.cmake"),
+        )
+        .unwrap();
         run(Ecosystem::Vcpkg, &ports, &out, None, None, false).unwrap();
+        assert!(
+            fs::read_to_string(out.join("MIGRATION.md"))
+                .unwrap()
+                .contains("unconverted recipe dated")
+        );
+        assert!(!out.join("drafts/vcpkg/dated").exists());
         assert!(
             fs::read_to_string(out.join("MIGRATION.md"))
                 .unwrap()
