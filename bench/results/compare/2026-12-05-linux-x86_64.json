@@ -1781,5 +1781,155 @@
         ]
       }
     ]
+  },
+  "build-large": {
+    "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.35",
+    "python": "3.12.16",
+    "pins": {
+      "tools": {
+        "conan": "2.17.1",
+        "python": "3.12.16",
+        "blake3": "1.0.8",
+        "clingo": "5.7.1",
+        "ortools": "9.12.4544",
+        "python_sat": "1.8.dev24",
+        "exact": "2.2.1",
+        "z3_solver": "4.15.4.0",
+        "resolvo": "0.12.2"
+      },
+      "vcpkg": {
+        "tag": "2025.04.09",
+        "commit": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+        "tool": "2025-04-07-b8b513ba8778c918cff49c3e837aae5999d5d2aa"
+      },
+      "spack": {
+        "tag": "v0.23.1",
+        "commit": "2bfcc69fa870d3c6919be87593f22647981b648a"
+      },
+      "conan_center_index": {
+        "commit": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
+      },
+      "baseline": {
+        "dorn_commit": "2a27764074109e8ae296362e3e4b9eb6c9203f1e8ae6cd638df226238ffff1ce",
+        "seed": 20261204
+      },
+      "libraries": {
+        "zlib": {
+          "version": "1.3.1",
+          "url": "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
+          "sha256": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+        },
+        "fmt": {
+          "version": "11.0.2",
+          "url": "https://github.com/fmtlib/fmt/releases/download/11.0.2/fmt-11.0.2.zip",
+          "sha256": "40fc58bebcf38c759e11a7bd8fdc163507d2423ef5058bba7f26280c5b9c5465"
+        },
+        "lz4": {
+          "version": "1.10.0",
+          "url": "https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz",
+          "sha256": "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b"
+        }
+      }
+    },
+    "actual_tools": {
+      "cpus": 8,
+      "dorn": "dorn 0.1.0",
+      "conan": "Conan version 2.17.1",
+      "vcpkg": "vcpkg package management program version 2025-04-07-b8b513ba8778c918cff49c3e837aae5999d5d2aa",
+      "spack": "0.23.1 (2bfcc69fa870d3c6919be87593f22647981b648a)",
+      "cmake": "cmake version 4.5.1",
+      "ninja": "1.13.2.git.kitware.jobserver-pipe-1",
+      "cc": "cc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "c++": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "vcpkg_checkout": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+      "spack_checkout": "2bfcc69fa870d3c6919be87593f22647981b648a",
+      "cci_checkout": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
+    },
+    "repeat": 1,
+    "jobs": 8,
+    "entries": [
+      {
+        "tool": "dorn",
+        "packages": 20,
+        "samples": [
+          {
+            "cold_seconds": 78.39936162200047,
+            "cold_rss_bytes": 416763904,
+            "reuse_seconds": 0.06821441600004619,
+            "install_seconds": 0.1529987389994858,
+            "builds_executed": 20,
+            "storage_bytes": 268076165,
+            "prefix_bytes": 30058218,
+            "per_package_seconds": {
+              "zlib": 0.435,
+              "fmt": 3.447,
+              "spdlog": 4.878,
+              "lz4": 1.346,
+              "zstd": 6.97,
+              "expat": 3.056,
+              "libpng": 1.538,
+              "freetype": 3.077,
+              "brotli": 4.079,
+              "nlohmann-json": 0.671,
+              "yaml-cpp": 2.974,
+              "pugixml": 3.624,
+              "pcre2": 5.815,
+              "libuv": 1.828,
+              "sqlite3": 14.767,
+              "abseil": 10.136,
+              "libjpeg-turbo": 4.844,
+              "cjson": 1.99,
+              "snappy": 2.859,
+              "libogg": 1.775
+            }
+          }
+        ]
+      },
+      {
+        "tool": "conan",
+        "packages": 20,
+        "samples": [
+          {
+            "cold_seconds": 133.58132036999996,
+            "cold_rss_bytes": 423038976,
+            "reuse_seconds": 0.4680281829996602,
+            "install_seconds": 0.5564878830000453,
+            "builds_executed": 23,
+            "storage_bytes": 328175699,
+            "prefix_bytes": 28108145
+          }
+        ]
+      },
+      {
+        "tool": "vcpkg",
+        "packages": 20,
+        "samples": [
+          {
+            "cold_seconds": 141.03714578900053,
+            "cold_rss_bytes": 448278528,
+            "reuse_seconds": 2.76980616200035,
+            "install_seconds": null,
+            "builds_executed": 23,
+            "storage_bytes": 80712551,
+            "prefix_bytes": 140291330
+          }
+        ]
+      },
+      {
+        "tool": "spack",
+        "packages": 20,
+        "samples": [
+          {
+            "cold_seconds": 309.3462370699999,
+            "cold_rss_bytes": 967417856,
+            "reuse_seconds": 4.3484043290000045,
+            "install_seconds": 8.827167062000626,
+            "builds_executed": 30,
+            "storage_bytes": 361776524,
+            "prefix_bytes": 71347275
+          }
+        ]
+      }
+    ]
   }
 }
