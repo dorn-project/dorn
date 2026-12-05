@@ -36,7 +36,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **K1** Local cache | cache | F1 | Any | Capture staging artifacts in CAS and publish canonical manifests in a no-clobber index. |
 | [x] **P2** Greedy planner | planner | F1 | Any | Project the target graph and select cache hits or source builds in dependency order. |
 | [x] **B1** CMake | build | F1 | Any | Configure, build and stage with per-phase logs; shared zlib fixtures verified on Windows x64 and macOS arm64. |
-| [x] **B2** Meson | build | F1 | Any | Staged setup, compile, and install; pinned inih consumer fixture. Native macOS and Windows validation pending. |
+| [x] **B2** Meson | build | F1 | Any | Staged setup, compile, and install; pinned inih consumer verified natively on macOS arm64. macOS x86-64 and Windows validation pending. |
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
 | [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v1 parsing and target tests plus the pinned LZ4 source fixture. |
@@ -70,9 +70,9 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **G6** vcpkg adapter | registry, migrate | G4 | Any | Static project and port migration available; imperative ports still need native review and overlays. |
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
-| [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; Linux libogg consumer verified, macOS unverified. |
+| [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; libogg consumer verified on Linux and macOS arm64. macOS x86-64 unverified. |
 | [ ] **B6** MSBuild | build | B4, T4 | Windows | Deferred: project builds have no standard install target. Define explicit artifact/header staging and verify x64 and ARM64 configurations. |
-| [ ] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap isolates filesystem and network; macOS and Windows lack a sandbox and require `--allow-unsandboxed`. |
+| [x] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap and macOS sandbox-exec isolate filesystem and network. Native macOS arm64 compile and isolation verified; macOS x86-64 unverified and Linux not rechecked for this change. Windows remains opt-in via `--allow-unsandboxed` and was not rechecked. |
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |
 | [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |

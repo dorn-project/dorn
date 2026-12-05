@@ -288,10 +288,13 @@ declared step variables. On Linux Boba uses bubblewrap when found on PATH: it is
 network, mounts the source, dependencies, and system toolchain read-only, and gives steps
 writable `BOBA_BUILD_DIR` and `BOBA_INSTALL_DIR`. Temporary files go in the build directory.
 Custom tools and SDKs outside the mounted system roots are not generally available; selected
-compiler, linker, and archiver executables are mounted individually. Step outputs must be
-regular files or directories. Without bubblewrap, or on macOS and Windows, steps require
-`--allow-unsandboxed` and print a warning. If bubblewrap fails, Boba fails the step instead
-of retrying outside the sandbox. This policy covers recipe steps, not upstream build scripts
+compiler, linker, and archiver executables are mounted individually. On macOS Boba uses
+`/usr/bin/sandbox-exec` with a deny-by-default profile: no network, read-only source,
+dependency and toolchain files, and writable build and install directories. Temporary files
+go in the build directory. Step outputs must be regular files or directories. Without a
+platform sandbox (including on Windows), steps require `--allow-unsandboxed` and print a
+warning. If a sandbox fails, Boba fails the step instead of retrying outside the sandbox.
+This policy covers recipe steps, not upstream build scripts
 or cache hits; `--offline` only restricts registry and remote cache requests. Cache metadata
 marks a recipe with declared steps non-hermetic even if none apply to the selected target.
 The embedded recipe's source URL and checksum
