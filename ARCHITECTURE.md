@@ -254,8 +254,11 @@ dependency-key-sensitive cache hits remain outside the exact model.
 `boba lock --solver pubgrub|exact|hybrid|auto` defaults to PubGrub. Existing
 `--prefer-cached` still determines the PubGrub baseline and fallback lock.
 Opt-in solvers use local cached-version hints and the default build config;
-when hints exist JointPlanner checks the candidate against the baseline using
-real build keys. The hints alone do not prove cache availability for a target.
+when hints exist JointPlanner checks changed target plans against the baseline
+using real build keys. It rejects increases in plan cost, not ties. The exact
+hint-only objective does not need a toolchain; changed plans that need cache
+validation still use the target toolchain. The hints alone do not prove cache
+availability for a target.
 Hybrid starts with Resolvo and uses fixed-boundary, cost-guided neighborhoods.
 It supports one root, one target, and an unconditional feature-free fixed
 package set. Exact can handle independent target graphs but not feature selection.

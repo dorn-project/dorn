@@ -9,7 +9,7 @@ use std::{
 };
 
 use boba_abi::AbiProfile;
-use boba_cache::LocalBinaryCache;
+use boba_cache::{BinaryCache, LocalBinaryCache};
 use boba_cas::LocalCas;
 use boba_core::{PackageId, RegistryProtocol, SourceId, Target};
 use boba_lockfile::Lockfile;
@@ -312,16 +312,65 @@ fn optimize(
             cas: &cas,
         };
         for target in targets.into_values() {
-            let candidates = [&lock, fallback]
-                .into_iter()
-                .map(|candidate| plan_request(candidate, registries, target))
-                .collect::<Result<Vec<_>, _>>()?;
-            if JointPlanner.choose(candidates, &cache, &UnitCompileCost)? == Some(fallback) {
-                return Err(format!("{mode} candidate did not beat the baseline in cache-aware planning for {target}").into());
+            if same_target_plan(&lock, fallback, target)? {
+                continue;
+            }
+            if increases_plan_cost(
+                &plan_request(&lock, registries, target)?,
+                &plan_request(fallback, registries, target)?,
+                &cache,
+            )? {
+                return Err(format!(
+                    "{mode} candidate increased cache-aware plan cost for {target}"
+                )
+                .into());
             }
         }
     }
     Ok((lock, mode, reason))
+}
+
+fn same_target_plan(
+    candidate: &Lockfile,
+    baseline: &Lockfile,
+    target: &Target,
+) -> Result<bool, boba_lockfile::Error> {
+    let candidate_graph = candidate.graph_for(target)?;
+    let baseline_graph = baseline.graph_for(target)?;
+    let is_root =
+        |lock: &Lockfile, source: &SourceId| lock.roots.iter().any(|root| root.source == *source);
+    let active_features = |package: &boba_lockfile::LockedPackage| {
+        package
+            .features
+            .iter()
+            .filter(|(_, targets)| targets.contains(target))
+            .map(|(feature, _)| feature.clone())
+            .collect::<Vec<_>>()
+    };
+    Ok(candidate_graph.edges == baseline_graph.edges
+        && candidate_graph.packages.len() == baseline_graph.packages.len()
+        && candidate_graph
+            .packages
+            .iter()
+            .zip(baseline_graph.packages)
+            .all(|(a, b)| {
+                a.name == b.name
+                    && a.version == b.version
+                    && a.source == b.source
+                    && a.checksum == b.checksum
+                    && is_root(candidate, &a.source) == is_root(baseline, &b.source)
+                    && active_features(a) == active_features(b)
+            }))
+}
+
+fn increases_plan_cost(
+    candidate: &PlanRequest<'_>,
+    baseline: &PlanRequest<'_>,
+    cache: &dyn BinaryCache,
+) -> Result<bool, boba_planner::Error> {
+    let candidate = JointPlanner.cost(candidate, cache, &UnitCompileCost)?;
+    let baseline = JointPlanner.cost(baseline, cache, &UnitCompileCost)?;
+    Ok(candidate.objective() > baseline.objective())
 }
 
 fn prefer_cached_lock(
@@ -682,6 +731,72 @@ fn registries(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_target_does_not_veto_a_cache_hit_on_another_target() {
+        use boba_abi::{CRuntime, CompilerFamily, CompilerId, CxxStdlib};
+        use boba_cache::ArtifactManifest;
+        use boba_core::{Digest, Version};
+        use boba_planner::Planner;
+
+        let first: Target = "aarch64-linux-gnu".parse().unwrap();
+        let second: Target = "x86_64-linux-gnu".parse().unwrap();
+        let root = SourceId::path(".").unwrap();
+        let registry = SourceId::default_registry();
+        let checksum = Digest::of(b"archive");
+        let project = |release| {
+            Lockfile::from_str(&format!(
+                "version = 3\ntargets = ['{first}', '{second}']\n\
+                 [[roots]]\nsource = '{root}'\ntargets = ['{first}', '{second}']\n\
+                 [[package]]\nname = 'consumer'\nversion = '1.0.0'\nsource = '{root}'\n\
+                 [[package.dependency]]\nname = 'a'\nversion = '{release}.0.0'\nsource = '{registry}'\ncfg = 'cfg(target_arch = \"x86_64\")'\n\
+                 [[package]]\nname = 'a'\nversion = '{release}.0.0'\nsource = '{registry}'\nchecksum = '{checksum}'\n"
+            ))
+            .unwrap()
+        };
+        let baseline = project(1);
+        let improved = project(2);
+        assert!(same_target_plan(&improved, &baseline, &first).unwrap());
+        assert!(!same_target_plan(&improved, &baseline, &second).unwrap());
+        let plan = |target: &Target, lock| PlanRequest {
+            lock,
+            target: target.clone(),
+            abi: AbiProfile {
+                target: target.clone(),
+                compiler: CompilerId {
+                    family: CompilerFamily::Gcc,
+                    version: Version::new(11, 0, 0),
+                },
+                cxx_stdlib: CxxStdlib::Libstdcxx,
+                c_runtime: CRuntime::Glibc {
+                    min: Version::new(2, 35, 0),
+                },
+                cxx_standard: None,
+                build_profile: "release".into(),
+                flags: BTreeMap::new(),
+            },
+            configs: BTreeMap::new(),
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let cas = LocalCas::open(tmp.path().join("cas")).unwrap();
+        let _guard = cas.lock(false).unwrap();
+        let cache = LocalBinaryCache {
+            root: tmp.path().join("cache"),
+            cas: &cas,
+        };
+        let build = GreedyPlanner
+            .plan(&plan(&second, &improved), &cache, &UnitCompileCost)
+            .unwrap();
+        cache
+            .store(&build.units[0].key, &ArtifactManifest::default())
+            .unwrap();
+        let increases = |target, candidate, baseline| {
+            increases_plan_cost(&plan(target, candidate), &plan(target, baseline), &cache).unwrap()
+        };
+        assert!(!increases(&second, &improved, &baseline));
+        assert!(increases(&second, &baseline, &improved));
+        assert!(!increases(&first, &improved, &baseline));
+    }
 
     #[test]
     fn auto_accounts_for_component_size_not_just_total_variables() {

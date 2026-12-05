@@ -68,6 +68,12 @@ pub struct Cost {
     pub keys: Vec<BuildKey>,
 }
 
+impl Cost {
+    pub fn objective(&self) -> (usize, u64, usize) {
+        (self.cache_misses, self.compile_cost, self.abi_relaxations)
+    }
+}
+
 pub trait CostModel {
     fn compile_cost(&self, unit: &PlannedUnit) -> u64;
 }
@@ -86,6 +92,31 @@ pub struct GreedyPlanner;
 pub struct JointPlanner;
 
 impl JointPlanner {
+    pub fn cost(
+        &self,
+        request: &PlanRequest<'_>,
+        cache: &dyn BinaryCache,
+        model: &dyn CostModel,
+    ) -> Result<Cost, Error> {
+        let plan = GreedyPlanner.plan(request, cache, model)?;
+        let mut cost = Cost::default();
+        for unit in &plan.units {
+            match unit.action {
+                Action::BuildFromSource { .. } => {
+                    cost.cache_misses += 1;
+                    cost.compile_cost = cost.compile_cost.saturating_add(model.compile_cost(unit));
+                }
+                Action::FetchBinary { key } if key != BuildKey::compute(&unit.key_input) => {
+                    cost.abi_relaxations += 1;
+                }
+                Action::FetchBinary { .. } => {}
+            }
+            cost.keys.push(unit.key);
+        }
+        cost.keys.sort_unstable();
+        Ok(cost)
+    }
+
     pub fn choose<'a>(
         &self,
         candidates: impl IntoIterator<Item = PlanRequest<'a>>,
@@ -94,23 +125,7 @@ impl JointPlanner {
     ) -> Result<Option<&'a Lockfile>, Error> {
         let mut best = None;
         for request in candidates {
-            let plan = GreedyPlanner.plan(&request, cache, model)?;
-            let mut cost = Cost::default();
-            for unit in &plan.units {
-                match unit.action {
-                    Action::BuildFromSource { .. } => {
-                        cost.cache_misses += 1;
-                        cost.compile_cost =
-                            cost.compile_cost.saturating_add(model.compile_cost(unit));
-                    }
-                    Action::FetchBinary { key } if key != BuildKey::compute(&unit.key_input) => {
-                        cost.abi_relaxations += 1;
-                    }
-                    Action::FetchBinary { .. } => {}
-                }
-                cost.keys.push(unit.key);
-            }
-            cost.keys.sort_unstable();
+            let cost = self.cost(&request, cache, model)?;
             let rank = (cost, request.lock.to_string()?);
             if best.as_ref().is_none_or(|(current, _)| rank < *current) {
                 best = Some((rank, request.lock));
