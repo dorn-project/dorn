@@ -221,11 +221,10 @@ impl DependencyProvider for Provider<'_> {
                     return Some(version.clone());
                 }
             }
-            let locked = self.locked.get(key).filter(|version| allowed(version));
+            if let Some(locked) = self.locked.get(key).filter(|version| allowed(version)) {
+                return Some(locked.clone());
+            }
             if let Some(reused) = self.reused.get(key) {
-                if let Some(locked) = locked.filter(|version| reused.contains(*version)) {
-                    return Some(locked.clone());
-                }
                 let found = match self.req.policy {
                     VersionPolicy::Minimal => reused.iter().find(|version| allowed(version)),
                     _ => reused.iter().rev().find(|version| allowed(version)),
@@ -233,9 +232,6 @@ impl DependencyProvider for Provider<'_> {
                 if let Some(version) = found {
                     return Some(version.clone());
                 }
-            }
-            if let Some(locked) = locked {
-                return Some(locked.clone());
             }
             match self.req.policy {
                 VersionPolicy::Minimal => versions

@@ -393,7 +393,7 @@ fn adaptive_lock_prefers_a_cached_compatible_version() {
 }
 
 #[test]
-fn exact_lock_does_not_replace_a_buildable_lock_with_a_cycle() {
+fn relock_does_not_replace_a_buildable_lock_with_a_cycle() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let target = boba_core::Target::host();
@@ -435,10 +435,7 @@ fn exact_lock_does_not_replace_a_buildable_lock_with_a_cycle() {
         .unwrap();
     }
     let output = success(boba(dir, &["--offline", "lock"]));
-    assert!(
-        output.contains("locked target graph contains a dependency cycle"),
-        "{output}"
-    );
+    assert!(output.contains("pubgrub fallback"), "{output}");
     assert_eq!(fs::read(lock_path).unwrap(), baseline);
 }
 
@@ -458,7 +455,10 @@ fn lock_resolves_default_targets_without_a_toolchain() {
          [registries.local]\nurl = 'registry'\n",
     )
     .unwrap();
-    for _ in 0..2 {
+    for run in 0..2 {
+        if run > 0 {
+            fs::remove_file(dir.join("boba.lock")).unwrap();
+        }
         let output = success(
             Command::new(env!("CARGO_BIN_EXE_boba"))
                 .env_clear()
@@ -504,7 +504,7 @@ fn lock_resolves_without_a_target_toolchain() {
 }
 
 #[test]
-fn exact_does_not_replace_a_locked_release_with_an_unsupported_backend() {
+fn relock_does_not_replace_a_locked_release_with_an_unsupported_backend() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let (_, registry) = publisher(dir);
@@ -524,11 +524,93 @@ fn exact_does_not_replace_a_locked_release_with_an_unsupported_backend() {
     let baseline = fs::read(&lock).unwrap();
     fs::write(&index, first + &release("2.0.0", "msbuild")).unwrap();
     let output = success(boba(dir, &["--offline", "lock"]));
-    assert!(
-        output.contains("pubgrub fallback") && output.contains("msbuild"),
-        "{output}"
-    );
+    assert!(output.contains("pubgrub fallback"), "{output}");
     assert_eq!(fs::read(lock).unwrap(), baseline);
+}
+
+fn publish_release(root: &Path, name: &str, version: &str) {
+    let project = root.join("project");
+    let manifest = project.join("boba.toml");
+    fs::write(
+        &manifest,
+        format!("[package]\nname = '{name}'\nversion = '{version}'\n"),
+    )
+    .unwrap();
+    success(boba(&project, &["publish", "--registry", "../registry"]));
+}
+
+#[test]
+fn relock_preserves_compatible_releases_after_publication() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    publisher(dir);
+    fs::write(
+        dir.join("boba.toml"),
+        "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['x86_64-linux-gnu']\n\
+         [dependencies]\na = { version = '^1', registry = 'local' }\n\
+         [registries.local]\nurl = 'registry'\n",
+    )
+    .unwrap();
+    publish_release(dir, "a", "1.0.0");
+    success(boba(dir, &["--offline", "lock"]));
+    let lock = dir.join("boba.lock");
+    let previous = fs::read(&lock).unwrap();
+    publish_release(dir, "a", "1.1.0");
+    success(boba(dir, &["--offline", "lock", "--locked"]));
+    assert_eq!(fs::read(&lock).unwrap(), previous);
+    success(boba(dir, &["--offline", "lock"]));
+    assert_eq!(fs::read(lock).unwrap(), previous);
+}
+
+#[test]
+fn relock_changes_only_the_selection_invalidated_by_the_manifest() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    publisher(dir);
+    let manifest = dir.join("boba.toml");
+    let input = "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['x86_64-linux-gnu']\n\
+                 [dependencies]\na = { version = '^1', registry = 'local' }\n\
+                 b = { version = '^1', registry = 'local' }\n\
+                 [registries.local]\nurl = 'registry'\n";
+    fs::write(&manifest, input).unwrap();
+    publish_release(dir, "a", "1.0.0");
+    publish_release(dir, "b", "1.0.0");
+    success(boba(dir, &["--offline", "lock"]));
+    let lock = dir.join("boba.lock");
+    let previous = fs::read_to_string(&lock).unwrap();
+    publish_release(dir, "a", "2.0.0");
+    publish_release(dir, "b", "1.1.0");
+    fs::write(
+        &manifest,
+        input.replace("a = { version = '^1'", "a = { version = '^2'"),
+    )
+    .unwrap();
+    assert!(
+        !boba(dir, &["--offline", "lock", "--locked"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(&lock).unwrap(), previous);
+    success(boba(dir, &["--offline", "lock"]));
+    let updated = boba_lockfile::Lockfile::from_str(&fs::read_to_string(lock).unwrap()).unwrap();
+    let previous = boba_lockfile::Lockfile::from_str(&previous).unwrap();
+    let selected = |name: &str| {
+        updated
+            .packages
+            .iter()
+            .find(|p| p.name.to_string() == name)
+            .unwrap()
+    };
+    assert_eq!(selected("a").version.to_string(), "2.0.0");
+    assert_eq!(
+        selected("b"),
+        previous
+            .packages
+            .iter()
+            .find(|p| p.name.to_string() == "b")
+            .unwrap()
+    );
+    success(boba(dir, &["--offline", "lock", "--locked"]));
 }
 
 #[test]
@@ -630,6 +712,7 @@ fn lock_ignores_out_of_range_releases() {
         fs::write(registry.join("index/a.toml"), index).unwrap();
         let output = success(boba(dir, &["--offline", "lock"]));
         assert!(output.contains("solver: exact (auto:"), "{output}");
+        fs::remove_file(dir.join("boba.lock")).unwrap();
     }
 }
 
@@ -688,9 +771,13 @@ fn offline_lock_is_deterministic_and_fallback_is_explicit() {
     let output = success(boba(dir, &["--offline", "lock"]));
     assert!(output.contains("solver: pubgrub fallback"), "{output}");
     assert!(
-        output.contains("exact resolution with features"),
+        output.contains("preserving prior lock selections"),
         "{output}"
     );
+    let lock =
+        boba_lockfile::Lockfile::from_str(&fs::read_to_string(dir.join("boba.lock")).unwrap())
+            .unwrap();
+    assert!(lock.packages.iter().any(|p| p.features.contains_key("f")));
 }
 
 #[test]

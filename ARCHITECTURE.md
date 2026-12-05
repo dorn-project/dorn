@@ -271,7 +271,9 @@ and lock assembly check active target dependencies and version ranges;
 the CLI checks the selected build backends and target build order before
 accepting the seed. PubGrub supplies the fallback when no usable seed exists,
 including feature selection, multi-target or multi-root resolution, or a
-prior lock whose version preferences must be preserved. A single-target
+prior lock. When there is a prior lock, PubGrub re-resolves with its
+target-specific selections preferred over newer releases; the cost optimizer
+does not replace them. A single-target
 conditional dependency can use the seed because both resolvers evaluate
 its condition against that target. When Resolvo cannot seed the solve, the
 PubGrub baseline can use cache preferences for the selected target.

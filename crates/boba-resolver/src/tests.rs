@@ -1086,6 +1086,19 @@ fn merges_target_forks_and_preserves_declared_cfg() {
             .unwrap(),
         text
     );
+
+    req.policy = VersionPolicy::PreferLocked;
+    req.locked = Some(lock);
+    req.roots[0]
+        .dependencies
+        .retain(|dep| dep.name.to_string() != "win-extra");
+    let updated = PubGrubSolver.solve(&req, &registries).unwrap();
+    let windows = "x86_64-windows-msvc".parse().unwrap();
+    assert_eq!(
+        graph_version(&updated, &windows, "common"),
+        Some(version("1.0.0"))
+    );
+    assert!(graph_version(&updated, &windows, "win-extra").is_none());
 }
 
 #[test]

@@ -110,19 +110,24 @@ pub(crate) fn run(
     if profile {
         eprintln!("baseline {:.6}s", phase.elapsed().as_secs_f64());
     }
-    let updated = optimize_or_fallback(
-        manifest_path,
-        paths,
-        offline,
-        request,
-        Fallback {
-            lock,
-            resolvo: has_seed,
-        },
-        verbose,
-        started,
-    )
-    .to_string()?;
+    let lock = if request.locked.is_some() {
+        println!("solver: pubgrub fallback (preserving prior lock selections)");
+        lock
+    } else {
+        optimize_or_fallback(
+            manifest_path,
+            paths,
+            offline,
+            request,
+            Fallback {
+                lock,
+                resolvo: has_seed,
+            },
+            verbose,
+            started,
+        )
+    };
+    let updated = lock.to_string()?;
     if previous.as_deref() == Some(&updated) {
         return Ok(());
     }
@@ -291,7 +296,7 @@ fn optimize(
                 );
             }
         }
-        if lock != fallback || (!baseline.resolvo && request.locked.is_none()) {
+        if lock != fallback || !baseline.resolvo {
             let prior: BTreeSet<_> = fallback
                 .packages
                 .iter()
@@ -299,8 +304,7 @@ fn optimize(
                 .collect();
             for p in &lock.packages {
                 if lock.roots.iter().any(|root| root.source == p.source)
-                    || ((baseline.resolvo || request.locked.is_some())
-                        && prior.contains(&(&p.source, &p.name, &p.version)))
+                    || (baseline.resolvo && prior.contains(&(&p.source, &p.name, &p.version)))
                 {
                     continue;
                 }
