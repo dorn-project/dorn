@@ -7,7 +7,7 @@ use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     rc::Rc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256, Sha512};
 
 use crate::{Error, Registry};
+
+const MAX_METADATA_BYTES: u64 = 64 << 20;
 
 /// Local trust and transport policy for one Git registry; never read from a lockfile.
 #[derive(Clone, Debug)]
@@ -171,7 +173,7 @@ impl GitRegistry {
         Ok((recipe, patches))
     }
 
-    fn git(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new("git");
         command
             .arg("--git-dir")
@@ -186,15 +188,15 @@ impl GitRegistry {
                 .env("GIT_NO_LAZY_FETCH", "1");
         }
         command.args(args);
-        let output = command.output()?;
+        command
+    }
+
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+        let output = self.command(args).output()?;
         if output.status.success() {
             Ok(output.stdout)
         } else {
-            Err(Error::Git(format!(
-                "git {}: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            )))
+            Err(git_error(args, &output.stderr))
         }
     }
 
@@ -245,15 +247,39 @@ impl GitRegistry {
         .map(drop)
     }
 
+    /// Reads unauthenticated metadata with a size cap so a mirror cannot exhaust memory.
     fn blob(&self, revision: &str, path: &str) -> Result<Vec<u8>, Error> {
-        self.git(&["cat-file", "blob", &format!("{revision}:{path}")])
-            .map_err(|error| {
-                if self.offline {
-                    Error::Offline(format!("{path} at {revision} is not cached"))
-                } else {
-                    error
-                }
-            })
+        let spec = format!("{revision}:{path}");
+        let args = ["cat-file", "blob", spec.as_str()];
+        let mut child = self
+            .command(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut bytes = Vec::new();
+        child
+            .stdout
+            .take()
+            .expect("piped stdout")
+            .take(MAX_METADATA_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_METADATA_BYTES {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Git(format!(
+                "{path} at {revision} exceeds {MAX_METADATA_BYTES} bytes"
+            )));
+        }
+        let output = child.wait_with_output()?;
+        if output.status.success() {
+            Ok(bytes)
+        } else if self.offline {
+            Err(Error::Offline(format!(
+                "{path} at {revision} is not cached"
+            )))
+        } else {
+            Err(git_error(&args, &output.stderr))
+        }
     }
 
     fn load(&self) -> Result<Rc<Loaded>, Error> {
@@ -495,6 +521,14 @@ impl GitRegistry {
 }
 
 /// Requires the archive bytes to match BLAKE3 and every present upstream pin.
+fn git_error(args: &[&str], stderr: &[u8]) -> Error {
+    Error::Git(format!(
+        "git {}: {}",
+        args.join(" "),
+        String::from_utf8_lossy(stderr).trim()
+    ))
+}
+
 pub fn verify_archive(reader: impl Read, pin: &SourcePin) -> Result<(), Error> {
     struct Tee<R>(R, Sha256, Sha512);
     impl<R: Read> Read for Tee<R> {

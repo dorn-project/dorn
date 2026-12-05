@@ -320,3 +320,18 @@ fn verifies_archives_and_sidecars_lazily() {
         (None, Vec::new())
     );
 }
+
+#[test]
+fn rejects_oversized_metadata() {
+    let upstream = Upstream::new();
+    upstream.publish(7, |work, _| {
+        let shard = work.join(dorn_index::package_index_path(
+            &"demo/base".parse().unwrap(),
+        ));
+        fs::write(shard, vec![b' '; (64 << 20) + 1]).unwrap();
+    });
+    let cache = tempfile::tempdir().unwrap();
+    let registry = open(&upstream, cache.path(), false, None);
+    let name = "demo/base".parse().unwrap();
+    assert!(matches!(registry.versions(&name), Err(Error::Git(m)) if m.contains("exceeds")));
+}
