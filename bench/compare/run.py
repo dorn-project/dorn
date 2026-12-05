@@ -206,14 +206,14 @@ def normalize(tool, text, model, work):
     elif tool == "spack":
         entries = [(item["name"], item["version"]) for item in json.loads(text)["spec"]["nodes"]]
     else:
-        entries = re.findall(r"^\s*\*?\s*(bench-lib\d+):[^@\s]+@(\d+\.\d+\.\d+)", text, re.MULTILINE)
+        entries = re.findall(r"^\s*\*?\s*([a-z0-9][a-z0-9-]*):[^@\s]+@(\d+\.\d+\.\d+)", text, re.MULTILINE)
     chosen = {}
     implicit = {}
     for name, version in entries:
         if name in (universe.ROOT, "conanfile.py"):
             continue
         if name not in model["packages"]:
-            if tool == "spack" and not name.startswith("bench-"):
+            if tool == "spack" and not name.startswith(("bench-", "port-")):
                 implicit[name] = version
                 continue
             raise Failed(f"unexpected non-workload package {name}")
@@ -280,7 +280,8 @@ def resolve(session, model, repeat):
         except Failed as error:
             if not rejection(error) or error.sample is None:
                 raise
-            check.validate(model, dict.fromkeys(model["packages"], "1.0.0"))
+            if model.get("family") == "synthetic":
+                check.validate(model, dict.fromkeys(model["packages"], "1.0.0"))
             samples.append(error.sample | {"rejected": str(error)})
             continue
         chosen, implicit = normalize(tool, text, model, work)
@@ -331,7 +332,7 @@ def summary(entries, suite):
     def stats(samples, name, factor=1):
         return describe([s[name] / factor if s.get(name) is not None else None for s in samples])
 
-    if suite == "resolve":
+    if suite in ("resolve", "ecosystem"):
         columns = ["Workload", "Tool", "Wall (s)", "Peak RSS (MiB)", "Packages", "Version distance", "Status"]
     else:
         columns = ["Tool", "Cold (s)", "Binary reuse (s)", "Install/deploy (s)", "Cold RSS (MiB)",
@@ -340,7 +341,7 @@ def summary(entries, suite):
     for item in entries:
         samples = item.get("samples", [])
         status = item.get("status", "ok").replace("|", "\\|").replace("\n", " ")
-        if suite == "resolve":
+        if suite in ("resolve", "ecosystem"):
             row = [item["workload"], item["tool"], stats(samples, "seconds"), stats(samples, "peak_rss_bytes", 2**20),
                    stats(samples, "packages"), stats(samples, "version_distance"), status]
         else:
@@ -352,9 +353,27 @@ def summary(entries, suite):
     return "\n".join(rows)
 
 
+ECOSYSTEM_SEEDS = {
+    "vcpkg": (
+        "vcpkg",
+        ["curl", "harfbuzz", "freetype", "libpng", "protobuf", "abseil", "spdlog", "fmt",
+         "libxml2", "openssl", "sqlite3", "zstd", "zlib", "yaml-cpp", "pcre2", "libuv",
+         "tiff", "brotli", "bzip2", "expat", "libjpeg-turbo", "libogg", "lz4",
+         "nlohmann-json", "catch2", "gtest", "boost-program-options", "libarchive", "grpc"],
+    ),
+    "conan_center_index": (
+        "cci",
+        ["libcurl", "harfbuzz", "freetype", "libpng", "protobuf", "abseil", "spdlog", "fmt",
+         "libxml2", "openssl", "sqlite3", "zstd", "zlib", "yaml-cpp", "pcre2", "libuv",
+         "libtiff", "brotli", "bzip2", "expat", "libjpeg-turbo", "ogg", "lz4",
+         "nlohmann_json", "catch2", "gtest", "boost", "libarchive", "grpc"],
+    ),
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=["resolve", "build"], required=True)
+    parser.add_argument("--suite", choices=["resolve", "ecosystem", "build"], required=True)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--jobs", type=int,
                         default=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
@@ -397,6 +416,34 @@ def main():
                         except (Failed, ValueError, KeyError) as exc:
                             item["status"] = f"failed: {exc}"
                             print(item["status"], flush=True)
+    elif args.suite == "ecosystem":
+        from bench.solver import real_universe
+        for kind, (subdir, seeds) in ECOSYSTEM_SEEDS.items():
+            repo_path = tools_dir / subdir
+            if not (repo_path / ".git").exists():
+                for tool in commands:
+                    entries.append({"workload": f"{kind}-real", "tool": tool,
+                                    "status": f"skipped: {subdir} checkout missing"})
+                continue
+            model = real_universe.extract(repo_path, kind, limit=40, releases=8, seeds=seeds)
+            label = f"{kind} ({model['size']} pkgs, {'bounded' if model['bounded'] else 'lower-only'})"
+            for tool, command in commands.items():
+                print(f"{label}: {tool}", flush=True)
+                item = {"workload": label, "tool": tool, "provenance": model["provenance"]}
+                entries.append(item)
+                if command is None:
+                    item["status"] = "skipped: executable unavailable"
+                elif tool == "vcpkg" and model["bounded"]:
+                    item["status"] = "skipped: no dependency upper bounds"
+                else:
+                    try:
+                        session = Session(tool, command, scratch / kind / tool)
+                        item["samples"] = resolve(session, model, args.repeat)
+                        if any("rejected" in s for s in item["samples"]):
+                            item["status"] = "rejected satisfiable graph: version conflict"
+                    except (Failed, ValueError, KeyError) as exc:
+                        item["status"] = f"failed: {exc}"
+                        print(item["status"], flush=True)
     else:
         from bench.compare.build import build_suite
         entries = build_suite(Session, Failed, PINS, commands, scratch, tools_dir, args.repeat, args.jobs)
@@ -411,7 +458,7 @@ def main():
     universe.save(json_path, record)
     lines = [f"# Dorn comparative baseline — {host} {ARCH} ({date.today()})",
              "Values are median [min, max]. Numbers are not directly comparable where phases differ."]
-    for name in ("resolve", "build"):
+    for name in ("resolve", "ecosystem", "build"):
         if name in record:
             data = record[name]
             lines.extend([f"## {name.capitalize()} ({data['repeat']} repeats)", summary(data["entries"], name)])
