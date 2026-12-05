@@ -15,7 +15,7 @@ use boba_lockfile::{LockedDependency, Lockfile};
 use boba_registry::MemoryRegistry;
 use boba_resolver::{
     BuildVariant, ExactSolver, ModelFeatures, Registries, ResolveRequest, ResolveRoot,
-    ResolvoSolver, SelectedVariant, Solver, VersionPolicy,
+    ResolvoSolver, SelectedVariant, VersionPolicy,
 };
 
 pub struct Budget {
@@ -40,15 +40,16 @@ pub fn auto_choice(features: &ModelFeatures, seconds: u64) -> (bool, String) {
     let density = features.edges as f64 / features.candidates.max(1) as f64;
     let spread = f64::from(features.cost_spread);
     let largest = features.component_variables.last().copied().unwrap_or(0);
-    // Serial ExactSolver: about 0.36 s at 2000 variables and 7.4 s at 8000.
-    // Fit only the size term from those points; density and dispersion are conservative modifiers.
-    let coefficient = 0.34 * density.clamp(0.25, 3.0) * (0.6 + 0.4 * spread / (8.0 + spread));
+    let coefficient =
+        0.20 * (density.max(0.25) / 0.5).sqrt() * (0.6 + 0.4 * spread / (8.0 + spread));
     let estimate = 0.02
-        + 7e-6 * features.candidates as f64
+        + 8e-6 * features.candidates as f64
+        + 7e-6 * features.edges as f64
+        + 1e-4 * features.component_variables.len() as f64
         + features
             .component_variables
             .iter()
-            .map(|&variables| coefficient * (variables as f64 / 2000.0).powf(2.2))
+            .map(|&variables| coefficient * (variables as f64 / 2000.0).powf(1.5))
             .sum::<f64>();
     let exact = estimate <= seconds as f64 * 0.6;
     let reason = format!(
@@ -73,7 +74,16 @@ pub fn hybrid(
     let [root] = request.roots.as_slice() else {
         return Err("hybrid requires one root".into());
     };
-    let seed = ResolvoSolver.solve(request, registries)?;
+    let start = Instant::now();
+    let (seed, stats) = ResolvoSolver.solve_with_stats(request, registries)?;
+    if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
+        eprintln!(
+            "seed {:.6}s (encoding {:.6}s, solving {:.6}s)",
+            start.elapsed().as_secs_f64(),
+            stats.encoding.as_secs_f64(),
+            stats.solving.as_secs_f64()
+        );
+    }
     search(
         root,
         registries,
@@ -97,6 +107,8 @@ pub fn search(
     abi: &AbiProfile,
     budget: Budget,
 ) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
+    let prepare = Instant::now();
+    let profile = std::env::var_os("BOBA_BENCH_PROFILE").is_some();
     let duration = Duration::from_secs(budget.seconds);
     // Budget for reconstructing and serializing the full lock outside the last round.
     let reserve = Duration::from_millis(250).min(duration / 10);
@@ -104,7 +116,7 @@ pub fn search(
         .started
         .checked_add(duration - reserve)
         .ok_or("invalid LNS wall budget")?;
-    let work_limit = budget.seconds.saturating_mul(48);
+    let mut work_left = budget.seconds.saturating_mul(180_000);
     let deterministic = budget.deterministic;
     if root.targets.as_slice() != [abi.target.clone()] || root.dependencies.iter().any(unsupported)
     {
@@ -178,6 +190,11 @@ pub fn search(
     }
     let mut pending: Vec<_> = root.dependencies.iter().collect();
     let mut reachable = BTreeSet::new();
+    let mut seen_requirements = std::collections::HashSet::new();
+    let mut root_reqs = BTreeMap::<_, Vec<_>>::new();
+    for dep in &root.dependencies {
+        root_reqs.entry(&dep.name).or_default().push(&dep.req);
+    }
     while let Some(dep) = pending.pop() {
         if Instant::now() >= deadline {
             return if deterministic {
@@ -186,11 +203,14 @@ pub fn search(
                 finish(lock, incumbent)
             };
         }
+        if !seen_requirements.insert((&dep.name, &dep.req)) {
+            continue;
+        }
         for s in releases[&dep.name].values() {
             if !dep.req.matches(&s.id.version)
-                || root.dependencies.iter().any(|root_dep| {
-                    root_dep.name == dep.name && !root_dep.req.matches(&s.id.version)
-                })
+                || root_reqs
+                    .get(&dep.name)
+                    .is_some_and(|reqs| reqs.iter().any(|req| !req.matches(&s.id.version)))
                 || !reachable.insert(s.id.clone())
             {
                 continue;
@@ -229,11 +249,34 @@ pub fn search(
         .flat_map(BTreeMap::values)
         .map(|summary| (summary.id.clone(), variants_for(&summary.id)))
         .collect();
+    let sizes: BTreeMap<_, _> = releases
+        .iter()
+        .map(|(name, versions)| {
+            let boundary = parents.get(name).into_iter().flatten().map(|parent| {
+                releases[parent]
+                    .values()
+                    .map(|release| release.dependencies.len() as u64)
+                    .max()
+                    .unwrap_or(0)
+            });
+            let size = NeighborhoodSize {
+                variables: versions.len() as u64,
+                edges: versions
+                    .values()
+                    .map(|s| s.dependencies.len() as u64)
+                    .sum::<u64>()
+                    + boundary.sum::<u64>(),
+            };
+            (name.clone(), size)
+        })
+        .collect();
     let mut order: Vec<_> = incumbent.keys().cloned().collect();
     let mut strategy = budget.strategy;
     let mut attempted = BTreeSet::new();
     let mut changed = false;
-    let mut rounds = 0;
+    if profile {
+        eprintln!("neighborhood setup {:.6}s", prepare.elapsed().as_secs_f64());
+    }
     'search: loop {
         if Instant::now() >= deadline {
             if deterministic {
@@ -277,7 +320,7 @@ pub fn search(
                 }
                 break 'search;
             }
-            let free = match strategy {
+            let (free, work) = match strategy {
                 Strategy::Random(_) => {
                     let mut free = BTreeSet::new();
                     let mut pending = VecDeque::from([center]);
@@ -289,20 +332,25 @@ pub fn search(
                             pending.extend(neighbors.get(name).into_iter().flatten());
                         }
                     }
-                    free
+                    (free, 0)
                 }
                 Strategy::CostGuided => {
-                    let free = direct_neighborhood(center, &neighbors);
-                    if !attempted.insert(free.clone()) {
+                    let (free, work) = if deterministic {
+                        bounded_neighborhood(center, &neighbors, &sizes)
+                    } else {
+                        (direct_neighborhood(center, &neighbors), 0)
+                    };
+                    if free.is_empty() || !attempted.insert(free.clone()) {
                         continue;
                     }
-                    free
+                    (free, work)
                 }
             };
-            if deterministic && rounds == work_limit {
+            let Some(remaining) = work_left.checked_sub(work) else {
                 break 'search;
-            }
-            rounds += 1;
+            };
+            work_left = remaining;
+            let round = Instant::now();
             let (request, registry) =
                 project(root, &releases, &parents, &incumbent, &free, &reachable)?;
             let entries: BTreeMap<_, _> = free
@@ -346,6 +394,13 @@ pub fn search(
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break 'search,
             };
+            if profile {
+                eprintln!(
+                    "neighborhood {} {work} {:.6}s",
+                    free.len(),
+                    round.elapsed().as_secs_f64()
+                );
+            }
             let candidate = choices(variants);
             if candidate.keys().ne(free.iter()) {
                 return Err("exact neighborhood omitted a freed package".into());
@@ -398,6 +453,37 @@ fn direct_neighborhood(
         .take(16)
         .cloned()
         .collect()
+}
+
+#[derive(Clone, Copy)]
+struct NeighborhoodSize {
+    variables: u64,
+    edges: u64,
+}
+
+fn bounded_neighborhood(
+    center: &PackageName,
+    neighbors: &BTreeMap<PackageName, BTreeSet<PackageName>>,
+    sizes: &BTreeMap<PackageName, NeighborhoodSize>,
+) -> (BTreeSet<PackageName>, u64) {
+    let mut free = BTreeSet::new();
+    let (mut variables, mut edges) = (0, 0);
+    for name in std::iter::once(center).chain(neighbors.get(center).into_iter().flatten()) {
+        if free.contains(name) {
+            continue;
+        }
+        let size = sizes[name];
+        if variables + size.variables > 128 || edges + size.edges > 768 {
+            if name == center {
+                break;
+            }
+            continue;
+        }
+        variables += size.variables;
+        edges += size.edges;
+        free.insert(name.clone());
+    }
+    (free, 512 + variables * variables + 16 * edges)
 }
 
 fn project(
@@ -577,7 +663,7 @@ fn apply(
 #[cfg(test)]
 mod tests {
     use boba_core::{SourceId, Target};
-    use boba_resolver::PubGrubSolver;
+    use boba_resolver::{PubGrubSolver, Solver};
 
     use super::*;
 
@@ -610,6 +696,59 @@ mod tests {
         assert_eq!(capped.len(), 16);
         assert!(capped.contains(&b));
         rank_centers(&mut [], &costs);
+    }
+
+    #[test]
+    fn bounded_neighborhood_limits_variables_and_edges_not_members() {
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| name.parse::<PackageName>().unwrap());
+        let neighbors =
+            BTreeMap::from([(a.clone(), BTreeSet::from([b.clone(), c.clone(), d.clone()]))]);
+        let sizes = BTreeMap::from([
+            (
+                a.clone(),
+                NeighborhoodSize {
+                    variables: 8,
+                    edges: 10,
+                },
+            ),
+            (
+                b.clone(),
+                NeighborhoodSize {
+                    variables: 121,
+                    edges: 5,
+                },
+            ),
+            (
+                c.clone(),
+                NeighborhoodSize {
+                    variables: 1,
+                    edges: 759,
+                },
+            ),
+            (
+                d.clone(),
+                NeighborhoodSize {
+                    variables: 1,
+                    edges: 5,
+                },
+            ),
+        ]);
+        assert_eq!(
+            bounded_neighborhood(&a, &neighbors, &sizes),
+            (BTreeSet::from([a, d]), 833)
+        );
+        let sizes = BTreeMap::from([(
+            b.clone(),
+            NeighborhoodSize {
+                variables: 1,
+                edges: 769,
+            },
+        )]);
+        assert!(
+            bounded_neighborhood(&b, &BTreeMap::new(), &sizes)
+                .0
+                .is_empty()
+        );
     }
 
     #[test]

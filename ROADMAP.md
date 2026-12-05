@@ -93,8 +93,9 @@ packages, guided LNS above that threshold for budgeted answers, and Clingo as th
 reference oracle. Production `boba lock` keeps PubGrub as its default;
 `--solver exact|hybrid|auto` opts in where supported and falls back to the
 PubGrub baseline otherwise. Auto estimates cost from model structure and can
-solve independent components separately. Validate the estimator on real graphs,
-extend feature support and cache modeling, and verify native Windows/macOS
+solve independent components separately. The Linux gap fixtures now exercise
+family-held-out calibration and size-bounded hybrid neighborhoods. Validate on
+more real graphs, extend feature support and cache modeling, and verify native Windows/macOS
 before considering a default change.
 
 ### Phase 3 — Cross-platform workflows and ecosystem

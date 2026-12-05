@@ -1,4 +1,8 @@
-use std::{collections::HashMap, time::Duration, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+    time::Instant,
+};
 
 use ::resolvo::utils::{Pool, VersionSet};
 use ::resolvo::{
@@ -170,16 +174,24 @@ fn select(provider: &Provider<'_>, stats: &mut ResolvoStats) -> Result<Selection
     stats.requirements += requirements.len();
     let mut pending: Vec<_> = roots.iter().map(|&dep| dep.clone()).collect();
     let mut visited = BTreeSet::new();
+    let mut seen_requirements = HashSet::new();
+    let mut root_reqs = HashMap::<_, Vec<_>>::new();
+    for root in roots {
+        root_reqs.entry(dep_key(root)).or_default().push(&root.req);
+    }
     while let Some(dep) = pending.pop() {
         let key = dep_key(&dep);
+        if !seen_requirements.insert((key.clone(), dep.req.clone())) {
+            continue;
+        }
         let name = cdcl.pool.intern_package_name(key.clone());
         cdcl.candidates.entry(name).or_default();
         provider.catalog.with_versions(&key, |versions| {
             for summary in versions.values() {
                 if !dep.req.matches(&summary.id.version)
-                    || roots
-                        .iter()
-                        .any(|root| dep_key(root) == key && !root.req.matches(&summary.id.version))
+                    || root_reqs.get(&key).is_some_and(|reqs| {
+                        reqs.iter().any(|req| !req.matches(&summary.id.version))
+                    })
                     || !visited.insert(summary.id.clone())
                 {
                     continue;

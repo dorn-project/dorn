@@ -500,6 +500,10 @@ impl<'a> CandidateGraph<'a> {
         if roots.iter().any(|dep| !dep.features.is_empty()) {
             return Err(Error::Unimplemented("exact resolution with features"));
         }
+        let mut root_reqs = BTreeMap::<_, Vec<_>>::new();
+        for dep in &roots {
+            root_reqs.entry(dep_key(dep)).or_default().push(&dep.req);
+        }
         let mut pending: Vec<_> = required.iter().cloned().map(|key| (key, None)).collect();
         pending.extend(
             roots
@@ -510,8 +514,11 @@ impl<'a> CandidateGraph<'a> {
         let mut visited = BTreeSet::new();
         let mut unsupported = BTreeSet::new();
         let mut missing_registries = BTreeSet::new();
+        let mut seen_requirements = std::collections::HashSet::new();
         while let Some((key, req)) = pending.pop() {
-            if missing_registries.contains(&key.source) {
+            if missing_registries.contains(&key.source)
+                || !seen_requirements.insert((key.clone(), req.clone()))
+            {
                 continue;
             }
             if let std::collections::btree_map::Entry::Vacant(entry) = graph.entry(key.clone()) {
@@ -529,9 +536,9 @@ impl<'a> CandidateGraph<'a> {
             }
             for (version, summary) in &graph[&key] {
                 if req.as_ref().is_some_and(|req| !req.matches(version))
-                    || roots
-                        .iter()
-                        .any(|root| dep_key(root) == key && !root.req.matches(version))
+                    || root_reqs
+                        .get(&key)
+                        .is_some_and(|reqs| reqs.iter().any(|req| !req.matches(version)))
                     || !visited.insert(summary.id.clone())
                 {
                     continue;
@@ -597,6 +604,10 @@ impl<'a> CandidateGraph<'a> {
     }
 
     fn split(mut self, components: Vec<BTreeSet<PackageKey>>) -> Vec<Self> {
+        let mut roots_by_package = BTreeMap::<_, Vec<_>>::new();
+        for dep in self.roots {
+            roots_by_package.entry(dep_key(dep)).or_default().push(dep);
+        }
         components
             .into_iter()
             .map(|keys| {
@@ -613,11 +624,10 @@ impl<'a> CandidateGraph<'a> {
                         graph.insert(key.clone(), versions);
                     }
                 }
-                let roots = self
-                    .roots
+                let roots = keys
                     .iter()
-                    .copied()
-                    .filter(|dep| keys.contains(&dep_key(dep)))
+                    .filter_map(|key| roots_by_package.remove(key))
+                    .flatten()
                     .collect();
                 Self {
                     roots,

@@ -264,14 +264,18 @@ It supports one root, one target, and an unconditional feature-free fixed
 package set. Exact can handle independent target graphs but not feature selection.
 
 Auto estimates exact solve time using candidate count, variables after reduction,
-edges per candidate, compile-cost spread, and connected component sizes. The
-size term is calibrated against the serial 250- and 1000-package measurements.
+edges per candidate, compile-cost spread, and connected component sizes.
+Variable counts and components use the same required-domain reduction as the
+exact solver. The size and density terms are calibrated on the Linux gap
+benchmarks, with leave-one-family-out validation.
 Within 60% of the requested budget it uses exact per independent component;
 otherwise it chooses hybrid. The CLI reports the choice and reason.
 
-The optimization budget defaults to five seconds. Guided search attempts at
-most 48 neighborhoods per budget second in deterministic order and accepts only
-strict lexicographic improvements. Wall time is a safety cap, not an iteration
+The optimization budget defaults to five seconds. Guided search visits
+neighborhoods in deterministic order, admits at most 128 release variables and
+768 dependency-edge visits per neighborhood, and charges a deterministic work
+budget based on squared release variables and boundary/constraint work. It
+accepts only strict lexicographic improvements. Wall time is a safety cap, not an iteration
 selector: crossing it discards the optimizer result and returns the baseline,
 so machines that hit the cap can differ from machines that complete the work.
 Unsupported inputs, errors, and a zero budget also explicitly fall back.
