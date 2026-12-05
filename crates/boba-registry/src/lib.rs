@@ -51,6 +51,12 @@ pub trait Registry {
             .find(|package| package.id == *id)
             .ok_or_else(|| Error::MissingSource(id.clone()))
     }
+    /// Summary of a locked package without downloading its source. Registries that derive
+    /// checksums from archives may return `checksum` as is; `fetch_source` still verifies it.
+    fn locked(&self, id: &PackageId, checksum: &Digest) -> Result<PackageSummary, Error> {
+        let _ = checksum;
+        self.package(id)
+    }
     /// Import source bytes only if they match the expected (locked) checksum.
     fn fetch_source(
         &self,

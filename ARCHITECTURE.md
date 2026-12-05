@@ -196,7 +196,9 @@ dependency names in the same registry, and the first upstream archive URL. `vers
 reads metadata only and returns a stand-in checksum derived from the upstream pin;
 `package` downloads the selected archive once, verifies its SHA-256/SHA-512 pin, caches
 it by pin, and returns its BLAKE3 digest, which the lock must record. `fetch_source`
-re-verifies both, so a lock holding the stand-in fails. A release is listed only when
+re-verifies both, so a lock holding the stand-in fails. `build`/`install` with an existing lock take the summary from metadata and the locked
+checksum (`Registry::locked`), so a binary-cache hit needs no archive; only units built
+from source fetch and verify it. A release is listed only when
 static conversion yields an existing backend with no migration warning. Conan
 `source`/`generate`/`build`/`configure`/`layout` hooks may contain only allowlisted
 statements (plain toolchain/deps generation, argument-free `configure()`/`build()`,

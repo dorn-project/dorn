@@ -1998,8 +1998,24 @@ index = "ports"
         .unwrap();
     assert_eq!(demo.checksum, Some(Digest::of(&upstream)));
     run(&["fetch"]);
-    boba_cas::LocalCas::open(root.join("cache/cas"))
-        .unwrap()
-        .verify(&Digest::of(&upstream))
-        .unwrap();
+    let cas = || boba_cas::LocalCas::open(root.join("cache/cas")).unwrap();
+    cas().verify(&Digest::of(&upstream)).unwrap();
+
+    // The upstream archive is gone, but the binary cache hits, so a locked install needs no source.
+    fs::remove_dir_all(root.join("cache/registry/foreign-archives")).unwrap();
+    let hex = Digest::of(&upstream).hex();
+    fs::remove_file(
+        root.join("cache/cas/objects")
+            .join(&hex[..2])
+            .join(&hex[2..]),
+    )
+    .unwrap();
+    let again = root.join("again");
+    let reinstalled = run(&["install", "--prefix", again.to_str().unwrap()]);
+    assert!(
+        reinstalled.contains("installed vcpkg/demo 1.0.0+port.0 -> "),
+        "{reinstalled}"
+    );
+    assert!(again.join("include/demo.h").is_file());
+    assert!(!cas().contains(&Digest::of(&upstream)));
 }

@@ -469,6 +469,16 @@ impl Registry for ForeignRegistry {
         Ok(self.summary(&id.name, release, checksum))
     }
 
+    fn locked(&self, id: &PackageId, checksum: &Digest) -> Result<PackageSummary, Error> {
+        if id.source != self.source {
+            return Err(Error::MissingSource(id.clone()));
+        }
+        if let Some(summary) = self.overlay_package(id)? {
+            return Ok(summary);
+        }
+        Ok(self.summary(&id.name, self.release(id)?, *checksum))
+    }
+
     fn fetch_source(
         &self,
         id: &PackageId,

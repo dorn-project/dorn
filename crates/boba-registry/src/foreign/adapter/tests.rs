@@ -150,6 +150,23 @@ fn lists_verified_upstream_archives_over_http_and_offline() {
     assert_eq!(package.checksum, Digest::of(&archive));
     // Only the archive: `package` reuses the listed metadata.
     assert_eq!(requests.load(Ordering::SeqCst), 2);
+    let fresh = tempfile::tempdir().unwrap();
+    let locked = ForeignRegistry::new(
+        conan(),
+        &base,
+        fresh.path(),
+        false,
+        None,
+        Box::new(Rebased(base.clone())),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        locked.locked(&package.id, &package.checksum).unwrap(),
+        package
+    );
+    // Metadata only: a locked summary never downloads the archive.
+    assert_eq!(requests.load(Ordering::SeqCst), 3);
     let bad = online.versions(&"conan/bad".parse().unwrap()).unwrap();
     let error = online.package(&bad[0].id).unwrap_err();
     assert!(error.to_string().contains("SHA-256 mismatch"), "{error}");

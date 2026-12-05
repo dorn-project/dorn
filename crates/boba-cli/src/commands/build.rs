@@ -92,7 +92,7 @@ pub(super) fn build(
     let mut configs = BTreeMap::new();
     let mut backends = BTreeMap::<_, &dyn BuildBackend>::new();
     for (package, checksum) in &sources {
-        let summary = project.registry(package)?.package(package)?;
+        let summary = project.registry(package)?.locked(package, checksum)?;
         if summary.checksum != *checksum {
             return Err(boba_registry::Error::Checksum {
                 expected: *checksum,
