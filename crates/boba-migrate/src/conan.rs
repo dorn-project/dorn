@@ -51,25 +51,47 @@ pub(crate) fn project(import: &mut Import, path: &Path) -> Result<Project, Error
 }
 
 pub(crate) fn attribute<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    text.lines()
-        .find_map(|line| literal(assignment(without_comment(line).trim(), key)?))
+    let mut triple = None;
+    text.lines().find_map(|line| {
+        let line = python_line(line, &mut triple)?;
+        literal(assignment(line.trim(), key)?)
+    })
 }
 
-fn without_comment(line: &str) -> &str {
+fn python_line<'a>(line: &'a str, triple: &mut Option<u8>) -> Option<&'a str> {
     let mut quote = None;
-    let mut chars = line.char_indices();
-    while let Some((index, ch)) = chars.next() {
-        match quote {
-            Some(end) if ch == end => quote = None,
-            Some(_) if ch == '\\' => {
-                chars.next();
-            }
-            None if matches!(ch, '"' | '\'') => quote = Some(ch),
-            None if ch == '#' => return &line[..index],
-            _ => {}
+    let mut contains_triple = triple.is_some();
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while let Some(&ch) = bytes.get(i) {
+        if ch == b'\\' && (quote.is_some() || triple.is_some()) {
+            i += 2;
+            continue;
         }
+        if let Some(end) = *triple {
+            if bytes[i..].starts_with(&[end; 3]) {
+                *triple = None;
+                i += 3;
+                continue;
+            }
+        } else if let Some(end) = quote {
+            if ch == end {
+                quote = None;
+            }
+        } else if ch == b'#' {
+            return (!contains_triple).then_some(&line[..i]);
+        } else if matches!(ch, b'"' | b'\'') {
+            if bytes[i..].starts_with(&[ch; 3]) {
+                *triple = Some(ch);
+                contains_triple = true;
+                i += 3;
+                continue;
+            }
+            quote = Some(ch);
+        }
+        i += 1;
     }
-    line
+    (!contains_triple).then_some(line)
 }
 
 fn assignment<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -105,7 +127,18 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
     let mut requirements_indent = None;
     let mut body_indent = None;
     let mut class_body = Some(0);
-    let mut lines = text.lines().enumerate().peekable();
+    let mut triple = None;
+    let mut lines = text
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            if python {
+                Some((index, python_line(line, &mut triple)?))
+            } else {
+                Some((index, line))
+            }
+        })
+        .peekable();
     while let Some((index, raw)) = lines.next() {
         let line = raw.trim();
         let number = index + 1;
@@ -130,7 +163,6 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
             continue;
         }
         let indent = raw.len() - raw.trim_start().len();
-        let line = without_comment(line).trim_end();
         if indent == 0 {
             class_body = if line.starts_with("class ") && line.ends_with(':') {
                 None
@@ -163,12 +195,12 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
             if delimited {
                 while !(value.ends_with(')') || value.ends_with(']')) {
                     let Some((_, next)) = lines.next_if(|(_, next)| {
-                        let line = without_comment(next).trim();
+                        let line = next.trim();
                         line.is_empty() || line.starts_with(['"', '\'', ')', ']'])
                     }) else {
                         break;
                     };
-                    value.push_str(without_comment(next).trim());
+                    value.push_str(next.trim());
                 }
             }
             let sequence = value
@@ -248,6 +280,15 @@ mod tests {
             parse("requires = (\n # comment\n\n 'fmt/1.0', # note\n 'zlib/1.0',\n)\n");
         assert_eq!(deps.len(), 2);
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn triple_quoted_text_is_not_python_metadata() {
+        let text = "class Recipe(ConanFile):\n    r\"\"\"docs\n    requires = 'fake/1.0'\n    name = 'fake'\n    \"\"\"\n    requires = 'fmt/1.0'\n    name = 'real'\n";
+        let (deps, _) = parse(text);
+        assert_eq!(deps.len(), 1);
+        assert_eq!(deps[0].name.to_string(), "fmtlib/fmt");
+        assert_eq!(attribute(text, "name"), Some("real"));
     }
 
     #[test]
