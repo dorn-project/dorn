@@ -1738,3 +1738,106 @@ fixture = { url = "registry" }
         println!("{cc}/{cxx}: verified ELF metadata, I7 capture, relocated consumer, and receipt");
     }
 }
+
+#[test]
+#[ignore = "requires CMake and a native C compiler"]
+fn vcpkg_port_installs_from_an_install_created_lock() {
+    use sha2::Sha512;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let write = |relative: &str, text: &[u8]| {
+        let file = root.join(relative);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    };
+    let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    for (path, contents) in [
+        (
+            "demo-1.0.0/CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.16)\nproject(demo C)\nadd_library(demo demo.c)\ninstall(TARGETS demo)\ninstall(FILES demo.h DESTINATION include)\n",
+        ),
+        ("demo-1.0.0/demo.c", "int demo(void) { return 42; }\n"),
+        ("demo-1.0.0/demo.h", "int demo(void);\n"),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(contents.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, path, contents.as_bytes())
+            .unwrap();
+    }
+    let upstream = archive.into_inner().unwrap().finish().unwrap();
+    let sha512 = format!("{:x}", Sha512::digest(&upstream));
+    write(
+        "ports/versions/d-/demo.json",
+        br#"{"versions":[{"version-semver":"1.0.0","path":"$/ports/demo"}]}"#,
+    );
+    write(
+        "ports/ports/demo/vcpkg.json",
+        br#"{"name":"demo","version-semver":"1.0.0"}"#,
+    );
+    write(
+        "ports/ports/demo/portfile.cmake",
+        format!(
+            "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO owner/demo REF v1.0.0 SHA512 {sha512})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\n"
+        )
+        .as_bytes(),
+    );
+    // Offline: the upstream archive is already in the pinned-archive cache.
+    write(
+        &format!("cache/registry/foreign-archives/sha512-{sha512}"),
+        &upstream,
+    );
+    write(
+        "boba.toml",
+        format!(
+            r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+targets = ["{}"]
+[registries.ports]
+protocol = "vcpkg"
+url = "https://ports.example/"
+index = "ports"
+[dependencies]
+"vcpkg/demo" = {{ version = "1", registry = "ports" }}
+"#,
+            boba_core::Target::host()
+        )
+        .as_bytes(),
+    );
+    let run = |args: &[&str]| {
+        command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .args(["--offline", "--cache-dir", "cache"])
+                .args(args),
+        )
+    };
+    let prefix = root.join("prefix");
+    let installed = run(&["install", "--prefix", prefix.to_str().unwrap()]);
+    assert!(
+        installed.contains("\ninstalled vcpkg/demo 1.0.0+port.0 -> "),
+        "{installed}"
+    );
+    assert!(prefix.join("include/demo.h").is_file());
+    let lock =
+        boba_lockfile::Lockfile::from_str(&fs::read_to_string(root.join("boba.lock")).unwrap())
+            .unwrap();
+    let demo = lock
+        .packages
+        .iter()
+        .find(|package| package.name.to_string() == "vcpkg/demo")
+        .unwrap();
+    assert_eq!(demo.checksum, Some(Digest::of(&upstream)));
+    run(&["fetch"]);
+    boba_cas::LocalCas::open(root.join("cache/cas"))
+        .unwrap()
+        .verify(&Digest::of(&upstream))
+        .unwrap();
+}
