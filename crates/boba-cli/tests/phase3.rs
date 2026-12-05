@@ -427,6 +427,41 @@ fn exact_and_auto_lock_default_targets_without_a_toolchain() {
 }
 
 #[test]
+fn hybrid_locks_without_a_target_toolchain() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (project, registry) = publisher(dir);
+    success(boba(
+        &project,
+        &["publish", "--registry", registry.to_str().unwrap()],
+    ));
+    fs::write(
+        dir.join("boba.toml"),
+        "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['aarch64-linux-gnu']\n\
+         [dependencies]\n\"test/lib\" = { version = '*', registry = 'local' }\n\
+         [registries.local]\nurl = 'registry'\n",
+    )
+    .unwrap();
+    let output = success(
+        Command::new(env!("CARGO_BIN_EXE_boba"))
+            .env_clear()
+            .env("CC", dir.join("missing-compiler"))
+            .current_dir(dir)
+            .args([
+                "--cache-dir",
+                ".boba/cache",
+                "--offline",
+                "lock",
+                "--solver",
+                "hybrid",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert!(output.contains("solver: hybrid ("), "{output}");
+}
+
+#[test]
 fn exact_does_not_replace_a_locked_release_with_an_unsupported_backend() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
