@@ -12,6 +12,10 @@ Spack process errors are counted separately from timeouts below; the raw JSON re
 Cost-guided LNS experiment: guided-lns rows and rows suffixed -serial are new isolated runs, interleaved in a fixed solver order with five repeats per workload and no parallel solver jobs. The original rows are unchanged.
 The guided version starts from the newest-first Resolvo lock and picks the least-cost variant for every selected release. It frees high miss-cost centers and their one-hop dependency and dependent neighbors (up to 16 packages), never retries the same free set, and uses the same exact subproblems, fixed boundary, lexicographic acceptance, and budget as existing LNS.
 Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 6 wins, 6 losses, 0 ties; kept as a benchmark-only strategy. The seed and neighborhood changed together, so the measurements do not isolate their effects.
+In-process SAT experiment: 30 new serial BatSat 0.6.0 runs (RustSAT and rustsat-batsat 0.7.3), compared with previously recorded ExactSolver, guided LNS, and serial Clingo/RC2 samples on the same fixtures. Some trials overlapped ancillary verification on separate CPU cores; these are not controlled speedup measurements.
+The SAT model represents one choice per mandatory package release, with each release reduced to its best build variant under the exact and ABI-relaxed cache rules. The optimizer searches dynamic polynomial watchdog PB upper bounds one objective component at a time, fixing each proved level before optimizing the next. The incumbent starts from a 1 s guided-LNS run, whose time counts against every checkpoint and the 60 s watchdog.
+The first 4000-package pilots were externally stopped before returning a final result. The ten recorded 4000-package trials flush validated incumbent snapshots and use an external watchdog at 59 s that lets the measuring process reap the solver and record RSS; process wall includes teardown. The 250/1000-package runs returned normally following an in-process interruption near the 60 s limit.
+Against guided LNS at the 1 s/5 s checkpoints: 0 wins, 8 losses, 4 ties, 0 unavailable (lexicographic median-low). SAT proved 0/30 optima and did not beat Clingo on time or memory with a proof at 1000 or 4000 packages. The prototype was dropped; only the results are retained.
 
 | Workload | Solver | Encode s | Variables / rows | Solve s | Wall s | RSS MiB | First s | Objective | Proved / timeout | Timeout bound | Gap |
 |---|---|---:|---:|---:|---:|---:|---:|---|---:|---|---|
@@ -91,6 +95,7 @@ Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 
 | 250 / lower-only | guided-lns-5s | — | — | 0.501 | 0.510 | 11.777 | — | (357, 24, 572) | 0 / 0 | — | (84, -2, -167) |
 | 250 / lower-only | clingo-serial | 0.303 | 2000 / 4232 | 2.092 | 2.505 | 91.648 | 0.422 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / lower-only | rc2-serial | 0.105 | 2000 / 13169 | 0.291 | 0.504 | 58.395 | 0.268 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
+| 250 / lower-only | sat-batsat | 0.022 | 15942 / 240628 | 58.951 | 59.516 | 79.660 | 0.527 | (357, 24, 572) | 0 / 5 | — | (84, -2, -167) |
 | 250 / bounded | pubgrub | — | — | 0.060 | 0.067 | 12.461 | — | (8333, 21, 156) | 0 / 0 | — | (8060, -5, -583) |
 | 250 / bounded | exact | — | — | 0.328 | 0.336 | 26.508 | — | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / bounded | lns-5s | — | — | 1.109 | 1.117 | 13.211 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
@@ -107,6 +112,7 @@ Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 
 | 250 / bounded | guided-lns-5s | — | — | 0.497 | 0.506 | 11.898 | — | (339, 24, 571) | 0 / 0 | — | (66, -2, -168) |
 | 250 / bounded | clingo-serial | 0.304 | 2000 / 4232 | 1.496 | 1.911 | 91.645 | 0.357 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / bounded | rc2-serial | 0.105 | 2000 / 13169 | 0.284 | 0.498 | 57.520 | 0.261 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
+| 250 / bounded | sat-batsat | 0.022 | 16753 / 289908 | 58.972 | 59.514 | 82.645 | 0.506 | (339, 24, 571) | 0 / 5 | — | (66, -2, -168) |
 | 1000 / lower-only | pubgrub | — | — | 0.273 | 0.296 | 35.922 | — | (36738, 83, 678) | 0 / 0 | — | (35585, -43, -2265) |
 | 1000 / lower-only | exact | — | — | 7.151 | 7.177 | 61.734 | — | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / lower-only | lns-5s | — | — | 4.763 | 4.789 | 37.297 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
@@ -123,6 +129,7 @@ Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 
 | 1000 / lower-only | guided-lns-5s | — | — | 2.070 | 2.097 | 29.746 | — | (1951, 113, 2336) | 0 / 0 | — | (798, -13, -607) |
 | 1000 / lower-only | clingo-serial | 1.697 | 8000 / 16982 | 0.354 | 2.173 | 209.055 | 0.188 | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / lower-only | rc2-serial | 0.404 | 8000 / 52744 | 2.073 | 2.593 | 106.492 | 1.994 | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
+| 1000 / lower-only | sat-batsat | 0.094 | 86838 / 5896503 | 58.501 | 59.566 | 329.258 | 0.907 | (2991, 119, 1854) | 0 / 5 | — | (1838, -7, -1089) |
 | 1000 / bounded | pubgrub | — | — | 0.266 | 0.289 | 35.957 | — | (36738, 83, 678) | 0 / 0 | — | (35585, -43, -2265) |
 | 1000 / bounded | exact | — | — | 7.533 | 7.562 | 61.109 | — | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / bounded | lns-5s | — | — | 4.594 | 4.619 | 36.707 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
@@ -139,6 +146,7 @@ Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 
 | 1000 / bounded | guided-lns-5s | — | — | 2.089 | 2.116 | 29.750 | — | (1951, 113, 2336) | 0 / 0 | — | (798, -13, -607) |
 | 1000 / bounded | clingo-serial | 1.713 | 8000 / 16982 | 0.369 | 2.189 | 209.055 | 0.197 | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / bounded | rc2-serial | 0.400 | 8000 / 52744 | 2.042 | 2.561 | 106.570 | 1.967 | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
+| 1000 / bounded | sat-batsat | 0.096 | 86838 / 5896503 | 58.499 | 59.569 | 328.379 | 0.907 | (3002, 116, 1863) | 0 / 5 | — | (1849, -10, -1080) |
 | 4000 / lower-only | pubgrub | — | — | 1.354 | 1.447 | 128.336 | — | (140904, 340, 2507) | 0 / 0 | — | (136445, -124, -8604) |
 | 4000 / lower-only | exact | — | — | — | 60.000 | — | — | — | 0 / 5 | — | — |
 | 4000 / lower-only | lns-5s | — | — | 4.818 | 4.912 | 129.465 | — | (10747, 410, 7750) | 0 / 0 | — | (6288, -54, -3361) |
@@ -155,6 +163,7 @@ Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 
 | 4000 / lower-only | guided-lns-5s | — | — | 4.786 | 4.909 | 101.508 | — | (12554, 389, 6873) | 0 / 0 | — | (8095, -75, -4238) |
 | 4000 / lower-only | clingo-serial | 17.138 | 32000 / 67982 | 4.410 | 21.709 | 758.684 | 2.906 | (4459, 464, 11111) | 5 / 0 | — | (0, 0, 0) |
 | 4000 / lower-only | rc2-serial | 1.685 | 32000 / 211032 | 31.173 | 33.077 | 329.605 | 30.822 | (4459, 464, 11111) | 5 / 0 | — | (0, 0, 0) |
+| 4000 / lower-only | sat-batsat | — | — | — | 59.557 | 6364.141 | 0.935 | (74892, 337, 955) | 0 / 5 | — | (70433, -127, -10156) |
 | 4000 / bounded | pubgrub | — | — | 1.236 | 1.332 | 128.477 | — | (140751, 337, 2545) | 0 / 0 | — | (136277, -128, -8572) |
 | 4000 / bounded | exact | — | — | — | 60.000 | — | — | — | 0 / 5 | — | — |
 | 4000 / bounded | lns-5s | — | — | 4.825 | 4.928 | 129.352 | — | (10896, 408, 7707) | 0 / 0 | — | (6422, -57, -3410) |
@@ -171,6 +180,7 @@ Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 
 | 4000 / bounded | guided-lns-5s | — | — | 4.787 | 4.914 | 101.383 | — | (11729, 398, 7150) | 0 / 0 | — | (7255, -67, -3967) |
 | 4000 / bounded | clingo-serial | 16.866 | 32000 / 67982 | 4.813 | 21.850 | 761.066 | 2.969 | (4474, 465, 11117) | 5 / 0 | — | (0, 0, 0) |
 | 4000 / bounded | rc2-serial | 1.693 | 32000 / 211032 | 34.571 | 36.384 | 331.410 | 34.223 | (4474, 465, 11117) | 5 / 0 | — | (0, 0, 0) |
+| 4000 / bounded | sat-batsat | — | — | — | 59.524 | 4928.891 | 0.935 | (78767, 340, 731) | 0 / 5 | — | (74293, -125, -10386) |
 
 ## Spack breakdown
 
@@ -190,3 +200,16 @@ Native timers and spec counts are medians over completed trials. Builds count no
 | 1000 / bounded | 0 / 5 | 5 | — | — | — | — | — | — | — | — | — |
 | 4000 / lower-only | 0 / 1 | 1 | — | — | — | — | — | — | — | — | — |
 | 4000 / bounded | 0 / 1 | 1 | — | — | — | — | — | — | — | — | — |
+
+## SAT anytime comparison
+
+Times to proof are medians over proved runs, measured from the same in-process start as the checkpoints, including the guided seed and SAT encoding. The main table reports process wall time and peak RSS. Gaps are against the common Clingo/RC2 proven optimum.
+
+| Workload | SAT at 1 s | Guided LNS at 1 s | SAT at 5 s | Guided LNS at 5 s | SAT final | SAT final gap | SAT proofs | SAT time to proof s |
+|---|---|---|---|---|---|---|---:|---:|
+| 250 / lower-only | (357, 24, 572) | (357, 24, 572) | (357, 24, 572) | (357, 24, 572) | (357, 24, 572) | (84, -2, -167) | 0/5 | — |
+| 250 / bounded | (339, 24, 571) | (339, 24, 571) | (339, 24, 571) | (339, 24, 571) | (339, 24, 571) | (66, -2, -168) | 0/5 | — |
+| 1000 / lower-only | (2991, 119, 1854) | (2961, 118, 1871) | (2991, 119, 1854) | (1951, 113, 2336) | (2991, 119, 1854) | (1838, -7, -1089) | 0/5 | — |
+| 1000 / bounded | (3002, 116, 1863) | (2922, 117, 1883) | (3002, 116, 1863) | (1951, 113, 2336) | (3002, 116, 1863) | (1849, -10, -1080) | 0/5 | — |
+| 4000 / lower-only | (74892, 337, 955) | (71827, 339, 1123) | (74892, 337, 955) | (12554, 389, 6873) | (74892, 337, 955) | (70433, -127, -10156) | 0/5 | — |
+| 4000 / bounded | (78767, 340, 731) | (71967, 339, 1124) | (78767, 340, 731) | (11729, 398, 7150) | (78767, 340, 731) | (74293, -125, -10386) | 0/5 | — |

@@ -12,7 +12,11 @@
     "Spack process errors are counted separately from timeouts below; the raw JSON records their diagnostics.",
     "Cost-guided LNS experiment: guided-lns rows and rows suffixed -serial are new isolated runs, interleaved in a fixed solver order with five repeats per workload and no parallel solver jobs. The original rows are unchanged.",
     "The guided version starts from the newest-first Resolvo lock and picks the least-cost variant for every selected release. It frees high miss-cost centers and their one-hop dependency and dependent neighbors (up to 16 packages), never retries the same free set, and uses the same exact subproblems, fixed boundary, lexicographic acceptance, and budget as existing LNS.",
-    "Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 6 wins, 6 losses, 0 ties; kept as a benchmark-only strategy. The seed and neighborhood changed together, so the measurements do not isolate their effects."
+    "Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 6 wins, 6 losses, 0 ties; kept as a benchmark-only strategy. The seed and neighborhood changed together, so the measurements do not isolate their effects.",
+    "In-process SAT experiment: 30 new serial BatSat 0.6.0 runs (RustSAT and rustsat-batsat 0.7.3), compared with previously recorded ExactSolver, guided LNS, and serial Clingo/RC2 samples on the same fixtures. Some trials overlapped ancillary verification on separate CPU cores; these are not controlled speedup measurements.",
+    "The SAT model represents one choice per mandatory package release, with each release reduced to its best build variant under the exact and ABI-relaxed cache rules. The optimizer searches dynamic polynomial watchdog PB upper bounds one objective component at a time, fixing each proved level before optimizing the next. The incumbent starts from a 1 s guided-LNS run, whose time counts against every checkpoint and the 60 s watchdog.",
+    "The first 4000-package pilots were externally stopped before returning a final result. The ten recorded 4000-package trials flush validated incumbent snapshots and use an external watchdog at 59 s that lets the measuring process reap the solver and record RSS; process wall includes teardown. The 250/1000-package runs returned normally following an in-process interruption near the 60 s limit.",
+    "Against guided LNS at the 1 s/5 s checkpoints: 0 wins, 8 losses, 4 ties, 0 unavailable (lexicographic median-low). SAT proved 0/30 optima and did not beat Clingo on time or memory with a proof at 1000 or 4000 packages. The prototype was dropped; only the results are retained."
   ],
   "entries": [
     {
@@ -15961,6 +15965,872 @@
         0,
         0,
         0
+      ]
+    },
+    {
+      "workload": "250 / lower-only",
+      "solver": "sat-batsat",
+      "samples": [
+        {
+          "first_solution_seconds": 0.559730373,
+          "encoding_seconds": 0.023033924,
+          "solve_seconds": 58.9178181,
+          "proof_seconds": null,
+          "variables": 15942,
+          "constraints": 240628,
+          "at_1s": [
+            357,
+            24,
+            572
+          ],
+          "at_5s": [
+            357,
+            24,
+            572
+          ],
+          "objective": [
+            357,
+            24,
+            572
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.51728313900094,
+          "peak_rss_bytes": 83529728
+        },
+        {
+          "first_solution_seconds": 0.522707735,
+          "encoding_seconds": 0.024180088,
+          "solve_seconds": 58.95400688,
+          "proof_seconds": null,
+          "variables": 15942,
+          "constraints": 240628,
+          "at_1s": [
+            357,
+            24,
+            572
+          ],
+          "at_5s": [
+            357,
+            24,
+            572
+          ],
+          "objective": [
+            357,
+            24,
+            572
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.515901974999,
+          "peak_rss_bytes": 77606912
+        },
+        {
+          "first_solution_seconds": 0.614803138,
+          "encoding_seconds": 0.022347132,
+          "solve_seconds": 58.863331888,
+          "proof_seconds": null,
+          "variables": 15942,
+          "constraints": 240628,
+          "at_1s": [
+            357,
+            24,
+            572
+          ],
+          "at_5s": [
+            357,
+            24,
+            572
+          ],
+          "objective": [
+            357,
+            24,
+            572
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.525105674998485,
+          "peak_rss_bytes": 83922944
+        },
+        {
+          "first_solution_seconds": 0.511983693,
+          "encoding_seconds": 0.021766756,
+          "solve_seconds": 58.967022647,
+          "proof_seconds": null,
+          "variables": 15942,
+          "constraints": 240628,
+          "at_1s": [
+            357,
+            24,
+            572
+          ],
+          "at_5s": [
+            357,
+            24,
+            572
+          ],
+          "objective": [
+            357,
+            24,
+            572
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.51627875599661,
+          "peak_rss_bytes": 85360640
+        },
+        {
+          "first_solution_seconds": 0.527377198,
+          "encoding_seconds": 0.02248904,
+          "solve_seconds": 58.950700337,
+          "proof_seconds": null,
+          "variables": 15942,
+          "constraints": 240628,
+          "at_1s": [
+            357,
+            24,
+            572
+          ],
+          "at_5s": [
+            357,
+            24,
+            572
+          ],
+          "objective": [
+            357,
+            24,
+            572
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.516248384999926,
+          "peak_rss_bytes": 80117760
+        }
+      ],
+      "optimum": [
+        273,
+        26,
+        739
+      ],
+      "gap": [
+        84,
+        -2,
+        -167
+      ]
+    },
+    {
+      "workload": "250 / bounded",
+      "solver": "sat-batsat",
+      "samples": [
+        {
+          "first_solution_seconds": 0.505641713,
+          "encoding_seconds": 0.021748833,
+          "solve_seconds": 58.972982495,
+          "proof_seconds": null,
+          "variables": 16753,
+          "constraints": 289908,
+          "at_1s": [
+            339,
+            24,
+            571
+          ],
+          "at_5s": [
+            339,
+            24,
+            571
+          ],
+          "objective": [
+            339,
+            24,
+            571
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.51281606499833,
+          "peak_rss_bytes": 86921216
+        },
+        {
+          "first_solution_seconds": 0.506432077,
+          "encoding_seconds": 0.022232796,
+          "solve_seconds": 58.971925129,
+          "proof_seconds": null,
+          "variables": 16753,
+          "constraints": 289908,
+          "at_1s": [
+            339,
+            24,
+            571
+          ],
+          "at_5s": [
+            339,
+            24,
+            571
+          ],
+          "objective": [
+            339,
+            24,
+            571
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.513759330999164,
+          "peak_rss_bytes": 81809408
+        },
+        {
+          "first_solution_seconds": 0.507981326,
+          "encoding_seconds": 0.021902884,
+          "solve_seconds": 58.970729077,
+          "proof_seconds": null,
+          "variables": 15942,
+          "constraints": 240628,
+          "at_1s": [
+            339,
+            24,
+            571
+          ],
+          "at_5s": [
+            339,
+            24,
+            571
+          ],
+          "objective": [
+            339,
+            24,
+            571
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.51639021399751,
+          "peak_rss_bytes": 86659072
+        },
+        {
+          "first_solution_seconds": 0.502421816,
+          "encoding_seconds": 0.021792179,
+          "solve_seconds": 58.977245775,
+          "proof_seconds": null,
+          "variables": 15942,
+          "constraints": 240628,
+          "at_1s": [
+            339,
+            24,
+            571
+          ],
+          "at_5s": [
+            339,
+            24,
+            571
+          ],
+          "objective": [
+            339,
+            24,
+            571
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.516849826002726,
+          "peak_rss_bytes": 79319040
+        },
+        {
+          "first_solution_seconds": 0.50734447,
+          "encoding_seconds": 0.021652376,
+          "solve_seconds": 58.97160859,
+          "proof_seconds": null,
+          "variables": 16753,
+          "constraints": 289908,
+          "at_1s": [
+            339,
+            24,
+            571
+          ],
+          "at_5s": [
+            339,
+            24,
+            571
+          ],
+          "objective": [
+            339,
+            24,
+            571
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.51331418600603,
+          "peak_rss_bytes": 86786048
+        }
+      ],
+      "optimum": [
+        273,
+        26,
+        739
+      ],
+      "gap": [
+        66,
+        -2,
+        -168
+      ]
+    },
+    {
+      "workload": "1000 / lower-only",
+      "solver": "sat-batsat",
+      "samples": [
+        {
+          "first_solution_seconds": 0.907166972,
+          "encoding_seconds": 0.089770772,
+          "solve_seconds": 58.504791095,
+          "proof_seconds": null,
+          "variables": 86838,
+          "constraints": 5896503,
+          "at_1s": [
+            2991,
+            119,
+            1854
+          ],
+          "at_5s": [
+            2991,
+            119,
+            1854
+          ],
+          "objective": [
+            2991,
+            119,
+            1854
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.565188382002816,
+          "peak_rss_bytes": 344858624
+        },
+        {
+          "first_solution_seconds": 0.906338372,
+          "encoding_seconds": 0.09414944,
+          "solve_seconds": 58.501313492,
+          "proof_seconds": null,
+          "variables": 86838,
+          "constraints": 5896503,
+          "at_1s": [
+            2961,
+            118,
+            1871
+          ],
+          "at_5s": [
+            2961,
+            118,
+            1871
+          ],
+          "objective": [
+            2961,
+            118,
+            1871
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.566424329001165,
+          "peak_rss_bytes": 348655616
+        },
+        {
+          "first_solution_seconds": 0.907862147,
+          "encoding_seconds": 0.093889843,
+          "solve_seconds": 58.501446324,
+          "proof_seconds": null,
+          "variables": 86838,
+          "constraints": 5896503,
+          "at_1s": [
+            2961,
+            118,
+            1871
+          ],
+          "at_5s": [
+            2961,
+            118,
+            1871
+          ],
+          "objective": [
+            2961,
+            118,
+            1871
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.56744005899964,
+          "peak_rss_bytes": 334897152
+        },
+        {
+          "first_solution_seconds": 0.907384574,
+          "encoding_seconds": 0.095991299,
+          "solve_seconds": 58.498278076,
+          "proof_seconds": null,
+          "variables": 87484,
+          "constraints": 6071741,
+          "at_1s": [
+            3080,
+            119,
+            1840
+          ],
+          "at_5s": [
+            3080,
+            119,
+            1840
+          ],
+          "objective": [
+            3080,
+            119,
+            1840
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.564331825997215,
+          "peak_rss_bytes": 345251840
+        },
+        {
+          "first_solution_seconds": 0.906267912,
+          "encoding_seconds": 0.093015107,
+          "solve_seconds": 58.502783595,
+          "proof_seconds": null,
+          "variables": 86838,
+          "constraints": 5896503,
+          "at_1s": [
+            3051,
+            118,
+            1845
+          ],
+          "at_5s": [
+            3051,
+            118,
+            1845
+          ],
+          "objective": [
+            3051,
+            118,
+            1845
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.56768177100457,
+          "peak_rss_bytes": 351543296
+        }
+      ],
+      "optimum": [
+        1153,
+        126,
+        2943
+      ],
+      "gap": [
+        1838,
+        -7,
+        -1089
+      ]
+    },
+    {
+      "workload": "1000 / bounded",
+      "solver": "sat-batsat",
+      "samples": [
+        {
+          "first_solution_seconds": 0.907391211,
+          "encoding_seconds": 0.096173986,
+          "solve_seconds": 58.498577553,
+          "proof_seconds": null,
+          "variables": 86838,
+          "constraints": 5896503,
+          "at_1s": [
+            3002,
+            116,
+            1863
+          ],
+          "at_5s": [
+            3002,
+            116,
+            1863
+          ],
+          "objective": [
+            3002,
+            116,
+            1863
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.57029065099778,
+          "peak_rss_bytes": 346034176
+        },
+        {
+          "first_solution_seconds": 0.907133186,
+          "encoding_seconds": 0.108385585,
+          "solve_seconds": 58.486167876,
+          "proof_seconds": null,
+          "variables": 86838,
+          "constraints": 5896503,
+          "at_1s": [
+            3002,
+            116,
+            1863
+          ],
+          "at_5s": [
+            3002,
+            116,
+            1863
+          ],
+          "objective": [
+            3002,
+            116,
+            1863
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.564667473001464,
+          "peak_rss_bytes": 344330240
+        },
+        {
+          "first_solution_seconds": 0.906496224,
+          "encoding_seconds": 0.094109227,
+          "solve_seconds": 58.501165086,
+          "proof_seconds": null,
+          "variables": 86838,
+          "constraints": 5896503,
+          "at_1s": [
+            2977,
+            116,
+            1864
+          ],
+          "at_5s": [
+            2977,
+            116,
+            1864
+          ],
+          "objective": [
+            2977,
+            116,
+            1864
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.56916628500039,
+          "peak_rss_bytes": 347869184
+        },
+        {
+          "first_solution_seconds": 0.90735086,
+          "encoding_seconds": 0.090993391,
+          "solve_seconds": 58.505889645,
+          "proof_seconds": null,
+          "variables": 86192,
+          "constraints": 5719047,
+          "at_1s": [
+            2922,
+            117,
+            1883
+          ],
+          "at_5s": [
+            2922,
+            117,
+            1883
+          ],
+          "objective": [
+            2922,
+            117,
+            1883
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.56893526099884,
+          "peak_rss_bytes": 335286272
+        },
+        {
+          "first_solution_seconds": 0.907257458,
+          "encoding_seconds": 0.096678659,
+          "solve_seconds": 58.498119577,
+          "proof_seconds": null,
+          "variables": 86838,
+          "constraints": 5896503,
+          "at_1s": [
+            3002,
+            116,
+            1863
+          ],
+          "at_5s": [
+            3002,
+            116,
+            1863
+          ],
+          "objective": [
+            3002,
+            116,
+            1863
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.56420206899929,
+          "peak_rss_bytes": 342106112
+        }
+      ],
+      "optimum": [
+        1153,
+        126,
+        2943
+      ],
+      "gap": [
+        1849,
+        -10,
+        -1080
+      ]
+    },
+    {
+      "workload": "4000 / lower-only",
+      "solver": "sat-batsat",
+      "samples": [
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.988180567,
+          "at_1s": [
+            77299,
+            339,
+            801
+          ],
+          "at_5s": [
+            77299,
+            339,
+            801
+          ],
+          "objective": [
+            77299,
+            339,
+            801
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.445926503998635,
+          "peak_rss_bytes": 5821186048
+        },
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.936307367,
+          "at_1s": [
+            77531,
+            339,
+            790
+          ],
+          "at_5s": [
+            77531,
+            339,
+            790
+          ],
+          "objective": [
+            77531,
+            339,
+            790
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.553490744001465,
+          "peak_rss_bytes": 6673285120
+        },
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.932861973,
+          "at_1s": [
+            70755,
+            339,
+            1194
+          ],
+          "at_5s": [
+            70755,
+            339,
+            1194
+          ],
+          "objective": [
+            70755,
+            339,
+            1194
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.568604959997174,
+          "peak_rss_bytes": 6690586624
+        },
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.935336558,
+          "at_1s": [
+            71978,
+            339,
+            1118
+          ],
+          "at_5s": [
+            71978,
+            339,
+            1118
+          ],
+          "objective": [
+            71978,
+            339,
+            1118
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.6032120939999,
+          "peak_rss_bytes": 7095599104
+        },
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.933568221,
+          "at_1s": [
+            74892,
+            337,
+            955
+          ],
+          "at_5s": [
+            74892,
+            337,
+            955
+          ],
+          "objective": [
+            74892,
+            337,
+            955
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.55723380499694,
+          "peak_rss_bytes": 5795368960
+        }
+      ],
+      "optimum": [
+        4459,
+        464,
+        11111
+      ],
+      "gap": [
+        70433,
+        -127,
+        -10156
+      ]
+    },
+    {
+      "workload": "4000 / bounded",
+      "solver": "sat-batsat",
+      "samples": [
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.93513628,
+          "at_1s": [
+            79054,
+            339,
+            710
+          ],
+          "at_5s": [
+            79054,
+            339,
+            710
+          ],
+          "objective": [
+            79054,
+            339,
+            710
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.572694436996244,
+          "peak_rss_bytes": 6162894848
+        },
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.935395824,
+          "at_1s": [
+            78767,
+            340,
+            731
+          ],
+          "at_5s": [
+            78767,
+            340,
+            731
+          ],
+          "objective": [
+            78767,
+            340,
+            731
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.52397817900055,
+          "peak_rss_bytes": 5278814208
+        },
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.935536025,
+          "at_1s": [
+            78107,
+            338,
+            770
+          ],
+          "at_5s": [
+            78107,
+            338,
+            770
+          ],
+          "objective": [
+            78107,
+            338,
+            770
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.4641348169971,
+          "peak_rss_bytes": 5168316416
+        },
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.921098104,
+          "at_1s": [
+            92854,
+            335,
+            5
+          ],
+          "at_5s": [
+            92854,
+            335,
+            5
+          ],
+          "objective": [
+            92854,
+            335,
+            5
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.45306302300014,
+          "peak_rss_bytes": 5060968448
+        },
+        {
+          "proof_seconds": null,
+          "first_solution_seconds": 0.936387206,
+          "at_1s": [
+            77288,
+            339,
+            807
+          ],
+          "at_5s": [
+            77288,
+            339,
+            807
+          ],
+          "objective": [
+            77288,
+            339,
+            807
+          ],
+          "proven_optimal": false,
+          "status": "timeout",
+          "wall_seconds": 59.84729657499702,
+          "peak_rss_bytes": 4829102080
+        }
+      ],
+      "optimum": [
+        4474,
+        465,
+        11117
+      ],
+      "gap": [
+        74293,
+        -125,
+        -10386
       ]
     }
   ],
