@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use boba_abi::CompilerFamily;
+use boba_abi::{CRuntime, CompilerFamily};
 use boba_core::{Arch, Env, Os, Target};
 
 use crate::{BuildBackend, BuildContext, Error, cmake::run_program};
@@ -41,6 +41,29 @@ impl BuildBackend for MsBuildBackend {
 
     fn build(&self, ctx: &BuildContext) -> Result<(), Error> {
         let args = build_args(ctx)?;
+        let runtime = match ctx.abi.c_runtime {
+            CRuntime::Msvcrt {
+                static_link: false,
+                debug: false,
+            } => "/MD",
+            CRuntime::Msvcrt {
+                static_link: false,
+                debug: true,
+            } => "/MDd",
+            CRuntime::Msvcrt {
+                static_link: true,
+                debug: false,
+            } => "/MT",
+            CRuntime::Msvcrt {
+                static_link: true,
+                debug: true,
+            } => "/MTd",
+            _ => {
+                return Err(Error::UnsupportedPlatform(
+                    "MSBuild without an MSVC runtime",
+                ));
+            }
+        };
         const PROGRAM: &str = "MSBuild.exe";
         let executable = vc_tools(&ctx.toolchain.cc)
             .and_then(|tools| tools.ancestors().nth(4))
@@ -49,7 +72,7 @@ impl BuildBackend for MsBuildBackend {
             .or_else(|| ctx.env.find_program(Path::new(PROGRAM)))
             .ok_or(Error::ProgramNotFound(PROGRAM))?;
         run_program(ctx, &executable, PROGRAM, "build", args, |cmd| {
-            cmd.current_dir(&ctx.source_dir);
+            cmd.current_dir(&ctx.source_dir).env("_CL_", runtime);
             if !ctx.dependency_prefixes.is_empty() {
                 for (variable, directory) in [("BobaInclude", "include"), ("BobaLib", "lib")] {
                     let paths = ctx
@@ -330,6 +353,7 @@ mod tests {
             ctx.build_dir = temp.path().join("build with spaces");
             ctx.host = host.clone();
             ctx.toolchain = toolchain.clone();
+            ctx.abi = toolchain.abi_profile(&ctx.profile, None).unwrap();
             ctx.env = msvc_build_env(env.clone(), toolchain).unwrap();
             ctx.dependency_prefixes = vec![temp.path().join("locked dependency")];
             let dependency = &ctx.dependency_prefixes[0];
@@ -387,7 +411,9 @@ mod tests {
             fs::write(ctx.source_dir.join("test.sln"), SOLUTION).unwrap();
             fs::write(
                 ctx.source_dir.join("test.c"),
-                "#include <boba_dependency.h>\n__declspec(dllexport) int answer(void) { return boba_dependency(); }",
+                "#include <boba_dependency.h>\n\
+                 #if !defined(_DLL) || !defined(_DEBUG)\n#error expected the ABI's /MDd\n#endif\n\
+                 __declspec(dllexport) int answer(void) { return boba_dependency(); }",
             )
             .unwrap();
             fs::write(ctx.source_dir.join("test.h"), "int answer(void);").unwrap();
@@ -433,7 +459,7 @@ mod tests {
     <UseDebugLibraries>true</UseDebugLibraries>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
-  <ItemGroup><ClCompile Include="test.c" /></ItemGroup>
+  <ItemGroup><ClCompile Include="test.c"><RuntimeLibrary>MultiThreaded</RuntimeLibrary></ClCompile></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="CheckOutDir">
     <WriteLinesToFile File="$(OutDirCheckFile)" Lines="OutDir" Overwrite="true" />

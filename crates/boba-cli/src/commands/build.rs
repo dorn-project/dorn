@@ -226,6 +226,9 @@ fn record_backend_options(
         (Os::Macos, "autotools") => {
             options.insert("boba.darwin-backend-args".into(), "1".into());
         }
+        (Os::Windows, "msbuild") => {
+            options.insert("boba.msbuild-driver".into(), "1".into());
+        }
         _ => {}
     }
 }
@@ -316,6 +319,23 @@ mod tests {
     use boba_core::{Digest, PackageId, SourceId, Version};
 
     use super::*;
+
+    #[test]
+    fn msbuild_revision_only_marks_windows_msbuild_options() {
+        for (triple, backend, expected) in [
+            ("x86_64-windows-msvc", "msbuild", Some("1")),
+            ("x86_64-windows-msvc", "cmake", None),
+            ("x86_64-linux-gnu", "msbuild", None),
+        ] {
+            let target = triple.parse().unwrap();
+            let mut options = BTreeMap::new();
+            record_backend_options(&mut options, backend, &target, &target);
+            assert_eq!(
+                options.get("boba.msbuild-driver").map(String::as_str),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn elf_recipe_revision_invalidates_old_cache_keys() {
