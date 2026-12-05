@@ -258,12 +258,12 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
                 .or_else(|| value.strip_prefix('[').and_then(|s| s.strip_suffix(']')));
             let refs = match sequence {
                 Some(items) if items.trim().is_empty() => Some(Vec::new()),
-                Some(items) => items
+                items => items
+                    .unwrap_or(&value)
                     .trim_end_matches(',')
                     .split(',')
                     .map(|item| literal(item.trim()))
                     .collect::<Option<Vec<_>>>(),
-                None => literal(&value).map(|s| vec![s]),
             };
             if let Some(refs) = refs {
                 for reference in refs {
@@ -314,6 +314,16 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_unparenthesized_requires_tuples() {
+        assert_eq!(
+            parse("requires = \"fmt/11.1.4\", \"zlib/1.3.1\"").0.len(),
+            2
+        );
+        assert_eq!(parse("requires = 'fmt/11.1.4',").0.len(), 1);
+        assert_eq!(parse("requires = 'fmt/11.1.4', dynamic").0.len(), 0);
+    }
 
     #[test]
     fn short_conan_range_bounds_compare_full_versions() {
