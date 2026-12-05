@@ -49,7 +49,7 @@ class SolverBoundsTest(unittest.TestCase):
                     patch("builtins.print"):
                 solver_bounds.main()
             self.assertEqual(worker.call_count, 9)
-            self.assertTrue(all(call.args[0] == work for call in worker.call_args_list))
+            self.assertTrue(all(call.args[0] == work.resolve() for call in worker.call_args_list))
 
     def test_incremental_preserves_arm64_fixture_target(self):
         with TemporaryDirectory() as tmp:
