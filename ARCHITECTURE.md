@@ -707,9 +707,10 @@ that require running their target binaries during configuration need a cross-bui
 override or recipe. Use a separate install prefix when keeping multiple targets.
 
 X2 remote execution is deferred: matching target ABI alone does not describe a
-remote worker's host tools, SDK/sysroot, environment, or isolation. Define a
-hermetic worker input and trust model before sending builds to workers; signed
-remote cache reuse does not solve that problem.
+remote worker's host tools, SDK/sysroot, environment, or isolation. See
+[docs/remote-execution.md](docs/remote-execution.md) for the proposed threat
+model, worker-input content addressing, per-OS isolation, result trust, cache
+interaction, determinism checks, and open questions before implementation.
 
 ## 9. Open questions
 
