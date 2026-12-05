@@ -3,6 +3,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import sys
 import unittest
 
 from solver_baselines import ADAPTERS, add_resolvo, add_spack, measure, summarize
@@ -10,6 +11,7 @@ from spack_joint import cache_entries, decode
 
 
 class BaselinesTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux /proc and GNU time")
     def test_joint_encodings(self):
         a, b, c = "1.0.0", "2.0.0", "3.0.0"
         packages = {"root": {a: {"dep": [a, a]}, b: {"dep": [b, b]}, c: {"dep": [c, c]}},
