@@ -382,7 +382,7 @@ fn convert_port(
                         "vcpkg_from_sourceforge uses dynamic variable expansion".into(),
                     ));
                 }
-                let mut path = format!("https://sourceforge.net/projects/{project}/files");
+                let mut path = format!("https://downloads.sourceforge.net/project/{project}");
                 if let Some(r) = repo.filter(|s| !s.is_empty()) {
                     path.push('/');
                     path.push_str(r.trim_matches('/'));

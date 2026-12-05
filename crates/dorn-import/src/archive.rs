@@ -96,7 +96,9 @@ pub fn fetch_and_verify(
 
     let agent = ureq::Agent::config_builder()
         .https_only(true)
-        .timeout_global(Some(Duration::from_secs(60)))
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_body(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_secs(45)))
         .build()
         .new_agent();
 
