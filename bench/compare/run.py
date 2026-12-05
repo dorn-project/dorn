@@ -122,7 +122,7 @@ class Session:
     def conan_profile(self):
         self.call(["profile", "detect", "--force"])
 
-    def spack_config(self, *, repo=None, jobs=4):
+    def spack_config(self, *, repo=None, jobs=4, env=None):
         config = Path(self.env["SPACK_USER_CONFIG_PATH"])
         universe.dump(config / "config.yaml", "config:\n" +
                       f"  install_tree:\n    root: {quote(self.work / 'spack-opt')}\n"
@@ -135,12 +135,15 @@ class Session:
         universe.dump(config / "bootstrap.yaml", f"bootstrap:\n  root: {quote(self.work / 'spack-bootstrap')}\n")
         if repo is not None:
             universe.dump(config / "repos.yaml", f"repos:\n  - {quote(repo)}\n")
-        if Session.compiler_config is None:
+        if env is not None or Session.compiler_config is None:
             dirs = sorted({str(Path(path).parent)
                            for name in ("gcc", "clang", "gfortran", "cl") if (path := shutil.which(name))})
-            self.call(["compiler", "find", "--scope=user", *dirs])
-            Session.compiler_config = [(p.relative_to(config), p.read_text())
-                                       for p in config.rglob("compilers.yaml")]
+            if env is not None:
+                self.call(["-e", env, "compiler", "find", *dirs])
+            else:
+                self.call(["compiler", "find", "--scope=user", *dirs])
+                Session.compiler_config = [(p.relative_to(config), p.read_text())
+                                           for p in config.rglob("compilers.yaml")]
         else:
             for relative, contents in Session.compiler_config:
                 universe.dump(config / relative, contents)

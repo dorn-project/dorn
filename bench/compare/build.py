@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import platform
@@ -142,21 +143,25 @@ def run_vcpkg(session, libraries, pins, jobs, failed):
 
 def run_spack(session, libraries, jobs, failed):
     work = session.work
-    session.spack_config(jobs=jobs)
-    # System developer tools are allowed, but the libraries under test must not be external.
-    session.call(["external", "find", "cmake", "gmake", "pkgconfig"])
+    session.env["SPACK_DISABLE_LOCAL_CONFIG"] = "1"
+    config_dir = Path(session.env["SPACK_USER_CONFIG_PATH"])
     specs = [f"{name}@={spec['version']}" + ("~shared" if name in ("zlib", "fmt") else " libs=static")
              for name, spec in libraries.items()]
     env = work / "spack-env"
-    universe.dump(env / "spack.yaml", "spack:\n  view: false\n  specs:\n" +
+    # Spack 0.23 still reads site scope with local config disabled; replace its package settings.
+    universe.dump(env / "spack.yaml", "spack:\n  view: false\n  packages:: {}\n" +
+                  f"  include: [{json.dumps(str(config_dir))}]\n  specs:\n" +
                   "".join(f"  - '{spec}'\n" for spec in specs))
+    session.spack_config(jobs=jobs, env=env)
+    # Only the benchmark's explicitly detected developer tools may be external.
+    session.call(["-e", env, "external", "find", "cmake", "gmake", "pkgconfig"])
     cold = measured(session, ["-e", env, "install", "--no-cache", "--fail-fast", "-j", jobs])
     mirror = work / "spack-binaries"
     mirror.mkdir()
     session.call(["-e", env, "buildcache", "push", "--unsigned", "--update-index", "--fail-fast",
                   mirror.as_uri(), *specs])
-    session.call(["mirror", "add", "--unsigned", "bench-local", mirror.as_uri()])
-    config = Path(session.env["SPACK_USER_CONFIG_PATH"]) / "config.yaml"
+    session.call(["-e", env, "mirror", "add", "--unsigned", "bench-local", mirror.as_uri()])
+    config = config_dir / "config.yaml"
     original = config.read_text()
     universe.dump(config, original.replace("spack-opt", "spack-restored"))
     warm = measured(session, ["-e", env, "install", "--cache-only", "--only-concrete", "--fail-fast", "-j", jobs])
