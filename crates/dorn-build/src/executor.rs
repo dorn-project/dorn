@@ -15,11 +15,16 @@ use dorn_core::{Digest, PackageId, Target};
 use dorn_planner::{Action, Plan};
 use dorn_toolchain::{ProbeEnv, Toolchain};
 
-use crate::{BuildBackend, BuildContext, Error, staging::stage_source};
+use crate::{
+    BuildBackend, BuildContext, Error,
+    staging::{SourceSidecars, apply_patches, stage_source_with},
+};
 
 pub struct ExecutionContext<'a> {
     pub cache: &'a LocalBinaryCache<'a>,
     pub source_checksums: &'a BTreeMap<PackageId, Digest>,
+    /// Verified Git registry sidecars, keyed like `source_checksums`.
+    pub sidecars: &'a BTreeMap<PackageId, SourceSidecars>,
     pub build_root: &'a Path,
     pub staging_root: &'a Path,
     pub backends: &'a BTreeMap<PackageId, &'a dyn BuildBackend>,
@@ -162,7 +167,16 @@ fn execute_unit(
             Err(error) => return Err(error.into()),
         }
     }
-    let source_dir = stage_source(ctx.cache.cas, archive, &source)?;
+    let sidecars = ctx.sidecars.get(&unit.package);
+    let source_dir = stage_source_with(
+        ctx.cache.cas,
+        archive,
+        &source,
+        sidecars.map(|sidecars| sidecars.strip_components),
+    )?;
+    if let Some(sidecars) = sidecars {
+        apply_patches(&source_dir, &sidecars.patches)?;
+    }
     fs::create_dir_all(&install_dir)?;
     let context = BuildContext {
         package: unit.package.clone(),
@@ -178,6 +192,7 @@ fn execute_unit(
         env: ctx.env.clone(),
         jobs,
         allow_unsandboxed: ctx.allow_unsandboxed,
+        recipe: sidecars.and_then(|sidecars| sidecars.recipe.clone()),
     };
     let non_hermetic = backend.non_hermetic(&context)?;
     backend.configure(&context)?;

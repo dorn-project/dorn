@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, num::NonZeroUsize, path::Path};
 use dorn_abi::CompilerFamily;
 use dorn_build::{
     AutotoolsBackend, BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, MsBuildBackend,
-    RecipeBackend, execute,
+    RecipeBackend, execute, staging::SourceSidecars,
 };
 use dorn_cache::{BinaryCache, LocalBinaryCache, RemoteBinaryCache};
 use dorn_cas::LocalCas;
@@ -91,6 +91,7 @@ pub(super) fn build(
     let (env, msvc_toolset) = dorn_toolchain::msvc_build_env_with_identity(env, &toolchain)?;
     let mut configs = BTreeMap::new();
     let mut backends = BTreeMap::<_, &dyn BuildBackend>::new();
+    let mut sidecars = BTreeMap::new();
     for (package, checksum) in &sources {
         let entry = project.lock.packages.iter().find(|locked| {
             locked.name == package.name
@@ -110,34 +111,59 @@ pub(super) fn build(
             }
             .into());
         }
+        let mut sidecar_key = None;
         if let Some(registry) = project.git(package) {
             let release = registry.release(package)?;
-            // shortcut: staging auto-strips a sole top-level directory, which matches only
-            // strip 1; other strips, patches and recipe sidecars need a dorn-build staging hook.
-            if release.source.strip_components != 1
-                || release.build.recipe.is_some()
-                || !release.build.patches.is_empty()
-            {
-                return Err(Error::RegistryConfig(format!(
-                    "{} {} needs Git registry recipe/patch staging, which is not supported yet",
-                    package.name, package.version
-                )));
-            }
+            let (recipe, patches) = registry.sidecars(package)?;
+            let recipe = recipe
+                .map(|bytes| {
+                    release
+                        .verify_recipe(&package.name, &bytes)
+                        .map_err(|error| {
+                            Error::RegistryConfig(format!(
+                                "{} {} recipe: {error}",
+                                package.name, package.version
+                            ))
+                        })?;
+                    Ok::<_, Error>(String::from_utf8(bytes).expect("verify_recipe checks UTF-8"))
+                })
+                .transpose()?;
+            // Sidecars change the staged tree, so they are part of the build key.
+            sidecar_key = Some(format!(
+                "strip={};recipe={};patches={}",
+                release.source.strip_components,
+                release
+                    .build
+                    .recipe
+                    .map(|digest| digest.to_string())
+                    .unwrap_or_default(),
+                release
+                    .build
+                    .patches
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ));
+            sidecars.insert(
+                package.clone(),
+                SourceSidecars {
+                    strip_components: release.source.strip_components,
+                    recipe,
+                    patches,
+                },
+            );
         }
         let backend =
             build_backend_with_compiler(package, &summary.build.backend, &target, || {
                 Some(toolchain.compiler.family)
             })?;
         backends.insert(package.clone(), backend);
-        configs.insert(
-            package.key(),
-            vec![build_config(
-                summary,
-                &toolchain,
-                profile,
-                msvc_toolset.as_deref(),
-            )],
-        );
+        let mut config = build_config(summary, &toolchain, profile, msvc_toolset.as_deref());
+        if let Some(key) = sidecar_key {
+            config.options.insert("dorn.git-sidecars".into(), key);
+        }
+        configs.insert(package.key(), vec![config]);
     }
     let remote = project
         .cache
@@ -185,6 +211,7 @@ pub(super) fn build(
         &ExecutionContext {
             cache,
             source_checksums: &sources,
+            sidecars: &sidecars,
             build_root: &paths.build,
             staging_root: &paths.staging,
             backends: &backends,

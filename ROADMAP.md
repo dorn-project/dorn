@@ -120,7 +120,7 @@ the controls that stayed out of production. Performance was measured on Linux x8
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
 | [x] **G11** Git registry v1 client | registry, lockfile, manifest, cli | G9 | Ubuntu | Partial-clone SHA-256 cache, signed checkpoints and rollback protection, lazy shards, lock snapshots, SHA-512 and provenance (no lock version bump), offline replay, BLAKE3+SHA-256/SHA-512 checks on every CAS hit, opt-in `dorn-project/registry` default. Verified on Linux x86-64 with `file://` fixtures; Windows and macOS unverified. |
-| [ ] **G12** Git registry sidecar staging | build, registry | G11 | Any | Apply recipe sidecars, ordered patches and `strip_components` at build time without mutating CAS; builds of such releases fail explicitly until then. |
+| [x] **G12** Git registry sidecar staging | build, registry | G11 | Linux x86-64 | Apply recipe sidecars, ordered patches and `strip_components` at build time without mutating CAS. Explicit strips need a single-directory chain; patch application uses `git apply`. |
 
 ## Remaining limitations
 

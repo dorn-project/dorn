@@ -476,6 +476,7 @@ pub(crate) mod tests {
             dependency_prefixes: ["prefix a".into(), "prefix b".into()].into(),
             env: ProbeEnv::default(),
             allow_unsandboxed: false,
+            recipe: None,
             jobs: 3,
         }
     }

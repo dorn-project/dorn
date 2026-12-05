@@ -867,8 +867,13 @@ so a newer signed head never moves an existing lock; if resolution fails against
 it relocks from the current signed head. Fetch, build and install always replay the
 recorded snapshot, and offline never fetches. Locking downloads no archive; fetch
 verifies BLAKE3 plus every recorded SHA-256/SHA-512 before CAS import and on every
-CAS hit. Builds of releases with recipe/patch sidecars or `strip_components != 1`
-fail explicitly until build staging supports them.
+CAS hit. Builds read a release's sidecars from the recorded snapshot and verify their
+BLAKE3 digests (and the recipe's identity, source and patch list against the release).
+Staging then strips exactly `strip_components` leading directories, which must form a
+single-directory chain, and applies the `-p1` patches in order with `git apply` (no
+fuzz, no paths outside the tree, no repository config from the archive). The extracted
+tree never aliases CAS content. A sidecar `recipe.toml` replaces any recipe in the
+archive. Strip count, recipe and patch digests are part of the build key.
 
 ### SBOM, compiler commands, and local publication
 
