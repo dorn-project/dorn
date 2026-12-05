@@ -211,15 +211,31 @@ fn build_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
         format!("/p:OutDir={out}\\").into(),
     ];
     if !ctx.dependency_prefixes.is_empty() {
-        let props = std::path::absolute(ctx.build_dir.join("dependency-paths.props"))?;
-        fs::write(
-            &props,
-            "<Project><PropertyGroup>\
-             <IncludePath>$(BobaInclude);$(IncludePath)</IncludePath>\
-             <LibraryPath>$(BobaLib);$(LibraryPath)</LibraryPath>\
-             </PropertyGroup></Project>",
-        )?;
-        args.push(format!("/p:ForceImportBeforeCppTargets={}", path_property(&props)?).into());
+        let extensions = std::path::absolute(ctx.build_dir.join("msbuild-user-extensions"))?;
+        for version in ["Current", "15.0"] {
+            let imports = extensions
+                .join(version)
+                .join("Imports/Microsoft.Common.props/ImportAfter");
+            fs::create_dir_all(&imports)?;
+            fs::write(
+                imports.join("boba-dependency-paths.targets"),
+                r#"<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="BobaDependencyPaths" BeforeTargets="SetBuildDefaultEnvironmentVariables">
+    <PropertyGroup>
+      <IncludePath>$(BobaInclude);$(IncludePath)</IncludePath>
+      <LibraryPath>$(BobaLib);$(LibraryPath)</LibraryPath>
+    </PropertyGroup>
+  </Target>
+</Project>"#,
+            )?;
+        }
+        args.push(
+            format!(
+                "/p:MSBuildUserExtensionsPath={}",
+                path_property(&extensions)?
+            )
+            .into(),
+        );
     }
     if let Some(version) = vc_tools(&ctx.toolchain.cc)
         .and_then(Path::file_name)
@@ -698,6 +714,11 @@ mod tests {
                 ""
             };
             fs::write(ctx.source_dir.join("test.vcxproj"), PROJECT).unwrap();
+            fs::write(
+                ctx.source_dir.join("package-hook.props"),
+                r#"<Project><PropertyGroup><BobaPackageHookLoaded>true</BobaPackageHookLoaded></PropertyGroup></Project>"#,
+            )
+            .unwrap();
             fs::write(ctx.source_dir.join("test.sln"), SOLUTION).unwrap();
             fs::write(
                 ctx.source_dir.join("test.c"),
@@ -768,8 +789,10 @@ mod tests {
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ItemGroup><ClCompile Include="test.c"><RuntimeLibrary>MultiThreaded</RuntimeLibrary></ClCompile></ItemGroup>
+  <PropertyGroup><ForceImportBeforeCppTargets>$(MSBuildProjectDirectory)\package-hook.props</ForceImportBeforeCppTargets></PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="CheckOutDir">
+    <Error Condition="'$(BobaPackageHookLoaded)' != 'true'" Text="package ForceImportBeforeCppTargets hook was not imported" />
     <WriteLinesToFile File="$(OutDirCheckFile)" Lines="OutDir" Overwrite="true" />
   </Target>
 </Project>"#;
