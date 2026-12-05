@@ -68,7 +68,7 @@ impl Upstream {
     }
 
     fn url(&self) -> String {
-        format!("file://{}", self.work.display())
+        url::Url::from_directory_path(&self.work).unwrap().into()
     }
 
     /// Commits the fixture re-signed at `sequence`, with an optional shard edit.
