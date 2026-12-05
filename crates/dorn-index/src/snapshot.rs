@@ -72,9 +72,11 @@ pub struct Signatures {
 }
 
 /// Persist the last accepted head per configured registry identity and update ref.
+/// Only the signed sequence and manifest digest identify the trusted checkpoint.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Checkpoint {
+    /// The observed Git commit, recorded for retrieval but not authenticated.
     pub revision: GitOid,
     pub sequence: u64,
     pub manifest: Digest,
@@ -119,8 +121,9 @@ impl Manifest {
         Ok(index)
     }
 
-    /// Check a new or cached head after signature verification. For a changed revision,
-    /// the caller must separately prove Git ancestry before persisting this checkpoint.
+    /// Check freshness and rollback after verifying the manifest signature and identity.
+    /// A higher sequence advances the checkpoint; an equal sequence requires the
+    /// same manifest digest. The returned revision is observational, not a trust input.
     pub fn check_head(
         &self,
         revision: &GitOid,
@@ -139,7 +142,8 @@ impl Manifest {
         };
         if self.sequence < minimum_sequence
             || previous.is_some_and(|old| {
-                next != *old && (next.sequence <= old.sequence || next.revision == old.revision)
+                next.sequence < old.sequence
+                    || (next.sequence == old.sequence && next.manifest != old.manifest)
             })
         {
             return Err(Error::Rollback);

@@ -118,7 +118,8 @@ fn authentication_and_head_policy_are_independent() {
     let mut manifest = Manifest::parse(MANIFEST).unwrap();
     let signatures = Signatures::parse(SIGNATURES).unwrap();
     let revision: GitOid = "a".repeat(64).parse().unwrap();
-    let next: GitOid = "b".repeat(64).parse().unwrap();
+    let mirror_revision: GitOid = "b".repeat(64).parse().unwrap();
+    let next: GitOid = "c".repeat(64).parse().unwrap();
     assert!("a".repeat(40).parse::<GitOid>().is_err());
     assert!("A".repeat(64).parse::<GitOid>().is_err());
     assert!("0".repeat(64).parse::<GitOid>().is_err());
@@ -152,8 +153,16 @@ fn authentication_and_head_policy_are_independent() {
         manifest.check_head(&revision, when, 0, Some(&old)).unwrap(),
         old
     );
+    let mirrored = manifest
+        .check_head(&mirror_revision, when, 0, Some(&old))
+        .unwrap();
+    assert_eq!(mirrored.revision, mirror_revision);
+    assert_eq!(mirrored.sequence, old.sequence);
+    assert_eq!(mirrored.manifest, old.manifest);
+    let mut conflicting = manifest.clone();
+    conflicting.expires_at += 1;
     assert!(matches!(
-        manifest.check_head(&next, when, 0, Some(&old)),
+        conflicting.check_head(&next, when, 0, Some(&old)),
         Err(Error::Rollback)
     ));
     manifest.sequence -= 1;
@@ -166,16 +175,22 @@ fn authentication_and_head_policy_are_independent() {
         signatures.verify(&manifest, &manifest.registry, &[pin()]),
         Err(Error::Signature)
     ));
-    assert!(matches!(
-        manifest.check_head(&revision, when, 0, Some(&old)),
-        Err(Error::Rollback)
-    ));
+    Signatures::sign(&manifest, &[[42; 32]])
+        .unwrap()
+        .verify(&manifest, &manifest.registry, &[pin()])
+        .unwrap();
+    // A fresh signed update needs no relationship to the last mirror's commit.
+    let updated = manifest
+        .check_head(&next, when, 0, Some(&mirrored))
+        .unwrap();
+    assert_eq!(updated.revision, next);
+    assert_eq!(updated.sequence, old.sequence + 1);
     assert_eq!(
         manifest
-            .check_head(&next, when, 0, Some(&old))
+            .check_head(&revision, when, 0, Some(&old))
             .unwrap()
-            .revision,
-        next
+            .sequence,
+        old.sequence + 1
     );
     assert_ne!(old.manifest, Digest::of(b"changed"));
 }
