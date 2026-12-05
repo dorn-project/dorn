@@ -520,10 +520,11 @@ fn search_unfrozen(
         models.len() as u64,
         root.dependencies.len() as u64,
     );
-    let mut work_left = experiment.as_ref().map_or(
-        available_ms.saturating_mul(BLOCKER_UNITS_PER_MS),
-        |experiment| experiment.work_budget(budget.seconds, available_ms),
-    );
+    let mut work_left = experiment
+        .as_ref()
+        .map_or(blocker_work_budget(available_ms), |experiment| {
+            experiment.work_budget(budget.seconds, available_ms)
+        });
     let unscaled_budget = work_left;
     if !frozen.is_empty() {
         work_left = work_left.saturating_mul(order.len() as u64) / incumbent.len().max(1) as u64;
@@ -715,6 +716,10 @@ fn unsupported(dep: &DependencySpec) -> bool {
 fn refinement_allowance(remaining_units: u64, partial_exact_seconds: f64) -> f64 {
     let blocker_seconds = remaining_units as f64 / (1_000 * BLOCKER_UNITS_PER_MS) as f64;
     (blocker_seconds - partial_exact_seconds).max(0.0) * EXACT_BUDGET_FRACTION
+}
+
+fn blocker_work_budget(available_ms: u64) -> u64 {
+    available_ms.saturating_mul(BLOCKER_UNITS_PER_MS)
 }
 
 fn neighborhood_available_ms(seconds: u64, releases: u64, root_dependencies: u64) -> u64 {
@@ -1009,7 +1014,7 @@ mod tests {
         let neighborhood_work_budget = |seconds, releases, root_dependencies, blocker| {
             let available = neighborhood_available_ms(seconds, releases, root_dependencies);
             if blocker {
-                available.saturating_mul(BLOCKER_UNITS_PER_MS)
+                blocker_work_budget(available)
             } else {
                 research::Search::new(Strategy::CostGuided, true).work_budget(seconds, available)
             }

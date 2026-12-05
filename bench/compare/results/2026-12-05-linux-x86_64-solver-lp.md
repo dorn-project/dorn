@@ -16,8 +16,11 @@ dual certification, seed repair and any neighborhood search to the same
 process-wall deadline. Resolvo prefers the largest-positive LP weight per
 package (ties go to newer releases). A disagreement neighborhood frees the
 center and the incumbent dependencies and parents that prevent a more
-strongly supported release. It uses the same size and work caps as
-blocker hybrid (`core`). The wall limit discards unfinished optimization.
+strongly supported release. The historical LP rows used the smaller legacy
+work allowance (180,000 work units per requested second), not the static
+blocker allowance. The current research runner uses the same size caps and
+static work allowance for LP and blocker hybrid (`core`); the historical rows
+have not been rerun. The wall limit discards unfinished optimization.
 
 The primal objective is a floating-point estimate. For a sound stop, the
 solver checks the dual prices in fixed-point integer arithmetic: it sums

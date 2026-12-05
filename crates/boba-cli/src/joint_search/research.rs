@@ -74,6 +74,9 @@ impl Search {
     }
 
     pub(super) fn work_budget(&self, seconds: u64, available_ms: u64) -> u64 {
+        if matches!(self.strategy, Strategy::Lp(_)) {
+            return blocker_work_budget(available_ms);
+        }
         let limit = seconds.saturating_mul(180_000);
         if self.deterministic && matches!(self.strategy, Strategy::CostGuided) {
             available_ms.saturating_mul(320).min(limit)
@@ -135,6 +138,22 @@ impl Search {
                     .max_by(|a, b| lp.weights[&a.id].total_cmp(&lp.weights[&b.id]))?;
                 blockers(best)
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lp_uses_the_blocker_work_allowance() {
+        let lp = Search::new(Strategy::Lp(MissRelaxation::default()), true);
+        for available_ms in [0, 2_782, u64::MAX] {
+            assert_eq!(
+                lp.work_budget(5, available_ms),
+                blocker_work_budget(available_ms)
+            );
         }
     }
 }
