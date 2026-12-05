@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-abi"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dorn-core",
  "serde",
@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-build"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "criterion",
  "dorn-abi",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-cache"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64",
  "criterion",
@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-cas"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "criterion",
  "dorn-core",
@@ -528,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "semver",
@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-index"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64",
  "dorn-core",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-install"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "criterion",
  "dorn-cache",
@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-lockfile"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dorn-core",
  "serde",
@@ -615,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-manifest"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dorn-core",
  "serde",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-migrate"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dorn-cas",
  "dorn-core",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-planner"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dorn-abi",
  "dorn-cache",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-recipe"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dorn-core",
  "serde",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-registry"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64",
  "dorn-cas",
@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-resolver"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dorn-abi",
  "dorn-core",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "dorn-toolchain"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dorn-abi",
  "dorn-core",
