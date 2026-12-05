@@ -105,6 +105,16 @@ the controls that stayed out of production. Performance was measured on Linux x8
 | [x] **G9** Git registry v2 format | index | G2, G3 | Ubuntu | Registry spec, schemas and fixture; wire encoding, validation and signing API. Verified on Linux x86-64; Linux ARM64, Windows and macOS unverified. |
 | [ ] **G10** Git registry maintenance | index | G9 | Any | Deterministic index generation, local verification and signing tools, key management, CI, and golden packages. |
 
+### Product readiness (first public release preparation)
+
+| Item | Area | Agent OS | Notes |
+| --- | --- | --- | --- |
+| [x] **PR1** CLI ergonomics, diagnostics, completions & config | `dorn-cli` | Linux | Actionable `error:`/`caused by:`/`hint:`, `--color` (`NO_COLOR`/`CLICOLOR_FORCE`), `dorn completions` (5 shells), `dorn config [--json]`, `config.toml` with CLI > env > file > default precedence (no solver settings). |
+| [x] **PR2** Security policy, threat model & `cargo-deny` | `SECURITY.md`, `docs/security.md`, `deny.toml` | Linux | Audited fetch/verify/TLS/sandbox paths; `cargo deny check` passes (`advisories ok, bans ok, licenses ok, sources ok`). |
+| [x] **PR3** User docs & runnable examples | `README.md`, `docs/`, `examples/c-recipe/` | Linux | Getting started, concepts, manifest/lock, configuration, registries, migration, troubleshooting; all documented commands and both examples executed natively on Linux x86-64. |
+| [x] **PR4** Release packaging & installers | `.github/workflows/release.yml`, `dist/`, `install.{sh,ps1}` | Linux | Reproducible tarball + `SHA256SUMS.txt` + `install.sh` (including checksum rejection) verified on Linux x86-64. Native builds/installers on Linux aarch64, macOS arm64/x86-64, and Windows x64 (`install.ps1`) unverified. |
+| [x] **PR5** Versioning, crate metadata & changelog | `Cargo.toml`, `crates/dorn-cli/Cargo.toml`, `CHANGELOG.md` | Linux | Version `0.1.0`, `dorn-project/dorn` metadata, `CHANGELOG.md`, `cargo package --list` checked; `publish = false` kept and no release/tag published. |
+
 ## Remaining limitations
 
 - **Native validation:** Windows ARM64 is cross-build only (MSBuild); native

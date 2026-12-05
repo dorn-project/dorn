@@ -3,29 +3,33 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 publish = false
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/nolantw/boba"
+repository = "https://github.com/dorn-project/dorn"
+homepage = "https://github.com/dorn-project/dorn"
+documentation = "https://github.com/dorn-project/dorn/tree/main/docs"
+keywords = ["package-manager", "cpp", "c", "build", "cmake"]
+categories = ["development-tools::build-utils", "command-line-utilities"]
 
 [workspace.dependencies]
-dorn-core = { path = "crates/dorn-core" }
-dorn-manifest = { path = "crates/dorn-manifest" }
-dorn-lockfile = { path = "crates/dorn-lockfile" }
-dorn-abi = { path = "crates/dorn-abi" }
-dorn-toolchain = { path = "crates/dorn-toolchain" }
-dorn-cas = { path = "crates/dorn-cas" }
-dorn-registry = { path = "crates/dorn-registry" }
-dorn-index = { path = "crates/dorn-index" }
-dorn-resolver = { path = "crates/dorn-resolver" }
-dorn-planner = { path = "crates/dorn-planner" }
-dorn-recipe = { path = "crates/dorn-recipe" }
-dorn-cache = { path = "crates/dorn-cache" }
-dorn-build = { path = "crates/dorn-build" }
-dorn-install = { path = "crates/dorn-install" }
-dorn-migrate = { path = "crates/dorn-migrate" }
+dorn-core = { path = "crates/dorn-core", version = "0.1.0" }
+dorn-manifest = { path = "crates/dorn-manifest", version = "0.1.0" }
+dorn-lockfile = { path = "crates/dorn-lockfile", version = "0.1.0" }
+dorn-abi = { path = "crates/dorn-abi", version = "0.1.0" }
+dorn-toolchain = { path = "crates/dorn-toolchain", version = "0.1.0" }
+dorn-cas = { path = "crates/dorn-cas", version = "0.1.0" }
+dorn-registry = { path = "crates/dorn-registry", version = "0.1.0" }
+dorn-index = { path = "crates/dorn-index", version = "0.1.0" }
+dorn-resolver = { path = "crates/dorn-resolver", version = "0.1.0" }
+dorn-planner = { path = "crates/dorn-planner", version = "0.1.0" }
+dorn-recipe = { path = "crates/dorn-recipe", version = "0.1.0" }
+dorn-cache = { path = "crates/dorn-cache", version = "0.1.0" }
+dorn-build = { path = "crates/dorn-build", version = "0.1.0" }
+dorn-install = { path = "crates/dorn-install", version = "0.1.0" }
+dorn-migrate = { path = "crates/dorn-migrate", version = "0.1.0" }
 assert_cmd = "2"
 base64 = "0.22"
 blake3 = "1"
