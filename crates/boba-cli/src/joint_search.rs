@@ -683,6 +683,7 @@ fn search_unfrozen(
             let after = score(candidate.iter(), &releases, &models, abi)?;
             if after < before {
                 incumbent.extend(candidate);
+                attempted.clear();
                 improved = true;
                 changed = true;
                 if experiment
@@ -1162,6 +1163,100 @@ mod tests {
             ]
         );
         assert_eq!(seed.unwrap().packages.len(), 3);
+    }
+
+    #[test]
+    fn blocker_revisits_a_neighborhood_after_a_boundary_change() {
+        let source = SourceId::default_registry();
+        let dependency = |name: &str, req: &str| DependencySpec {
+            name: name.parse().unwrap(),
+            source: source.clone(),
+            req: req.parse().unwrap(),
+            cfg: None,
+            optional: false,
+            features: Vec::new(),
+            default_features: false,
+        };
+        let mut registry = MemoryRegistry::new("blocker regression");
+        let mut costs = BTreeMap::new();
+        for (name, major, dependencies, cost) in [
+            ("a", 1, vec![dependency("b", "=1")], 0),
+            ("a", 2, vec![dependency("c", "=1")], 2),
+            ("a", 3, vec![], 10),
+            ("b", 1, vec![], 20),
+            ("b", 2, vec![], 0),
+            ("c", 1, vec![], 0),
+            ("c", 2, vec![], 3),
+        ] {
+            let id = PackageId {
+                name: name.parse().unwrap(),
+                source: source.clone(),
+                version: Version::new(major, 0, 0),
+            };
+            costs.insert(id.clone(), cost);
+            registry
+                .add(
+                    PackageSummary {
+                        id,
+                        checksum: Digest::of(b""),
+                        sha256: None,
+                        download_url: None,
+                        dependencies,
+                        features: BTreeMap::new(),
+                        build: Default::default(),
+                        language: None,
+                    },
+                    Vec::new(),
+                )
+                .unwrap();
+        }
+        let request = ResolveRequest {
+            roots: vec![ResolveRoot {
+                package: PackageId {
+                    name: "root".parse().unwrap(),
+                    source: SourceId::path(".").unwrap(),
+                    version: Version::new(1, 0, 0),
+                },
+                dependencies: ["a", "b", "c"].map(|name| dependency(name, "*")).into(),
+                targets: vec!["x86_64-linux-gnu".parse().unwrap()],
+            }],
+            policy: VersionPolicy::Newest,
+            locked: None,
+        };
+        let registries = Registries::from([(source, Box::new(registry) as _)]);
+        let seed = fallback_seed(&request, &registries).unwrap();
+        let cost = |lock: &Lockfile| {
+            lock.packages
+                .iter()
+                .filter_map(|pkg| {
+                    costs.get(&PackageId {
+                        name: pkg.name.clone(),
+                        source: pkg.source.clone(),
+                        version: pkg.version.clone(),
+                    })
+                })
+                .sum::<u32>()
+        };
+        assert_eq!(cost(&seed), 13);
+        let (lock, _) = hybrid(
+            &request,
+            &registries,
+            &|id| {
+                vec![BuildVariant {
+                    options: BTreeMap::new(),
+                    compile_cost: costs[id],
+                    cached_abis: Vec::new(),
+                }]
+            },
+            None,
+            Budget {
+                started: Instant::now(),
+                seconds: 30,
+            },
+            Some(seed),
+        )
+        .unwrap();
+        assert_eq!(cost(&lock), 2);
     }
 
     #[test]
