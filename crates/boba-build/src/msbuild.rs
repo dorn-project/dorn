@@ -1,7 +1,7 @@
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io,
+    io::{self, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -96,10 +96,12 @@ impl BuildBackend for MsBuildBackend {
             .into_iter()
             .map(|(option, destination, source, header)| {
                 let root = if header { &ctx.source_dir } else { &out };
-                Ok((
-                    input_file(option, root, source)?,
-                    ctx.install_dir.join(destination),
-                ))
+                let file = input_file(option, root, source)?;
+                if !header {
+                    validate_machine(&file, source, destination, &ctx.toolchain.target.arch)
+                        .map_err(|err| invalid(option, err))?;
+                }
+                Ok((file, ctx.install_dir.join(destination)))
             })
             .collect::<Result<Vec<_>, Error>>()?;
         for (source, destination) in files {
@@ -248,6 +250,118 @@ fn input_file(option: &str, root: &Path, relative: &str) -> Result<PathBuf, Erro
     Ok(resolved)
 }
 
+fn validate_machine(file: &Path, source: &str, destination: &str, arch: &Arch) -> io::Result<()> {
+    let mut archive = None;
+    for path in [destination, source] {
+        if let Some(ext) = Path::new(path).extension() {
+            if ext.eq_ignore_ascii_case("dll") || ext.eq_ignore_ascii_case("exe") {
+                archive = Some(false);
+                break;
+            }
+            if ext.eq_ignore_ascii_case("lib") {
+                archive = Some(true);
+                break;
+            }
+        }
+    }
+    let Some(archive) = archive else {
+        return Ok(());
+    };
+    let expected = match arch {
+        Arch::X86_64 => 0x8664,
+        Arch::Aarch64 => 0xaa64,
+        _ => return Err(bad_artifact("unsupported artifact architecture")),
+    };
+    let input = File::open(file)?;
+    let len = input.metadata()?.len();
+    let mut input = BufReader::new(input);
+    if archive {
+        check_archive_machine(&mut input, len, expected)
+    } else {
+        check_machine(pe_machine(&mut input)?, expected)
+    }
+}
+
+fn bad_artifact(reason: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason.into())
+}
+
+fn check_machine(machine: u16, expected: u16) -> io::Result<()> {
+    if machine != expected {
+        return Err(bad_artifact(format!(
+            "wrong artifact machine {machine:#06x}; expected {expected:#06x}"
+        )));
+    }
+    Ok(())
+}
+
+fn pe_machine(input: &mut (impl Read + Seek)) -> io::Result<u16> {
+    let mut dos = [0; 64];
+    input.read_exact(&mut dos)?;
+    if !dos.starts_with(b"MZ") {
+        return Err(bad_artifact("expected a PE image"));
+    }
+    let offset = u32::from_le_bytes([dos[60], dos[61], dos[62], dos[63]]);
+    input.seek(SeekFrom::Start(u64::from(offset)))?;
+    let mut header = [0; 24];
+    input.read_exact(&mut header)?;
+    if !header.starts_with(b"PE\0\0") {
+        return Err(bad_artifact("invalid PE signature"));
+    }
+    Ok(u16::from_le_bytes([header[4], header[5]]))
+}
+
+fn check_archive_machine(
+    input: &mut (impl Read + Seek),
+    len: u64,
+    expected: u16,
+) -> io::Result<()> {
+    let mut magic = [0; 8];
+    input.read_exact(&mut magic)?;
+    if &magic != b"!<arch>\n" {
+        return Err(bad_artifact("expected a COFF library archive"));
+    }
+    let mut offset = 8;
+    let mut found = false;
+    while offset < len {
+        let mut header = [0; 60];
+        input.read_exact(&mut header)?;
+        if !header.ends_with(b"`\n") {
+            return Err(bad_artifact("invalid COFF archive member header"));
+        }
+        let size = std::str::from_utf8(&header[48..58])
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .ok_or_else(|| bad_artifact("invalid COFF archive member size"))?;
+        offset = offset
+            .checked_add(60)
+            .and_then(|start| start.checked_add(size))
+            .and_then(|end| end.checked_add(size % 2))
+            .filter(|end| *end <= len)
+            .ok_or_else(|| bad_artifact("truncated COFF archive member"))?;
+        let name = header[..16].trim_ascii_end();
+        if !matches!(name, b"/" | b"//" | b"/SYM64/") {
+            if size < 20 {
+                return Err(bad_artifact("truncated COFF object header"));
+            }
+            let mut object = [0; 20];
+            input.read_exact(&mut object)?;
+            let machine = if object.starts_with(&[0, 0, 0xff, 0xff]) {
+                u16::from_le_bytes([object[6], object[7]])
+            } else {
+                u16::from_le_bytes([object[0], object[1]])
+            };
+            check_machine(machine, expected)?;
+            found = true;
+        }
+        input.seek(SeekFrom::Start(offset))?;
+    }
+    if !found {
+        return Err(bad_artifact("COFF archive contains no objects"));
+    }
+    Ok(())
+}
+
 type StagedFile<'a> = (&'a str, &'a str, &'a str, bool);
 
 fn staging(ctx: &BuildContext) -> Result<Vec<StagedFile<'_>>, Error> {
@@ -291,6 +405,33 @@ fn staging(ctx: &BuildContext) -> Result<Vec<StagedFile<'_>>, Error> {
 mod tests {
     use super::*;
     use crate::cmake::tests::context;
+
+    #[test]
+    fn checks_every_coff_archive_member() {
+        let mut archive = b"!<arch>\n".to_vec();
+        let mut regular = [0; 20];
+        regular[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        let mut import = [0; 20];
+        import[..4].copy_from_slice(&[0, 0, 0xff, 0xff]);
+        import[6..8].copy_from_slice(&0xaa64u16.to_le_bytes());
+        for (name, data) in [("/", &b"x"[..]), ("plain.obj/", &regular), ("/0", &import)] {
+            let header = format!("{name:<16}{:<32}{:<10}`\n", "", data.len());
+            archive.extend_from_slice(header.as_bytes());
+            archive.extend_from_slice(data);
+            if data.len() % 2 != 0 {
+                archive.push(b'\n');
+            }
+        }
+        let len = archive.len() as u64;
+        let check = |bytes: &[u8]| {
+            check_archive_machine(&mut io::Cursor::new(bytes), bytes.len() as u64, 0x8664)
+        };
+        assert!(check(&archive).unwrap_err().to_string().contains("0xaa64"));
+        let start = (len as usize) - import.len();
+        archive[start + 6..start + 8].copy_from_slice(&0x8664u16.to_le_bytes());
+        assert!(check(&archive).is_ok());
+        assert!(check(&archive[..archive.len() - 1]).is_err());
+    }
 
     #[test]
     fn maps_only_supported_windows_targets() {
@@ -430,6 +571,19 @@ mod tests {
             assert!(MsBuildBackend.install(&ctx).is_err());
             assert!(!ctx.install_dir.exists());
             ctx.options.remove(missing);
+
+            let dll_path = ctx.build_dir.join("out/test.dll");
+            let mut dll = fs::read(&dll_path).unwrap();
+            let pe = u32::from_le_bytes(dll[0x3c..0x40].try_into().unwrap()) as usize;
+            let wrong = if machine == 0xaa64 { 0x8664u16 } else { 0xaa64 };
+            dll[pe + 4..pe + 6].copy_from_slice(&wrong.to_le_bytes());
+            fs::write(&dll_path, &dll).unwrap();
+            let error = MsBuildBackend.install(&ctx).unwrap_err().to_string();
+            assert!(error.contains("wrong artifact machine"), "{error}");
+            assert!(!ctx.install_dir.exists());
+            dll[pe + 4..pe + 6].copy_from_slice(&machine.to_le_bytes());
+            fs::write(&dll_path, &dll).unwrap();
+
             MsBuildBackend.install(&ctx).unwrap();
             assert!(ctx.install_dir.join("lib/test.lib").is_file());
             assert!(!ctx.install_dir.join("lib/test.exp").exists());
@@ -437,10 +591,8 @@ mod tests {
                 fs::read_to_string(ctx.install_dir.join("include/test.h")).unwrap(),
                 "int answer(void);"
             );
-            let dll = fs::read(ctx.install_dir.join("bin/test.dll")).unwrap();
-            let pe = u32::from_le_bytes(dll[0x3c..0x40].try_into().unwrap()) as usize;
-            assert_eq!(&dll[pe..pe + 4], b"PE\0\0");
-            assert_eq!(&dll[pe + 4..pe + 6], &machine.to_le_bytes());
+            let mut installed = File::open(ctx.install_dir.join("bin/test.dll")).unwrap();
+            assert_eq!(pe_machine(&mut installed).unwrap(), machine);
             eprintln!("MSBuild built and staged a DLL for {}", toolchain.target);
         }
     }
