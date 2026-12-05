@@ -30,6 +30,8 @@ pub enum Error {
     #[error(transparent)]
     Version(#[from] semver::Error),
     #[error("{0}")]
+    UnsupportedRecipe(String),
+    #[error("{0}")]
     Invalid(String),
 }
 
@@ -131,7 +133,20 @@ pub fn run(
         };
         let mut files = Vec::new();
         for path in paths {
-            files.extend(port::convert(&mut import, &path, fetch, batch)?);
+            match port::convert(&mut import, &path, fetch, batch) {
+                Ok(converted) => files.extend(converted),
+                Err(Error::UnsupportedRecipe(reason)) if batch => {
+                    let relative = path
+                        .parent()
+                        .and_then(|p| p.strip_prefix(input).ok())
+                        .unwrap_or(&path);
+                    import.warn(format!(
+                        "unconverted recipe {}: {reason}",
+                        relative.display()
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
         }
         if files
             .iter()
@@ -282,7 +297,25 @@ mod tests {
             )
             .unwrap();
         }
+        let unsupported = ports.join("unsupported");
+        fs::create_dir(&unsupported).unwrap();
+        fs::write(
+            unsupported.join("vcpkg.json"),
+            r#"{"name":"unsupported","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            unsupported.join("portfile.cmake"),
+            "message(FATAL_ERROR unsupported)",
+        )
+        .unwrap();
         run(Ecosystem::Vcpkg, &ports, &out, None, None, false).unwrap();
+        assert!(
+            fs::read_to_string(out.join("MIGRATION.md"))
+                .unwrap()
+                .contains("unconverted recipe unsupported")
+        );
+        assert!(!out.join("drafts/vcpkg/unsupported").exists());
         let drafts = out.join("drafts/vcpkg");
         assert!(drafts.join("base/index-draft.toml").is_file());
         assert!(

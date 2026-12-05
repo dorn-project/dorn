@@ -53,7 +53,7 @@ pub(crate) fn convert(
         let release = port
             .versions
             .last()
-            .ok_or_else(|| Error::Invalid("no convertible source versions".into()))?;
+            .ok_or_else(|| Error::UnsupportedRecipe("no convertible source versions".into()))?;
         let recipe = table([
             ("recipe", Value::Integer(1)),
             (
@@ -76,7 +76,7 @@ pub(crate) fn convert(
         let url = https(&release.url)?;
         let ext = archive_extension(release.filename.as_deref().unwrap_or(url.path())).ok_or_else(
             || {
-                Error::Invalid(format!(
+                Error::UnsupportedRecipe(format!(
                     "{}: unsupported source archive format (expected .zip, .tar.gz, or .tgz)",
                     release.version
                 ))
@@ -146,7 +146,9 @@ pub(crate) fn convert(
         entries.push(Value::Table(entry));
     }
     if entries.is_empty() {
-        return Err(Error::Invalid("no convertible source versions".into()));
+        return Err(Error::UnsupportedRecipe(
+            "no convertible source versions".into(),
+        ));
     }
     let index = table([("version", Value::Array(entries))]).to_string();
     if fetch && port.backend.is_some() {
@@ -490,9 +492,9 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
             _ => import.warn(format!("review untranslated portfile command {command}")),
         }
     }
-    let release = upstream
-        .or(distfile)
-        .ok_or_else(|| Error::Invalid("no literal vcpkg source URL with SHA-512".into()))?;
+    let release = upstream.or(distfile).ok_or_else(|| {
+        Error::UnsupportedRecipe("no literal vcpkg source URL with SHA-512".into())
+    })?;
     Ok(Port {
         name,
         versions: vec![release],
