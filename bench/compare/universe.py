@@ -5,6 +5,7 @@ import random
 
 
 SIZES = {"small": (8, 3), "medium": (24, 5), "large": (64, 8)}
+SCALING_SIZES = {"250": (250, 8), "1000": (1000, 8), "4000": (4000, 8)}
 ROOT = "bench-root"
 
 
@@ -22,7 +23,7 @@ def save(path, data):
 
 
 def generate(size, seed, bounded):
-    n, m = SIZES[size]
+    n, m = (SIZES | SCALING_SIZES)[size]
     rng = random.Random(seed)
     names = [f"bench-lib{i:03d}" for i in range(n)]
     packages = {}
@@ -108,19 +109,26 @@ def vcpkg(work, universe):
                              "dependencies": dependencies(universe["roots"])})
 
 
-def spack(work, universe):
-    def recipe(name, versions):
+def spack(work, universe, *, cache_markers=False):
+    def recipe(name, versions, variants=False):
         cls = "".join(part.capitalize() for part in name.split("-"))
         lines = ["from spack.package import *", "", f"class {cls}(Package):",
                  '    url = "https://bench.invalid/archive-1.0.0.tar.gz"']
         for v in reversed(versions):
             lines.append(f'    version("{v}", sha256="{"0" * 64}")')
+        if variants:
+            lines.append('    variant("tuned", default=False, description="Synthetic build variant")')
         for v, deps in versions.items():
             for dep, (lo, hi) in deps.items():
                 lines.append(f'    depends_on("{dep}@{lo}:{hi or ""}", when="@={v}")')
+            if variants and name in universe["packages"]:
+                for flag in ("~tuned", "+tuned"):
+                    lines.append(f'    depends_on("{name}-cache@={v}{flag}", when="@={v}{flag}")')
         dump(work / f"repo/packages/{name}/package.py", "\n".join(lines) + "\n")
 
     dump(work / "repo/repo.yaml", "repo:\n  namespace: benchcompare\n")
     for name, versions in universe["packages"].items():
-        recipe(name, versions)
+        recipe(name, versions, variants=cache_markers)
+        if cache_markers:
+            recipe(f"{name}-cache", dict.fromkeys(versions, {}), variants=True)
     recipe(ROOT, {"1.0.0": universe["roots"]})

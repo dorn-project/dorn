@@ -233,6 +233,49 @@ it does not build anything or search all possible resolutions. Without the flag,
 locking still prefers existing locked versions when possible, or the newest
 eligible versions for a fresh lock.
 
+The exact solver experiment is a separate `Solver` path, exercised by
+`bench/compare/joint.py` rather than by the production CLI. For each target,
+it uses binary version variables, at-most-one constraints and implications
+for active required dependencies. Each version has a set of build-option
+variants with source compile costs and cached producer ABI profiles. Cache
+entries are scoped to package identity (including version) and exact build
+options. Given a target's consumer ABI, the solver prefers an exact ABI hit
+and uses `boba-abi::AbiProfile::compatible_for_language` for relaxed hits,
+including the planner's C-only convention. The objective is lexicographic:
+total compile cost of misses, count of relaxed ABI hits, then ordinal version
+distance. Because variant choices do not affect dependencies or other costs in
+this model, the solver can eliminate worse variants of each version before
+optimization; equal-scoring variants use sorted option maps as a tie-break.
+`solve_with_variants` returns target-specific options alongside the unchanged
+version lock. Feature selection, cross-package variant constraints, and
+dependency-key-sensitive cache hits remain outside this experiment.
+
+#### Solver research and recommendation
+
+The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)
+compares the same mandatory-package fixtures and lexicographic objective across
+ExactSolver, Clingo/ASP, RC2 weighted MaxSAT, Exact pseudo-Boolean, Z3 SMT, and
+CP-SAT. PubGrub + JointPlanner and newest-first Resolvo/CDCL are feasibility
+baselines scored afterward, not proofs of joint optimality. Spack is the main
+external concretizer comparison: its metadata-only cache markers exercise native
+reuse, but unit build counts cannot express weighted misses or penalize ABI
+relaxation, so its locks are also scored afterward.
+
+For these synthetic graphs, use ExactSolver for roughly 250 packages or fewer,
+and prefer Resolvo-seeded, cost-guided LNS for larger graphs when an anytime
+answer matters. Clingo is the reference oracle; RC2 supplies an independent
+optimum check where it finishes. Guided LNS uses fixed-boundary neighborhoods
+and returns a feasible incumbent without claiming optimality. Its equal-budget
+results against random LNS were mixed, with the biggest gains at 4000 packages.
+The in-process BatSat prototype was dropped: no optima proved and no objective
+gain over guided LNS at equal budget.
+
+The dominance presolve prototype was also dropped. After ExactSolver's
+existing ABI/cache and variant normalization, preserving incoming constraints
+limited the full-model variable reduction to at most 1%. Fixing mandatory
+singletons removed many neighborhood variables, but did not consistently
+improve solve time, memory, or equal-budget LNS objectives.
+
 ### ADR-16 — Accepted: declarative-first recipes
 
 **Decision:** `boba-recipe` v1 parses package and checksummed source/patch metadata,
