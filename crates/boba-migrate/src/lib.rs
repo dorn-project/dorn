@@ -137,18 +137,7 @@ pub fn run(
             .iter()
             .any(|(path, _)| path.starts_with("registry/index/"))
         {
-            let config = table([
-                ("index", Value::Integer(1)),
-                ("protocol", string("boba")),
-                (
-                    "url",
-                    string(format!(
-                        "https://migration.invalid/{}/{}/",
-                        ecosystem.name(),
-                        import.registry
-                    )),
-                ),
-            ]);
+            let config = registry_config(ecosystem, &import.registry, out)?;
             files.push((
                 "registry/config.toml".into(),
                 Output::Text(config.to_string()),
@@ -216,6 +205,22 @@ enum Output {
     Archive(fs::File),
 }
 
+fn registry_config(ecosystem: Ecosystem, alias: &str, out: &Path) -> Result<Table, Error> {
+    let output = std::path::absolute(out)?;
+    let id = boba_core::Digest::of(output.as_os_str().as_encoded_bytes()).hex();
+    Ok(table([
+        ("index", Value::Integer(1)),
+        ("protocol", string("boba")),
+        (
+            "url",
+            string(format!(
+                "https://migration.invalid/{}/{alias}/{id}/",
+                ecosystem.name()
+            )),
+        ),
+    ]))
+}
+
 fn string(value: impl ToString) -> Value {
     Value::String(value.to_string())
 }
@@ -244,6 +249,19 @@ fn table<const N: usize>(entries: [(&str, Value); N]) -> Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_identity_distinguishes_separate_outputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [dir.path().join("first"), dir.path().join("second")];
+        let names = paths.each_ref().map(|out| {
+            registry_config(Ecosystem::Vcpkg, "vcpkg", out).unwrap()["url"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        });
+        assert_ne!(names[0], names[1]);
+    }
 
     #[test]
     fn migrates_sibling_ports_in_one_run() {
