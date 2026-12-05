@@ -56,7 +56,7 @@ class Session:
         self.env.pop("SPACK_DISABLE_LOCAL_CONFIG", None)
         self.serial = 0
 
-    def call(self, args, *, measured=False, external=None, cwd=None):
+    def call(self, args, *, measured=False, external=None, cwd=None, timeout=TIMEOUT):
         self.serial += 1
         prefix = self.work / f"{self.serial:02d}"
         argv = [*(external or self.command), *map(str, args)]
@@ -71,7 +71,7 @@ class Session:
                 with subprocess.Popen(argv, cwd=cwd or self.work, env=self.env, stdout=out, stderr=err,
                                       start_new_session=os.name == "posix") as proc:
                     try:
-                        proc.wait(timeout=TIMEOUT)
+                        proc.wait(timeout=timeout)
                     except subprocess.TimeoutExpired:
                         if os.name == "nt":
                             try:

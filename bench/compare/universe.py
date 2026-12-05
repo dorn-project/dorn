@@ -5,6 +5,7 @@ import random
 
 
 SIZES = {"small": (8, 3), "medium": (24, 5), "large": (64, 8)}
+SCALING_SIZES = {"250": (250, 8), "1000": (1000, 8), "4000": (4000, 8)}
 ROOT = "bench-root"
 
 
@@ -22,7 +23,7 @@ def save(path, data):
 
 
 def generate(size, seed, bounded):
-    n, m = SIZES[size]
+    n, m = (SIZES | SCALING_SIZES)[size]
     rng = random.Random(seed)
     names = [f"bench-lib{i:03d}" for i in range(n)]
     packages = {}

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Independently verify the joint benchmark's six optima with OR-Tools CP-SAT."""
+"""Independently verify joint benchmark optima with OR-Tools CP-SAT."""
 
 import argparse
 import json
 from pathlib import Path
+import time
 
 from ortools.sat.python import cp_model
 
@@ -12,7 +13,8 @@ def version_key(version):
     return tuple(map(int, version.split(".")))
 
 
-def optimum(universe, costs):
+def optimum(universe, costs, timeout=60):
+    deadline = time.monotonic() + timeout
     packages = universe["packages"]
     # Every package in these workloads is required through the dependency chain.
     required = set(universe["roots"])
@@ -71,8 +73,14 @@ def optimum(universe, costs):
     solver.parameters.num_search_workers = 1
 
     def minimize(expression):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("CP-SAT workload deadline exhausted")
+        solver.parameters.max_time_in_seconds = remaining
         model.minimize(expression)
         status = solver.solve(model)
+        if status in (cp_model.FEASIBLE, cp_model.UNKNOWN):
+            raise TimeoutError("CP-SAT did not prove optimality within the time limit")
         if status != cp_model.OPTIMAL:
             raise ValueError(f"CP-SAT did not prove optimality: {solver.status_name(status)}")
         return solver.value(expression)
@@ -92,33 +100,39 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scratch", type=Path, help="joint.py scratch directory printed for this run")
     parser.add_argument("report", type=Path, help="joint.py JSON report from the same run")
+    parser.add_argument("--timeout", type=float, default=60, help="seconds per workload, across all three objectives")
     args = parser.parse_args()
     report = load(args.report)
     exact = {}
     for row in report["entries"]:
         if row["solver"] == "exact":
             scores = {tuple(sample["objective"]) for sample in row["samples"]}
-            if len(scores) != 1 or row["workload"] in exact:
+            if len(scores) > 1 or (not scores and not row.get("timeouts")) or row["workload"] in exact:
                 raise ValueError(f"missing or inconsistent ExactSolver scores: {row['workload']}")
-            exact[row["workload"]] = scores.pop()
-    if len(exact) != 6:
-        raise ValueError("expected six ExactSolver workloads")
+            exact[row["workload"]] = scores.pop() if scores else None
+    if not exact or args.timeout <= 0:
+        parser.error("expected ExactSolver workloads and a positive timeout")
 
-    print("| Workload | ExactSolver | CP-SAT | Match |")
-    print("|---|---:|---:|:---:|")
+    print("| Workload | ExactSolver | CP-SAT | CP-SAT seconds | Verdict |", flush=True)
+    print("|---|---:|---:|---:|---|", flush=True)
     mismatch = False
-    for size in ("small", "medium", "large"):
-        for bounded, label in enumerate(("lower-only", "bounded")):
-            work = args.scratch / f"{size}-{bounded}"
-            universe = load(work / "universe.json")
-            if (universe["size"], universe["seed"], universe["bounded"]) != (size, report["seed"], bool(bounded)):
-                raise ValueError(f"workload does not match the report: {work}")
-            workload = f"{size} / {label}"
-            expected = exact[workload]
-            actual = optimum(universe, load(work / "costs.json"))
-            match = expected == actual
-            mismatch |= not match
-            print(f"| {workload} | {expected} | {actual} | {'yes' if match else 'no'} |")
+    for workload, expected in exact.items():
+        size, label = workload.split(" / ")
+        bounded = label == "bounded"
+        work = args.scratch / f"{size}-{int(bounded)}"
+        universe = load(work / "universe.json")
+        if (universe["size"], universe["seed"], universe["bounded"]) != (size, report["seed"], bounded):
+            raise ValueError(f"workload does not match the report: {work}")
+        started = time.monotonic()
+        try:
+            actual = optimum(universe, load(work / "costs.json"), args.timeout)
+        except TimeoutError:
+            actual, verdict = "—", "CP-SAT timed out"
+        else:
+            verdict = "ExactSolver timed out" if expected is None else "match" if expected == actual else "MISMATCH"
+            mismatch |= verdict == "MISMATCH"
+        elapsed = time.monotonic() - started
+        print(f"| {workload} | {expected if expected is not None else '—'} | {actual} | {elapsed:.3f} | {verdict} |", flush=True)
     return int(mismatch)
 
 

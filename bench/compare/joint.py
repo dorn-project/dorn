@@ -8,10 +8,11 @@ import json
 import platform
 from pathlib import Path
 import random
+import subprocess
 import tomllib
 
 import check
-from run import ARCH, HERE, PINS, REPO, SYSTEM, TARGETS, Session, describe
+from run import ARCH, HERE, PINS, REPO, SYSTEM, TARGETS, Failed, Session, describe
 import universe
 
 
@@ -67,6 +68,7 @@ def generate_costs(model, seed, size):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=5)
+    parser.add_argument("--scaling", action="store_true", help="include 250, 1000 and 4000 packages")
     parser.add_argument("--exe", type=Path, default=REPO / "target/release/examples" /
                         ("joint_bench.exe" if SYSTEM == "windows" else "joint_bench"))
     parser.add_argument("--scratch", type=Path, default=Path.home() / "boba-compare-runs")
@@ -79,11 +81,14 @@ def main():
     print(f"Scratch and raw logs: {scratch}", flush=True)
     seed = PINS["baseline"]["seed"]
     entries = []
+    timeout = 60
     lines = ["# Exact joint optimization", "", f"Linux-first benchmark: {platform.platform()}.",
              f"{args.repeat} measured processes per row; median [min, max]. Objective is (miss cost, ABI relaxations, version distance).",
-             "", "| Workload | Solver | Solve + plan (ms) | Wall (s) | Peak RSS (MiB) | Objective |",
-             "|---|---|---|---|---|---|"]
-    for size in universe.SIZES:
+             f"Timeout: {timeout} seconds per process. Timings and RSS summarize completed trials only.",
+             "", "| Workload | Solver | Solve + plan (ms) | Wall (s) | Peak RSS (MiB) | Objective | Completed |",
+             "|---|---|---|---|---|---|---|"]
+    sizes = universe.SIZES | universe.SCALING_SIZES if args.scaling else universe.SIZES
+    for size in sizes:
         for bounded in (False, True):
             label = f"{size} / {'bounded' if bounded else 'lower-only'}"
             model = universe.generate(size, seed, bounded)
@@ -96,12 +101,21 @@ def main():
             for solver in ("pubgrub", "exact"):
                 print(f"{label}: {solver}", flush=True)
                 session = Session(solver, [str(args.exe.resolve())], work / solver)
-                _, _, warm_plan = session.call([solver], cwd=work).partition("\n")
                 samples = []
+                timeouts = 0
+                reference_plan = None
                 for _ in range(args.repeat):
-                    output, sample = session.call([solver], measured=True, cwd=work)
+                    try:
+                        output, sample = session.call([solver], measured=True, cwd=work, timeout=timeout)
+                    except Failed as error:
+                        if not isinstance(error.__cause__, subprocess.TimeoutExpired):
+                            raise
+                        timeouts += 1
+                        continue
                     nanos, _, plan = output.partition("\n")
-                    assert plan == warm_plan
+                    if reference_plan is None:
+                        reference_plan = plan
+                    assert plan == reference_plan
                     variant_json, _, lock = plan.partition("\n")
                     packages = tomllib.loads(lock)["package"]
                     chosen = {p["name"]: p["version"] for p in packages if p["name"] != universe.ROOT}
@@ -114,23 +128,25 @@ def main():
                         raise ValueError("build variants do not match locked packages")
                     samples.append(sample | {"solve_nanoseconds": int(nanos),
                                              "objective": objective(model, costs, chosen, variants)})
-                score = samples[0]["objective"]
+                score = samples[0]["objective"] if samples else None
                 assert all(s["objective"] == score for s in samples)
-                if optimum is not None and solver == "exact":
+                if optimum is not None and solver == "exact" and score is not None:
                     assert score == optimum, (label, score, optimum)
                     print(f"Brute-force optimum agrees: {score}", flush=True)
                 wall = describe([s["seconds"] for s in samples])
                 solve_ms = describe([s["solve_nanoseconds"] / 1e6 for s in samples])
                 rss = describe([s["peak_rss_bytes"] / 2**20 if s["peak_rss_bytes"] is not None else None
                                 for s in samples])
-                row = f"| {label} | {solver} | {solve_ms} | {wall} | {rss} | {tuple(score)} |"
+                score_text = tuple(score) if score is not None else "—"
+                row = f"| {label} | {solver} | {solve_ms} | {wall} | {rss} | {score_text} | {len(samples)}/{args.repeat} |"
                 lines.append(row)
                 print(row, flush=True)
                 entries.append({"workload": label, "solver": solver, "brute_force_optimum": optimum,
-                                "samples": samples})
-    stem = args.results / f"{date.today()}-{SYSTEM}-{ARCH}-joint-abi"
+                                "samples": samples, "timeouts": timeouts})
+    suite = "joint-scaling" if args.scaling else "joint-abi"
+    stem = args.results / f"{date.today()}-{SYSTEM}-{ARCH}-{suite}"
     universe.save(stem.with_suffix(".json"), {"platform": platform.platform(), "seed": seed,
-                  "repeat": args.repeat, "entries": entries})
+                  "repeat": args.repeat, "timeout_seconds": timeout, "entries": entries})
     universe.dump(stem.with_suffix(".md"), "\n".join(lines) + "\n")
 
 

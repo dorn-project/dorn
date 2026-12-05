@@ -91,6 +91,8 @@ have not been validated.
 ```sh
 cargo build --release --locked -p boba-cli --example joint_bench
 python3 bench/compare/joint.py --repeat 5
+# Include the 250-, 1000-, and 4000-package graphs (eight versions each):
+python3 bench/compare/joint.py --scaling --repeat 5
 ```
 
 This reuses all six seeded graphs and the independent solution checker. A
@@ -103,19 +105,21 @@ Both paths use the real ABI rules but omit dependency keys from synthetic cache
 membership; this is not a measurement against a real artifact store.
 The baseline uses the two `--prefer-cached` candidate policies and the real
 `JointPlanner` with its usual unit compile cost and default options. Both
-paths are scored against the synthetic estimates. New runs write
-`*-joint-abi.{json,md}`, leaving the earlier version-only measurements intact.
+paths are scored against the synthetic estimates. Scaling runs write
+`*-joint-scaling.{json,md}`; runs over the original sizes use
+`*-joint-abi.{json,md}`.
 
 Wall time is for a fresh process, including manifest/index reads,
 solve/planning and lock serialization but excluding generation and validation.
 An in-process timer separately measures the resolver (including index reads)
 and baseline candidate planning, excluding setup and final serialization.
-One untimed process warms filesystem metadata before each series. RSS uses
-the same platform-specific measurement as the comparative baseline.
+Every trial has a 60-second process timeout. The report counts timeouts
+separately and shows timings, RSS and objective only for completed trials.
+RSS uses the same platform-specific measurement as the comparative baseline.
 The two small objectives are also checked by enumerating all 3^8 assignments.
 The exact path is experimental and is not wired into `boba lock`.
 
-To verify the optima of all six workloads with independent integer CP-SAT,
+To verify the optima with independent integer CP-SAT,
 install the pinned solver in a disposable venv outside the repository and pass
 the scratch directory printed by `joint.py` and the JSON report from that run:
 
@@ -131,4 +135,25 @@ requires CP-SAT to prove minimum miss cost, then minimum ABI relaxations, then
 minimum version distance, fixing each proven value before optimizing the next
 objective. It uses the expected compatibility of the three synthetic profiles
 and explicit version/variant variables; it does not import Boba code or use the
-ExactSolver scores as optimization inputs.
+ExactSolver scores as optimization inputs. Its 60-second deadline covers all
+three objectives for each workload. A feasible but unproven result is reported
+as a timeout, not an optimum.
+
+The Linux scaling results include two experiments that are not part of the
+resolver. For decomposition, treat packages as vertices and connect each
+release to its required dependencies; traverse the same edges in reverse
+from packages with a compatible cached variant to find which packages can
+reach cache hits. All measured graphs have one weakly connected component.
+The only package on the scaling graphs that cannot reach a cache hit is the
+4000-package graph's terminal package. To test pinning it, regenerate the
+Boba manifest with that package's root range set to the single version from
+the PubGrub + JointPlanner lock, and measure ExactSolver on that restricted
+problem, scoring any locks against the original universe. This is a
+restricted solve, not an equivalent reformulation: compile cost can differ
+by version even when no version has a cache hit.
+
+For the upper-bound experiment, run the full PubGrub + JointPlanner path
+inside the measured exact process. Score its lock's versions under the
+exact model, choosing the best variant per locked version. Add one MILP
+constraint limiting the weighted exact objective to that score, then solve
+normally. This tests an objective cutoff, not a solver-native warm start.
