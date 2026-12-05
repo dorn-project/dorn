@@ -18,12 +18,15 @@ from threading import Timer
 import time
 import tomllib
 
-import check
-import universe
-
-
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+if __package__ in (None, ""):
+    sys.path.insert(0, str(REPO))
+
+from bench.compare import check
+from bench.solver import universe
+
+
 PINS = tomllib.loads((HERE / "versions.toml").read_text(encoding="utf-8"))
 SYSTEM = platform.system().lower()
 ARCH = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
@@ -359,7 +362,7 @@ def main():
     parser.add_argument("--sizes", nargs="+", choices=universe.SIZES, default=list(universe.SIZES))
     parser.add_argument("--tools-dir", type=Path, default=Path.home() / "dorn-compare-tools")
     parser.add_argument("--scratch", type=Path, default=Path.home() / "dorn-compare-runs")
-    parser.add_argument("--results", type=Path, default=HERE / "results")
+    parser.add_argument("--results", type=Path, default=HERE.parent / "results" / "compare")
     args = parser.parse_args()
     if min(args.repeat, args.jobs) < 1:
         parser.error("--repeat and --jobs must be positive")
@@ -395,7 +398,7 @@ def main():
                             item["status"] = f"failed: {exc}"
                             print(item["status"], flush=True)
     else:
-        from build import build_suite
+        from bench.compare.build import build_suite
         entries = build_suite(Session, Failed, PINS, commands, scratch, tools_dir, args.repeat, args.jobs)
     host = "macos" if SYSTEM == "darwin" else SYSTEM
     stem = args.results / f"{date.today()}-{host}-{ARCH}"
@@ -412,7 +415,7 @@ def main():
         if name in record:
             data = record[name]
             lines.extend([f"## {name.capitalize()} ({data['repeat']} repeats)", summary(data["entries"], name)])
-    lines.append("See [methodology and limitations](../README.md).")
+    lines.append("See [methodology and limitations](../../compare/README.md).")
     universe.dump(md_path, "\n\n".join(lines) + "\n")
     print(summary(entries, args.suite))
     return int(any(item.get("status", "").startswith("failed") for item in entries))

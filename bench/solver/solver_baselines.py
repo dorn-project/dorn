@@ -13,13 +13,15 @@ import subprocess
 import sys
 from threading import Timer
 import time
-import tomllib
 
-from exact_adapters import ADAPTERS, Problem
-from verify_exact import load
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from bench.compare.run import PINS
+from bench.solver.exact_adapters import ADAPTERS, Problem
+from bench.solver.verify_exact import load
 
 
-HERE = Path(__file__).resolve().parent
 PACKAGES = {"clingo": "clingo", "clingo-bb": "clingo", "rc2": "python-sat", "pb-exact": "exact",
             "z3": "z3-solver", "cp-sat": "ortools"}
 
@@ -63,7 +65,7 @@ class Trial:
 
 def worker(solver, inputs, seconds):
     pin = PACKAGES[solver]
-    expected = tomllib.loads((HERE / "versions.toml").read_text())["tools"][pin.replace("-", "_")]
+    expected = PINS["tools"][pin.replace("-", "_")]
     if version(pin) != expected:
         raise ValueError(f"{pin}: expected version {expected}")
     trial = Trial(seconds)
@@ -241,7 +243,7 @@ def add_resolvo(report, resolvo, output):
     if seen != rows.keys():
         raise ValueError("missing Resolvo workloads")
     report["entries"] = []
-    report["resolvo_version"] = tomllib.loads((HERE / "versions.toml").read_text(encoding="utf-8"))["tools"]["resolvo"]
+    report["resolvo_version"] = PINS["tools"]["resolvo"]
     notes = report.setdefault("measurement_notes", [])
     note = ("Resolvo ran serially, newest-first, and did not optimize the joint objective. "
             "Its encoding counts candidate releases and requirements.")

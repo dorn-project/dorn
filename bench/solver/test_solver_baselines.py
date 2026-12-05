@@ -6,8 +6,8 @@ import json
 import sys
 import unittest
 
-from solver_baselines import ADAPTERS, add_resolvo, add_spack, measure, measure_process, summarize
-from spack_joint import cache_entries, decode
+from bench.solver.solver_baselines import ADAPTERS, add_resolvo, add_spack, measure, measure_process, summarize
+from bench.solver.spack_joint import cache_entries, decode
 
 
 class BaselinesTest(unittest.TestCase):

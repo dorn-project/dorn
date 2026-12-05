@@ -6,17 +6,17 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from check import validate
-from exact_adapters import Problem
-from joint import generate_costs
-from real_universe import extract, project, recipe
-from solver_gap import reference, rust_trial
-from universe import FAMILIES, structured
+from bench.compare.check import validate
+from bench.solver.exact_adapters import Problem
+from bench.solver.joint import generate_costs
+from bench.solver.real_universe import extract, project, recipe
+from bench.solver.solver_gap import reference, rust_trial
+from bench.solver.universe import FAMILIES, structured
 
 
 class SolverGapTest(unittest.TestCase):
-    @patch("solver_gap.score", return_value=(2, 0, 0))
-    @patch("solver_gap.measure_process", return_value=(137, 5, 1024))
+    @patch("bench.solver.solver_gap.score", return_value=(2, 0, 0))
+    @patch("bench.solver.solver_gap.measure_process", return_value=(137, 5, 1024))
     def test_guided_runs_with_budget_and_retains_the_fallback(self, measure, score):
         with TemporaryDirectory() as scratch:
             output = Path(scratch)
@@ -27,8 +27,8 @@ class SolverGapTest(unittest.TestCase):
             self.assertEqual(row["status"], "fallback")
             score.assert_called_once_with({}, {}, {}, "seed", True)
 
-    @patch("solver_gap.score", return_value=(2, 0, 0))
-    @patch("solver_gap.measure_process")
+    @patch("bench.solver.solver_gap.score", return_value=(2, 0, 0))
+    @patch("bench.solver.solver_gap.measure_process")
     def test_refinement_checkpoint_requires_a_complete_event(self, measure, score):
         with TemporaryDirectory() as scratch:
             output = Path(scratch)
@@ -74,9 +74,9 @@ class Demo(Package):
         self.assertEqual(result["lib"]["3.0.0"], {})
         self.assertEqual(audit, dict(complex_selector_omitted=2, cycle_edge_omitted=1))
 
-    @patch("real_universe.vcpkg", return_value={"3fd": [("1", [("lib", None)])],
-                                                "lib": [("1", [])]})
-    @patch("real_universe.Checkout")
+    @patch("bench.solver.real_universe.vcpkg",
+           return_value={"3fd": [("1", [("lib", None)])], "lib": [("1", [])]})
+    @patch("bench.solver.real_universe.Checkout")
     def test_extraction_maps_native_names_in_packages_roots_and_dependencies(self, checkout, _):
         checkout.return_value.inputs = {}
         model = extract("unused", "vcpkg", 2)

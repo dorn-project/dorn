@@ -6,7 +6,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-import solver_bounds
+from bench.solver import solver_bounds
 
 
 class SolverBoundsTest(unittest.TestCase):

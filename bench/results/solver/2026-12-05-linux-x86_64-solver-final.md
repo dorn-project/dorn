@@ -98,19 +98,19 @@ differences do not measure the effect of invalidating neighborhoods.
 - **Interpretation:** the adaptive model-size estimate is a routing heuristic, not a guarantee
   that exact will finish. Neither similarly scored locks nor a zero miss gap prove
   equality on the ABI and version tie-breaks. A timeout can leave a usable incumbent.
-- **Earlier negative results:** [seeded walks](2026-12-05-linux-x86_64-solver-exact-refinement.md)
+- **Earlier negative results:** [seeded walks](research/2026-12-05-linux-x86_64-solver-exact-refinement.md)
   raised wall time without improving the final hubs result. [Sliding windows and wider
-  separator DP](2026-12-05-linux-x86_64-solver-path.md) did not demonstrate an end-to-end
-  win over mandatory-path DP. [LP-guided search](2026-12-05-linux-x86_64-solver-lp.md)
+  separator DP](research/2026-12-05-linux-x86_64-solver-path.md) did not demonstrate an end-to-end
+  win over mandatory-path DP. [LP-guided search](research/2026-12-05-linux-x86_64-solver-lp.md)
   remains research; its historical rows did not use the corrected work allowance.
   [SAT-core and dominance presolve](../../../ARCHITECTURE.md#lock-solver-pipeline) were
   dropped after failing to show repeatable wins. Historical
-  [warm re-lock rows](2026-12-05-linux-x86_64-solver-gap-rerun.md) confounded the seed and search policy.
+  [warm re-lock rows](research/2026-12-05-linux-x86_64-solver-gap-rerun.md) confounded the seed and search policy.
 
 ## Fixtures and proof references
 
 Earlier Clingo/RC2 proofs are used only for identical fixture and cost hashes
-([earlier report](2026-12-05-linux-x86_64-solver-gap.md), [raw trials](2026-12-05-linux-x86_64-solver-gap.json)).
+([earlier report](research/2026-12-05-linux-x86_64-solver-gap.md), [raw trials](research/2026-12-05-linux-x86_64-solver-gap.json)).
 
 | Graph | Packages / releases / edges | Fixture SHA-256 | Reference | Best fresh incumbent | Independent proof |
 |---|---:|---|---|---|---|
@@ -521,7 +521,7 @@ with an incumbent), and errors. A returned feasible tuple is not a proof.
 
 ## Earlier comparisons (not rerun)
 
-[Earlier baseline report](2026-12-05-linux-x86_64-solver-baselines.md) and [raw trials](2026-12-05-linux-x86_64-solver-baselines.json):
+[Earlier baseline report](research/2026-12-05-linux-x86_64-solver-baselines.md) and [raw trials](research/2026-12-05-linux-x86_64-solver-baselines.json):
 Z3, CP-SAT, Exact PB and native Spack used a 60 s limit and five repeats,
 not these 1/5/30 s cells. Timing and RSS reflect that earlier run's concurrency and setup.
 Native Spack used its own reuse objective and was scored afterward; it is distinct from

@@ -7,8 +7,8 @@ import json
 import re
 import subprocess
 
-from run import PINS
-from universe import version
+from bench.compare.run import PINS
+from bench.solver.universe import version
 
 
 def checksum(obj):

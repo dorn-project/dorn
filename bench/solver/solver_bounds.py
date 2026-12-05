@@ -7,9 +7,12 @@ import random
 import sys
 import tomllib
 
-from solver_baselines import measure, measure_process
-from solver_gap import rust_trial
-import universe
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from bench.solver.solver_baselines import measure, measure_process
+from bench.solver.solver_gap import rust_trial
+from bench.solver import universe
 
 
 FAMILIES = ("hubs", "modular", "diamonds")

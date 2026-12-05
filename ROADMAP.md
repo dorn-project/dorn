@@ -1,9 +1,8 @@
 # Dorn roadmap
 
-## Remaining implementation tasks
-
-The Linux build/install pipeline is working. Remaining portability, adapter,
-planning, remote execution, and IDE work is tracked in the unchecked rows below.
+Checked items are implemented at the stated scope; they do not imply validation
+on every platform. Remaining limitations and the deferred X2 specification are
+listed below.
 
 ## Phase 0 — Architectural foundation
 
@@ -41,7 +40,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
 | [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v2 parsing and target tests plus the pinned LZ4 source fixture. |
 | [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; see N6 for isolation. |
-| [x] **N3** ELF compile driver | build | N2, I7 | Ubuntu | Verified PIC, shared C/C++ recipes, SONAMEs, origin-relative RUNPATH, and a relocated installed consumer on Ubuntu x86-64 with GCC 11 and Clang 14. Linux ARM64, macOS, and Windows unverified. |
+| [x] **N3** ELF compile driver | build | N2, I7 | Ubuntu | Verified PIC, shared C/C++ recipes, SONAMEs, origin-relative RUNPATH, and a relocated installed consumer on Ubuntu x86-64 with GCC 11 and Clang 14. Native Linux ARM64 is unverified. Mach-O and Windows drivers are tracked separately. |
 | [x] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang architecture, SDK and deployment flags for compile and link; shared LZ4 and its installed consumer verified on macOS arm64. |
 | [x] **N5** Windows compile driver | build | N2, T4 | Windows | Static libraries, DLL exports and import libraries; installed DLL consumers ran with MSVC and clang-cl on Windows x64. Native ARM64 and Linux/macOS regression checks not run. |
 | [x] **I1** Destination validation | install | F1 | Any | Validate absolute prefixes, cache exclusions, collisions, and package ownership before writes. |
@@ -78,65 +77,43 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |
 | [x] **P3** Joint solver | planner, cli | R1, P2, K1 | Any | `lock` automatically selects the resolution strategy and validates cache-aware candidates; coupling lives in the CLI. |
 
-#### Adaptive solver and research
+#### Adaptive solver
 
-The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)
-records MILP, Clingo/ASP, RC2/weighted MaxSAT, Exact/pseudo-Boolean, Z3/SMT, and
-CP-SAT under a shared objective. It also records PubGrub and Resolvo feasibility
-baselines and Spack's native concretizer with synthetic reuse. The stratified
-BatSat prototype did not improve on guided LNS or prove an optimum and was dropped.
-The dominance presolve prototype was dropped after reducing neighborhood
-size without a repeatable time, memory, or equal-budget objective gain.
-
-Production `dorn lock` and first-time `dorn install` use one adaptive
-engine without solver or budget flags. It estimates cost from model structure
-and can solve independent components separately. PubGrub is an internal
-fallback. Clingo remains the reference oracle.
-Linux fixtures exercise family-held-out calibration and size-bounded
-neighborhoods. Native Windows and macOS validation, more real graphs, feature
-support in joint optimization, and dependency-sensitive cache modeling remain
-open.
-
-The 4,000-package, 5 s follow-up found tight component LP bounds, but no
-comparable incumbent quality from local search. Keep the bounds as a benchmark
-diagnostic. The adaptive engine's hybrid route uses miss-cost blockers;
-cost-guided, warm, LP, direct strategy selection and budget experiments
-remain benchmark-only.
-Auto reuses the reduced exact model instead of rebuilding it after dispatch.
-Adaptive locks reuse a build-order- and backend-validated Resolvo seed
-as the fallback when it can honor the request; PubGrub still handles
-feature, multi-target, and prior-version cases for the fallback.
-The [dense-conflicts rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-dense.md)
-measures indexed required-domain propagation and skipping the integer solver
-when all reduced domains are singletons.
-The [short-budget rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-short-budget.md)
-measures hybrid work limits and fallback delivery at 1 and 5 s.
-The [hybrid decomposition rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md)
-measures partial exact solving and a larger static blocker allowance at 5 and 30 s.
-The [exact refinement rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
-measures exact after blocker exhaustion, with the validated blocker lock
-retained if the proof misses the safety cap.
-The [chain rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md)
-proves the 4,000-package optimum at 5 s via exact path dynamic programming.
-The [exact-estimate rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-root-lp-estimate.md)
-closes the 5 s hubs gap using a reduced-model size proxy for root-LP work,
-without changing the deterministic routing budget.
-Wider separator DP remains experimental; the prototype did not show a win
-beyond paths on this workload set.
-Test warm starts with invalidated incumbents and real manifest edits; the
-lock-compatible prototype improved quality but not re-lock latency or RSS.
-Evaluate reducing or deferring the separate LP certification solve before
-retesting LP-guided auto. The held-out portfolio trial found no quality gain
-over exact/blocker dispatch, so it did not qualify for production.
-A floating-point primal objective alone is not a proof of optimality.
+Production `dorn lock` and first-time `dorn install` select a strategy
+automatically, with a five-second internal optimization budget. Still-valid
+locked selections are preserved. Feature and multi-target requests fall back
+to PubGrub when the joint optimizer cannot handle them. The
+[final solver report](bench/results/solver/2026-12-05-linux-x86_64-solver-final.md)
+and [research archive](bench/results/solver/research/) document the evidence and
+the controls that stayed out of production. Performance was measured on Linux x86-64.
 
 ### Phase 3 — Cross-platform workflows and ecosystem
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [x] **X1** Cross-compilation (Linux baseline) | toolchain, build | A1, B1, B2, C4 | Linux | Compiler-managed sysroots; x86-64 → AArch64 verified with zlib and LZ4. Other OSes deferred. |
-| [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Deferred; specification drafted in [docs/remote-execution.md](docs/remote-execution.md) (pending owner decisions and implementation). |
+| [x] **X1** Cross-compilation (Linux baseline) | toolchain, build | A1, B1, B2, C4 | Linux | Compiler-managed sysroots; x86-64 → AArch64 verified with zlib and LZ4. Windows ARM64 has separate MSBuild cross-build coverage in B6. |
+| [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | [Specification only](docs/remote-execution.md); no runtime is implemented. |
 | [x] **S1** SBOM | cli, lockfile | G3, C4 | Any | Deterministic target-specific CycloneDX 1.5 with locked provenance. |
 | [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, atomic index append, and optional signatures. HTTP publishing is deferred. |
 | [x] **G8** Static migration | migrate, cli | G4 | Any | Import Conan and vcpkg metadata into native manifests and reviewed local registry entries; no foreign runtime. |
 | [x] **E1** IDE output | build, cli | C3, X1 | Any | Per-target compile commands, consumer flags (target, sysroot, system headers) and CMake toolchain/presets. Host installs keep `.dorn/prefix`; non-host installs and consumer settings use `.dorn/targets/<triple>/prefix`. x86-64 → AArch64 consumer preset verified on Linux with both targets installed. Windows and macOS unverified; Meson/Autotools command export deferred. |
+
+## Remaining limitations
+
+- **Native validation:** Windows ARM64 is cross-build only (MSBuild); native
+  ARM64 Windows is unverified. ReFS block cloning was tested on a VHDX,
+  not on Dev Drive. Backend-specific coverage is listed in the tables above.
+- **Foreign registries:** vcpkg SHA-512 pins are not stored in the lock. For
+  locked build/install, drift at an unchanged URL is detected only on source
+  builds, not binary cache hits. Git-tree registries and older port revisions
+  are not selectable. Conan does not derive recipe revisions; the archive
+  digest is pinned instead.
+- **Builds and packaging:** Build units execute sequentially. Minimum glibc
+  compatibility is not modeled. Windows recipe argv steps require explicit
+  unsandboxed opt-in. There is no public default registry. Registry publishing
+  is local only; Meson and Autotools compile-command export is deferred.
+- **X2 remote execution:** The [six open questions](docs/remote-execution.md#7-open-questions-for-the-owner)
+  are the execution keying model, worker protocol, supported platforms and
+  proprietary SDKs, trust and shared-cache promotion, allowed remote backends,
+  and handling determinism mismatches. Remote binary caching (K2) is separate
+  and already implemented.

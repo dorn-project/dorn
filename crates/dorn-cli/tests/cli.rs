@@ -105,6 +105,59 @@ fn install_does_not_replace_an_invalid_lock() {
 }
 
 #[test]
+fn offline_example_locks_and_rechecks_without_network() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("registry/index")).unwrap();
+    for (name, contents) in [
+        (
+            "dorn.toml",
+            include_str!("../../../examples/offline/dorn.toml"),
+        ),
+        (
+            "registry/config.toml",
+            include_str!("../../../examples/offline/registry/config.toml"),
+        ),
+        (
+            "registry/index/hello.toml",
+            include_str!("../../../examples/offline/registry/index/hello.toml"),
+        ),
+    ] {
+        fs::write(root.join(name), contents).unwrap();
+    }
+
+    let lock = || {
+        let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("dorn"));
+        cmd.current_dir(root)
+            .args(["lock", "--offline", "--cache-dir", "cache"]);
+        cmd
+    };
+    let path = root.join("dorn.lock");
+    lock()
+        .arg("--locked")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("would change"));
+    assert!(!path.exists());
+    lock().assert().success();
+    let first = fs::read_to_string(&path).unwrap();
+    assert!(first.contains("name = \"hello\""));
+    lock().arg("--locked").assert().success();
+    assert_eq!(fs::read_to_string(path).unwrap(), first);
+
+    for target in Target::TIER1 {
+        Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+            .current_dir(root)
+            .args(["sbom", "--offline", "--target", &target.to_string()])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("\"name\": \"hello\""));
+    }
+}
+
+#[test]
 fn lock_resolves_a_local_index_and_locked_never_changes_the_file() {
     use std::fs;
 

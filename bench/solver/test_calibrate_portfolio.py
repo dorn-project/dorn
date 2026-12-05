@@ -1,6 +1,6 @@
 import unittest
 
-from calibrate_portfolio import compare, dispatch, fit
+from bench.solver.calibrate_portfolio import compare, dispatch, fit
 
 
 class PortfolioTests(unittest.TestCase):
