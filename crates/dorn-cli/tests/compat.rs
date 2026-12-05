@@ -38,22 +38,13 @@ fn write(path: &Path, bytes: impl AsRef<[u8]>) {
 }
 
 fn index(registry: &Path, release: &Release) {
-    let upstream = success(Command::new("curl").args([
-        "-fsSL",
-        "--retry",
-        "2",
-        "--max-time",
-        "120",
-        release.url,
-    ]))
-    .stdout;
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&upstream)),
-        release.sha256,
-        "{}",
-        release.url
-    );
-    let repack = !release.recipe.is_empty() || release.name == LIBPNG.name;
+    let metadata = registry.join(format!("index/{}.toml", release.name));
+    if metadata.is_file() {
+        return;
+    }
+    let upstream = download(release);
+    let repack =
+        !release.recipe.is_empty() || matches!(release.name, "pnggroup/libpng" | "facebook/zstd");
     let archive = if repack {
         fixture_archive(release, &upstream)
     } else {
@@ -76,10 +67,26 @@ fn index(registry: &Path, release: &Release) {
             dependency.name, dependency.version,
         ));
     }
-    write(
-        &registry.join(format!("index/{}.toml", release.name)),
-        entry,
+    write(&metadata, entry);
+}
+
+fn download(release: &Release) -> Vec<u8> {
+    let upstream = success(Command::new("curl").args([
+        "-fsSL",
+        "--retry",
+        "2",
+        "--max-time",
+        "120",
+        release.url,
+    ]))
+    .stdout;
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&upstream)),
+        release.sha256,
+        "{}",
+        release.url
     );
+    upstream
 }
 
 fn fixture_archive(release: &Release, upstream: &[u8]) -> Vec<u8> {
@@ -121,36 +128,50 @@ fn fixture_archive(release: &Release, upstream: &[u8]) -> Vec<u8> {
             archive.append_data(&mut header, path, &mut entry).unwrap();
         }
     }
-    if release.recipe.is_empty() {
-        return archive.into_inner().unwrap().finish().unwrap();
+    let extra = if release.name == ZSTD.name {
+        Some(("CMakeLists.txt", "cmake_minimum_required(VERSION 3.24)\nproject(zstd_fixture C CXX ASM)\nadd_subdirectory(build/cmake)\n".to_owned()))
+    } else if !release.recipe.is_empty() {
+        Some((
+            "recipe.toml",
+            format!(
+                "recipe = 2\n[package]\nname = {:?}\nversion = {:?}\n[source]\nurl = {:?}\nchecksum = \"{}\"\n{}",
+                release.name,
+                release.version,
+                release.url,
+                Digest::of(upstream),
+                release.recipe
+            ),
+        ))
+    } else {
+        None
+    };
+    if let Some((name, text)) = extra {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(text.len() as u64);
+        archive
+            .append_data(&mut header, Path::new(&root).join(name), text.as_bytes())
+            .unwrap();
     }
-    let recipe = format!(
-        "recipe = 2\n[package]\nname = {:?}\nversion = {:?}\n[source]\nurl = {:?}\nchecksum = \"{}\"\n{}",
-        release.name,
-        release.version,
-        release.url,
-        Digest::of(upstream),
-        release.recipe
-    );
-    let mut header = tar::Header::new_gnu();
-    header.set_mode(0o644);
-    header.set_size(recipe.len() as u64);
-    archive
-        .append_data(
-            &mut header,
-            Path::new(&root).join("recipe.toml"),
-            recipe.as_bytes(),
-        )
-        .unwrap();
     archive.into_inner().unwrap().finish().unwrap()
 }
 
-fn install(root: &Path, release: &Release) {
-    let registry = root.join("registry");
+fn local_registry(registry: &Path) {
     write(
         &registry.join("config.toml"),
         "index = 1\nprotocol = 'dorn'\nurl = 'https://compat.fixture.invalid/'\n",
     );
+}
+
+fn dorn(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dorn"));
+    command.current_dir(root).args(["--cache-dir", "cache"]);
+    command
+}
+
+fn install(root: &Path, release: &Release) {
+    let registry = root.join("registry");
+    local_registry(&registry);
     index(&registry, release);
     write(
         &root.join("dorn.toml"),
@@ -162,9 +183,8 @@ fn install(root: &Path, release: &Release) {
         ),
     );
     let output = success(
-        Command::new(env!("CARGO_BIN_EXE_dorn"))
-            .current_dir(root)
-            .args(["--offline", "--cache-dir", "cache", "install", "--prefix"])
+        dorn(root)
+            .args(["--offline", "install", "--prefix"])
             .arg(root.join("prefix")),
     );
     let output = String::from_utf8(output.stdout).unwrap();
@@ -226,6 +246,210 @@ add_test(NAME consumer COMMAND consumer)
     ]));
 }
 
+fn consumer_project(
+    name: &str,
+    dependencies: &[&Release],
+    files: &[(&str, &str)],
+    input: &str,
+    expected: &str,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let registry = root.join("registry");
+    let project = root.join("project");
+    local_registry(&registry);
+    let mut manifest = format!(
+        "[package]\nname = 'compat/{name}'\nversion = '1.0.0'\n[build]\nbackend = 'cmake'\n[registries.fixture]\nurl = 'https://compat.fixture.invalid/'\n[dependencies]\n"
+    );
+    for release in dependencies {
+        index(&registry, release);
+        manifest.push_str(&format!(
+            "{:?} = {{ registry = 'fixture', version = '={}' }}\n",
+            release.name, release.version
+        ));
+    }
+    write(&project.join("dorn.toml"), manifest);
+    for (file, contents) in files {
+        write(&project.join(file), contents);
+    }
+    success(
+        dorn(&project)
+            .args(["publish", "--registry"])
+            .arg(&registry),
+    );
+    write(
+        &root.join("dorn.toml"),
+        format!(
+            "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{}']\n[registries.fixture]\nurl = 'registry'\n[dependencies]\n'compat/{name}' = {{ registry = 'fixture', version = '=1.0.0' }}\n",
+            Target::host()
+        ),
+    );
+    success(dorn(root).args(["--offline", "lock"]));
+    let built = success(dorn(root).args(["--offline", "build"]));
+    assert!(String::from_utf8_lossy(&built.stdout).contains(&format!("built compat/{name} ")));
+    success(
+        dorn(root)
+            .args(["--offline", "install", "--prefix"])
+            .arg(root.join("prefix")),
+    );
+    write(&root.join("input"), input);
+    let output = success(
+        Command::new(
+            root.join("prefix/bin")
+                .join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .arg(root.join("input")),
+    );
+    let output = String::from_utf8(output.stdout).unwrap();
+    assert!(output.lines().eq(expected.lines()), "{output}");
+}
+
+#[test]
+#[ignore = "downloads pinned upstream sources and needs a native toolchain"]
+fn json_records_cli() {
+    consumer_project(
+        "json-records",
+        &[&JSON, &SQLITE, &FMT],
+        &[
+            (
+                "CMakeLists.txt",
+                include_str!("fixtures/compat/json-records/CMakeLists.txt"),
+            ),
+            (
+                "main.cc",
+                include_str!("fixtures/compat/json-records/main.cc"),
+            ),
+        ],
+        r#"[{"team":"red","points":2},{"team":"blue","points":3},{"team":"red","points":5}]"#,
+        "blue: 3\nred: 7",
+    );
+}
+
+#[test]
+#[ignore = "downloads pinned upstream sources and needs a native toolchain"]
+fn yaml_log_filter_cli() {
+    consumer_project(
+        "yaml-log-filter",
+        &[&YAML_CPP, &SPDLOG, &PCRE2],
+        &[
+            (
+                "CMakeLists.txt",
+                include_str!("fixtures/compat/yaml-log-filter/CMakeLists.txt"),
+            ),
+            (
+                "main.cc",
+                include_str!("fixtures/compat/yaml-log-filter/main.cc"),
+            ),
+        ],
+        "pattern: '^ERROR: (.*)$'\nlines:\n  - 'INFO: started'\n  - 'ERROR: disk full'\n  - 'ERROR: retry failed'\n",
+        "disk full\nretry failed",
+    );
+}
+
+fn install_json(root: &Path, registry: &str, package: &str, offline: bool) {
+    write(
+        &root.join("dorn.toml"),
+        format!(
+            "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{}']\n[registries.fixture]\n{registry}\n[dependencies]\n{package:?} = {{ registry = 'fixture', version = '=3.12.0' }}\n",
+            Target::host()
+        ),
+    );
+    let mut command = dorn(root);
+    if offline {
+        command.arg("--offline");
+    }
+    let installed = success(
+        command
+            .args(["install", "--prefix"])
+            .arg(root.join("prefix")),
+    );
+    assert!(
+        String::from_utf8_lossy(&installed.stdout).contains(&format!("installed {package} 3.12.0"))
+    );
+    consume(root, "CXX", JSON_LINK, JSON_SOURCE);
+}
+
+#[test]
+#[ignore = "reads a pinned sparse HTTPS index and downloads upstream sources"]
+fn sparse_https_json() {
+    let temp = tempfile::tempdir().unwrap();
+    install_json(
+        temp.path(),
+        "url = 'https://compat-sparse.fixture.invalid/'\nindex = 'https://raw.githubusercontent.com/dorn-project/dorn/3a0b9e1e85b06ca01f5ed1b8d431fbcbccc79d50e625c4be3f6842e94985175e/crates/dorn-cli/tests/fixtures/compat/sparse/'",
+        JSON.name,
+        false,
+    );
+}
+
+#[test]
+#[ignore = "downloads pinned upstream sources and needs a native toolchain"]
+fn conan_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let folder = root.join("conan/recipes/nlohmann_json");
+    write(
+        &folder.join("config.yml"),
+        "versions:\n  '3.12.0': {folder: all}\n",
+    );
+    write(
+        &folder.join("all/conandata.yml"),
+        format!(
+            "sources:\n  '3.12.0':\n    url: 'https://github.com/nlohmann/json/archive/v3.12.0.tar.gz'\n    sha256: '{}'\n",
+            JSON.sha256
+        ),
+    );
+    write(
+        &folder.join("all/conanfile.py"),
+        "from conan import ConanFile\nfrom conan.tools.cmake import cmake_layout\n\nclass Json(ConanFile):\n    name = 'nlohmann_json'\n\n    def layout(self):\n        cmake_layout(self)\n",
+    );
+    let archive = download(&JSON);
+    write(
+        &root.join(format!(
+            "cache/registry/foreign-archives/sha256-{}",
+            JSON.sha256
+        )),
+        archive,
+    );
+    install_json(
+        root,
+        "protocol = 'conan'\nurl = 'https://conan.fixture.invalid/'\nindex = 'conan'",
+        "conan/nlohmann_json",
+        true,
+    );
+}
+
+#[test]
+#[ignore = "downloads pinned upstream sources and needs a native toolchain"]
+fn vcpkg_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let archive = download(&JSON);
+    let sha512 = format!("{:x}", sha2::Sha512::digest(&archive));
+    write(
+        &root.join("vcpkg/versions/n-/nlohmann-json.json"),
+        r#"{"versions":[{"version-semver":"3.12.0","path":"$/ports/nlohmann-json"}]}"#,
+    );
+    let folder = root.join("vcpkg/ports/nlohmann-json");
+    write(
+        &folder.join("vcpkg.json"),
+        r#"{"name":"nlohmann-json","version-semver":"3.12.0"}"#,
+    );
+    write(
+        &folder.join("portfile.cmake"),
+        "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO nlohmann/json REF v3.12.0 SHA512 6cc1e86261f8fac21cc17a33da3b6b3c3cd5c116755651642af3c9e99bb3538fd42c1bd50397a77c8fb6821bc62d90e6b91bcdde77a78f58f2416c62fc53b97d)\nvcpkg_cmake_configure(SOURCE_PATH \"${SOURCE_PATH}\" OPTIONS -DJSON_BuildTests=OFF)\nvcpkg_cmake_install()\n",
+    );
+    write(
+        &root.join(format!("cache/registry/foreign-archives/sha512-{sha512}")),
+        archive,
+    );
+    install_json(
+        root,
+        "protocol = 'vcpkg'\nurl = 'https://vcpkg.fixture.invalid/'\nindex = 'vcpkg'",
+        "vcpkg/nlohmann-json",
+        true,
+    );
+}
+
 macro_rules! package {
     ($name:ident, $id:literal, $version:literal, $url:expr, $sha256:literal,
         $backend:literal, $options:expr, $recipe:expr, $deps:expr) => {
@@ -260,11 +484,7 @@ package!(
     "madler/zlib",
     "1.3.1",
     // The fossils URL can return an HTML challenge instead of the archive.
-    if cfg!(target_os = "macos") {
-        "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
-    } else {
-        "https://zlib.net/fossils/zlib-1.3.1.tar.gz"
-    },
+    "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
     "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
     "cmake",
     r#""cmake.ZLIB_BUILD_EXAMPLES" = "OFF", "cmake.CMAKE_PLATFORM_NO_VERSIONED_SONAME" = "ON""#,
@@ -356,19 +576,22 @@ package!(
     "",
     &[]
 );
-consumer!(
-    nlohmann_json,
-    JSON,
-    "CXX",
-    r#"
+const JSON_LINK: &str = r#"
 find_package(nlohmann_json CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
 target_link_libraries(consumer PRIVATE nlohmann_json::nlohmann_json)
-"#,
-    r#"
+"#;
+const JSON_SOURCE: &str = r#"
 #include <nlohmann/json.hpp>
 int main() { return nlohmann::json::parse(R"({"answer":42})").at("answer") != 42; }
-"#
-);
+"#;
+
+#[test]
+#[ignore = "downloads pinned upstream sources and needs a native toolchain"]
+fn nlohmann_json() {
+    let temp = tempfile::tempdir().unwrap();
+    install(temp.path(), &JSON);
+    consume(temp.path(), "CXX", JSON_LINK, JSON_SOURCE);
+}
 
 package!(
     CATCH2,
@@ -612,11 +835,7 @@ package!(
     "fbe74bbdcee21d656715688706da3c8becfd946d92cd44705cc6098bb23b3a16",
     "cmake",
     // CMake 4 rejects this release's 3.4 policy minimum.
-    if cfg!(target_os = "macos") {
-        r#""cmake.YAML_CPP_BUILD_TESTS" = "OFF", "cmake.YAML_CPP_BUILD_TOOLS" = "OFF", "cmake.CMAKE_POLICY_VERSION_MINIMUM" = "3.5""#
-    } else {
-        r#""cmake.YAML_CPP_BUILD_TESTS" = "OFF", "cmake.YAML_CPP_BUILD_TOOLS" = "OFF""#
-    },
+    r#""cmake.YAML_CPP_BUILD_TESTS" = "OFF", "cmake.YAML_CPP_BUILD_TOOLS" = "OFF", "cmake.CMAKE_POLICY_VERSION_MINIMUM" = "3.5""#,
     "",
     &[]
 );
@@ -693,6 +912,441 @@ target_link_libraries(consumer PRIVATE ${ogg})
 int main(void) {
     ogg_stream_state state;
     return ogg_stream_init(&state, 42) != 0 || ogg_stream_clear(&state) != 0;
+}
+"#
+);
+
+package!(
+    ZSTD,
+    "facebook/zstd",
+    "1.5.7",
+    "https://codeload.github.com/facebook/zstd/tar.gz/refs/tags/v1.5.7",
+    "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3",
+    "cmake",
+    r#""cmake.ZSTD_BUILD_SHARED" = "OFF", "cmake.ZSTD_BUILD_PROGRAMS" = "OFF", "cmake.ZSTD_BUILD_TESTS" = "OFF""#,
+    "",
+    &[]
+);
+consumer!(
+    zstd,
+    ZSTD,
+    "C",
+    r#"
+find_package(zstd CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+target_link_libraries(consumer PRIVATE zstd::libzstd_static)
+"#,
+    r#"
+#include <string.h>
+#include <zstd.h>
+int main(void) {
+    char encoded[128], decoded[4];
+    size_t size = ZSTD_compress(encoded, sizeof encoded, "dorn", 4, 1);
+    if (ZSTD_isError(size)) return 1;
+    return ZSTD_decompress(decoded, sizeof decoded, encoded, size) != 4
+        || memcmp(decoded, "dorn", 4) != 0;
+}
+"#
+);
+
+#[cfg(unix)]
+package!(
+    OPENSSL,
+    "openssl/openssl",
+    "3.5.1",
+    "https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.5.1",
+    "24e3a8a1e832e29255b55d06fcc473b9f56e60555b504bf4422ca64a0d0c1426",
+    "recipe",
+    "",
+    r#"
+[[step]]
+program = "sh"
+args = ["-ec", '''
+src="$PWD"
+cd "$DORN_BUILD_DIR"
+perl "$src/Configure" --prefix="$DORN_INSTALL_DIR" --libdir=lib no-shared no-module no-apps no-tests no-docs
+make -j4
+make install_sw
+# The out-of-tree build creates two symlinks that are not needed after installation.
+rm -f util/opensslwrap.sh apps/openssl.cnf
+''']
+"#,
+    &[]
+);
+consumer!(
+    #[cfg(unix)]
+    openssl,
+    OPENSSL,
+    "C",
+    r#"
+set(OPENSSL_ROOT_DIR "${CMAKE_PREFIX_PATH}")
+set(OPENSSL_USE_STATIC_LIBS TRUE)
+find_package(OpenSSL 3.5.1 EXACT REQUIRED)
+target_link_libraries(consumer PRIVATE OpenSSL::SSL)
+"#,
+    r#"
+#include <openssl/ssl.h>
+int main(void) {
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    if (!ctx) return 1;
+    SSL_CTX_free(ctx);
+    return 0;
+}
+"#
+);
+
+package!(
+    LIBJPEG_TURBO,
+    "libjpeg-turbo/libjpeg-turbo",
+    "3.1.1",
+    "https://codeload.github.com/libjpeg-turbo/libjpeg-turbo/tar.gz/refs/tags/3.1.1",
+    "304165ae11e64ab752e9cfc07c37bfdc87abd0bfe4bc699e59f34036d9c84f72",
+    "cmake",
+    r#""cmake.ENABLE_SHARED" = "OFF", "cmake.WITH_SIMD" = "OFF""#,
+    "",
+    &[]
+);
+consumer!(
+    libjpeg_turbo,
+    LIBJPEG_TURBO,
+    "C",
+    r#"
+archive(jpeg turbojpeg-static turbojpeg)
+target_link_libraries(consumer PRIVATE ${jpeg})
+"#,
+    r#"
+#include <turbojpeg.h>
+int main(void) {
+    tjhandle compressor = tj3Init(TJINIT_COMPRESS);
+    if (!compressor) return 1;
+    tj3Destroy(compressor);
+    return 0;
+}
+"#
+);
+
+package!(
+    BOOST,
+    "boostorg/boost",
+    "1.88.0",
+    "https://github.com/boostorg/boost/releases/download/boost-1.88.0/boost-1.88.0-cmake.tar.gz",
+    "dcea50f40ba1ecfc448fdf886c0165cf3e525fef2c9e3e080b9804e8117b9694",
+    "cmake",
+    r#""cmake.BOOST_INCLUDE_LIBRARIES" = "program_options;optional", "cmake.BUILD_TESTING" = "OFF""#,
+    "",
+    &[]
+);
+consumer!(
+    boost,
+    BOOST,
+    "CXX",
+    r#"
+find_package(Boost CONFIG REQUIRED COMPONENTS program_options optional PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+target_link_libraries(consumer PRIVATE Boost::program_options Boost::optional)
+"#,
+    r#"
+#include <boost/optional.hpp>
+#include <boost/program_options.hpp>
+int main() {
+    namespace po = boost::program_options;
+    po::options_description opts;
+    opts.add_options()("value", po::value<int>(), "input value");
+    const char *argv[] = {"consumer", "--value", "42"};
+    po::variables_map values;
+    po::store(po::parse_command_line(3, argv, opts), values);
+    boost::optional<int> value = values["value"].as<int>();
+    return value != 42;
+}
+"#
+);
+
+package!(
+    ABSEIL,
+    "abseil/abseil-cpp",
+    "20240722.0.0",
+    "https://codeload.github.com/abseil/abseil-cpp/tar.gz/refs/tags/20240722.0",
+    "f50e5ac311a81382da7fa75b97310e4b9006474f9560ac46f54a9967f07d4ae3",
+    "cmake",
+    r#""cmake.ABSL_PROPAGATE_CXX_STD" = "ON", "cmake.CMAKE_CXX_STANDARD" = "17""#,
+    "",
+    &[]
+);
+consumer!(
+    abseil,
+    ABSEIL,
+    "CXX",
+    r#"
+find_package(absl CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+target_link_libraries(consumer PRIVATE absl::strings)
+"#,
+    r#"
+#include <absl/strings/str_cat.h>
+int main() { return absl::StrCat("answer=", 42) != "answer=42"; }
+"#
+);
+
+package!(
+    PROTOBUF,
+    "protocolbuffers/protobuf",
+    "28.3.0",
+    "https://github.com/protocolbuffers/protobuf/releases/download/v28.3/protobuf-28.3.tar.gz",
+    "7c3ebd7aaedd86fa5dc479a0fda803f602caaf78d8aff7ce83b89e1b8ae7442a",
+    "cmake",
+    r#""cmake.protobuf_BUILD_TESTS" = "OFF", "cmake.protobuf_BUILD_PROTOC_BINARIES" = "OFF", "cmake.protobuf_BUILD_LIBPROTOC" = "OFF", "cmake.protobuf_ABSL_PROVIDER" = "package", "cmake.protobuf_WITH_ZLIB" = "OFF", "cmake.CMAKE_CXX_STANDARD" = "17""#,
+    "",
+    &[&ABSEIL]
+);
+consumer!(
+    protobuf,
+    PROTOBUF,
+    "CXX",
+    r#"
+find_package(absl CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+find_package(Protobuf CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+target_link_libraries(consumer PRIVATE protobuf::libprotobuf)
+"#,
+    r#"
+#include <google/protobuf/wrappers.pb.h>
+int main() {
+    google::protobuf::Int32Value orig, decoded;
+    orig.set_value(42);
+    return !decoded.ParseFromString(orig.SerializeAsString()) || decoded.value() != 42;
+}
+"#
+);
+
+#[cfg(unix)]
+package!(
+    CURL,
+    "curl/curl",
+    "8.14.1",
+    "https://curl.se/download/curl-8.14.1.tar.gz",
+    "6766ada7101d292b42b8b15681120acd68effa4a9660935853cf6d61f0d984d4",
+    "cmake",
+    r#""cmake.BUILD_CURL_EXE" = "OFF", "cmake.BUILD_STATIC_LIBS" = "ON", "cmake.BUILD_TESTING" = "OFF", "cmake.BUILD_LIBCURL_DOCS" = "OFF", "cmake.BUILD_MISC_DOCS" = "OFF", "cmake.HTTP_ONLY" = "ON", "cmake.CURL_USE_OPENSSL" = "ON", "cmake.OPENSSL_USE_STATIC_LIBS" = "ON", "cmake.CURL_ZLIB" = "ON", "cmake.ZLIB_USE_STATIC_LIBS" = "ON", "cmake.CURL_ZSTD" = "OFF", "cmake.CURL_BROTLI" = "OFF", "cmake.CURL_USE_LIBPSL" = "OFF", "cmake.CURL_USE_LIBSSH2" = "OFF", "cmake.USE_NGHTTP2" = "OFF", "cmake.USE_LIBIDN2" = "OFF", "cmake.CURL_USE_PKGCONFIG" = "OFF""#,
+    "",
+    &[&OPENSSL, &ZLIB]
+);
+consumer!(
+    #[cfg(unix)]
+    curl,
+    CURL,
+    "C",
+    r#"
+set(OPENSSL_ROOT_DIR "${CMAKE_PREFIX_PATH}")
+set(OPENSSL_USE_STATIC_LIBS TRUE)
+find_package(OpenSSL 3.5.1 EXACT REQUIRED)
+archive(zlib zlibstatic z)
+find_package(CURL CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+target_link_libraries(consumer PRIVATE CURL::libcurl OpenSSL::SSL ${zlib})
+"#,
+    r#"
+#include <curl/curl.h>
+#include <string.h>
+int main(void) {
+    const curl_version_info_data *info = curl_version_info(CURLVERSION_NOW);
+    CURL *curl = curl_easy_init();
+    if (!curl) return 1;
+    curl_easy_cleanup(curl);
+    return !info->ssl_version || strstr(info->ssl_version, "OpenSSL/3.5.1") == 0
+        || !info->libz_version || strcmp(info->libz_version, "1.3.1") != 0;
+}
+"#
+);
+
+package!(
+    LIBXML2,
+    "gnome/libxml2",
+    "2.14.4",
+    "https://codeload.github.com/GNOME/libxml2/tar.gz/refs/tags/v2.14.4",
+    "fe59cb94cf6f2ca18d57f3a99e9509d2dd555bbd930e00f637eb3b8ba886c468",
+    "cmake",
+    r#""cmake.LIBXML2_WITH_ICONV" = "OFF", "cmake.LIBXML2_WITH_PYTHON" = "OFF", "cmake.LIBXML2_WITH_TESTS" = "OFF", "cmake.LIBXML2_WITH_PROGRAMS" = "OFF", "cmake.LIBXML2_WITH_MODULES" = "OFF""#,
+    "",
+    &[]
+);
+consumer!(
+    libxml2,
+    LIBXML2,
+    "C",
+    r#"
+find_package(LibXml2 CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+target_link_libraries(consumer PRIVATE LibXml2::LibXml2)
+"#,
+    r#"
+#include <libxml/parser.h>
+int main(void) {
+    xmlDocPtr doc = xmlReadMemory("<answer/>", 9, "input.xml", 0, XML_PARSE_NONET);
+    if (!doc) return 1;
+    int ok = xmlStrEqual(xmlDocGetRootElement(doc)->name, BAD_CAST "answer");
+    xmlFreeDoc(doc);
+    return !ok;
+}
+"#
+);
+
+package!(
+    FREETYPE,
+    "freetype/freetype",
+    "2.13.3",
+    "https://codeload.github.com/freetype/freetype/tar.gz/refs/tags/VER-2-13-3",
+    "bc5c898e4756d373e0d991bab053036c5eb2aa7c0d5c67e8662ddc6da40c4103",
+    "cmake",
+    r#""cmake.FT_REQUIRE_PNG" = "ON", "cmake.FT_REQUIRE_ZLIB" = "ON", "cmake.ZLIB_USE_STATIC_LIBS" = "ON", "cmake.FT_DISABLE_HARFBUZZ" = "ON", "cmake.FT_DISABLE_BROTLI" = "ON", "cmake.FT_DISABLE_BZIP2" = "ON""#,
+    "",
+    &[&LIBPNG]
+);
+consumer!(
+    freetype,
+    FREETYPE,
+    "C",
+    r#"
+archive(ft freetype)
+archive(png png16_static libpng16_static png16)
+archive(zlib zlibstatic z)
+target_include_directories(consumer PRIVATE "${CMAKE_PREFIX_PATH}/include/freetype2")
+target_link_libraries(consumer PRIVATE ${ft} ${png} ${zlib})
+if(UNIX)
+  target_link_libraries(consumer PRIVATE m)
+endif()
+"#,
+    r#"
+#include <ft2build.h>
+#include FT_FREETYPE_H
+int main(void) {
+    FT_Library ft;
+    if (FT_Init_FreeType(&ft)) return 1;
+    return FT_Done_FreeType(ft);
+}
+"#
+);
+
+package!(
+    HARFBUZZ,
+    "harfbuzz/harfbuzz",
+    "11.2.1",
+    "https://codeload.github.com/harfbuzz/harfbuzz/tar.gz/refs/tags/11.2.1",
+    "057d5754c3ac0c499bbf4d729d52acf134c7bb4ba8868ba22e84ae96bc272816",
+    "cmake",
+    r#""cmake.HB_HAVE_FREETYPE" = "ON", "cmake.HB_BUILD_SUBSET" = "OFF", "cmake.HB_BUILD_UTILS" = "OFF""#,
+    "",
+    &[&FREETYPE]
+);
+consumer!(
+    harfbuzz,
+    HARFBUZZ,
+    "CXX",
+    r#"
+archive(hb harfbuzz)
+archive(ft freetype)
+archive(png png16_static libpng16_static png16)
+archive(zlib zlibstatic z)
+target_include_directories(consumer PRIVATE "${CMAKE_PREFIX_PATH}/include/freetype2")
+target_link_libraries(consumer PRIVATE ${hb} ${ft} ${png} ${zlib})
+if(UNIX)
+  target_link_libraries(consumer PRIVATE m)
+endif()
+"#,
+    r#"
+#include <harfbuzz/hb-ft.h>
+int main() {
+    auto *buffer = hb_buffer_create();
+    hb_buffer_add_utf8(buffer, "dorn", -1, 0, -1);
+    auto *font = hb_font_create(hb_face_get_empty());
+    hb_ft_font_set_funcs(font);
+    hb_buffer_guess_segment_properties(buffer);
+    hb_shape(font, buffer, nullptr, 0);
+    const auto length = hb_buffer_get_length(buffer);
+    hb_font_destroy(font);
+    hb_buffer_destroy(buffer);
+    return length != 4;
+}
+"#
+);
+
+package!(
+    GLFW,
+    "glfw/glfw",
+    "3.4.0",
+    "https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4",
+    "c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01",
+    "cmake",
+    r#""cmake.GLFW_BUILD_WIN32" = "OFF", "cmake.GLFW_BUILD_COCOA" = "OFF", "cmake.GLFW_BUILD_X11" = "OFF", "cmake.GLFW_BUILD_WAYLAND" = "OFF", "cmake.GLFW_BUILD_DOCS" = "OFF", "cmake.GLFW_BUILD_EXAMPLES" = "OFF", "cmake.GLFW_BUILD_TESTS" = "OFF""#,
+    "",
+    &[]
+);
+consumer!(
+    glfw,
+    GLFW,
+    "C",
+    r#"
+find_package(glfw3 CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH)
+target_link_libraries(consumer PRIVATE glfw)
+"#,
+    r#"
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+int main(void) {
+    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_NULL);
+    if (!glfwInit()) return 1;
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    GLFWwindow *window = glfwCreateWindow(64, 64, "headless", 0, 0);
+    if (!window) return 2;
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    return 0;
+}
+"#
+);
+
+#[cfg(unix)]
+package!(
+    ICU,
+    "unicode-org/icu",
+    "77.1.0",
+    "https://github.com/unicode-org/icu/releases/download/release-77-1/icu4c-77_1-src.tgz",
+    "588e431f77327c39031ffbb8843c0e3bc122c211374485fa87dc5f3faff24061",
+    "recipe",
+    "",
+    r#"
+[[step]]
+program = "sh"
+args = ["-ec", '''
+src="$PWD"
+cd "$DORN_BUILD_DIR"
+"$src/source/configure" --prefix="$DORN_INSTALL_DIR" --enable-static --disable-shared --disable-tests --disable-samples --disable-extras --disable-icuio --with-data-packaging=static
+make -j4
+make install
+# Keep the upstream aliases without installing symlinks.
+cd "$DORN_INSTALL_DIR/lib/icu"
+rm current Makefile.inc pkgdata.inc
+mkdir current
+cp 77.1/Makefile.inc 77.1/pkgdata.inc .
+cp Makefile.inc pkgdata.inc current/
+''']
+"#,
+    &[]
+);
+consumer!(
+    #[cfg(unix)]
+    icu,
+    ICU,
+    "CXX",
+    r#"
+archive(uc icuuc)
+archive(data icudata)
+find_package(Threads REQUIRED)
+target_link_libraries(consumer PRIVATE ${uc} ${data} Threads::Threads ${CMAKE_DL_LIBS})
+"#,
+    r#"
+#include <unicode/unorm2.h>
+int main() {
+    UErrorCode status = U_ZERO_ERROR;
+    const UChar decomposed[] = {0x0065, 0x0301};
+    UChar output[8];
+    const auto* nfc = unorm2_getNFCInstance(&status);
+    if (U_FAILURE(status)) return 1;
+    auto length = unorm2_normalize(nfc, decomposed, 2, output, 8, &status);
+    return U_FAILURE(status) || length != 1 || output[0] != 0x00e9;
 }
 "#
 );

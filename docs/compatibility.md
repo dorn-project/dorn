@@ -1,13 +1,12 @@
 # Compatibility matrix
 
 These are native source-build tests, not cross-compilation or package support
-claims. Each row downloads a specific upstream archive and checks its SHA-256
-before preparing a temporary Dorn registry. Dorn resolves, builds, and installs
-from that local registry offline. A separately configured consumer builds
-against the installed prefix and runs through CTest. The libpng and spdlog
-cases also build real upstream projects against Dorn-installed dependencies
-(zlib and fmt respectively), rather than listing those dependencies as direct
-consumer roots.
+claims. The local matrix checks the SHA-256 of each pinned upstream archive
+before creating a temporary registry. Dorn resolves, builds, and installs
+offline; a CMake consumer links against the installed prefix and runs through
+CTest. The FreeType and HarfBuzz cases extend the libpng → zlib graph to
+HarfBuzz → FreeType → libpng → zlib. Protobuf builds against external Abseil,
+and curl checks its linked OpenSSL and zlib versions at runtime.
 
 Linux results are for Ubuntu 22.04.5 x86-64 (GCC 11.4, CMake 3.31.10, Meson
 1.12.1, Ninja 1.13). The table reports only the configuration exercised, not
@@ -29,22 +28,54 @@ every build variant.
 | `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass (CMake policy minimum 3.5) |
 | `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Untested | Pass |
 | `libogg` | libogg 1.3.5 | Autotools; static | Local Dorn v1 | Pass | Not applicable (Autotools backend) | Pass |
+| `zstd` | zstd 1.5.7 | CMake; static, upstream CMake subdirectory | Local Dorn v1 | Pass | Untested | Untested |
+| `openssl` | OpenSSL 3.5.1 | Configure/Make via recipe; static, no apps or modules | Local Dorn v1 | Pass | Untested | Untested |
+| `libjpeg_turbo` | libjpeg-turbo 3.1.1 | CMake; static, no SIMD | Local Dorn v1 | Pass | Untested | Untested |
+| `boost` | Boost 1.88.0 | CMake; static Program_options and header-only Optional | Local Dorn v1 | Pass | Untested | Untested |
+| `abseil` | Abseil 20240722.0 | CMake; static, C++17 | Local Dorn v1 | Pass | Untested | Untested |
+| `protobuf` | Protobuf 28.3 | CMake; static, external Abseil, no protoc | Local Dorn v1 | Pass | Untested | Untested |
+| `curl` | curl 8.14.1 | CMake; static HTTP(S), OpenSSL and zlib | Local Dorn v1 | Pass | Untested | Untested |
+| `libxml2` | libxml2 2.14.4 | CMake; static, no iconv, Python, or modules | Local Dorn v1 | Pass | Untested | Untested |
+| `freetype` | FreeType 2.13.3 | CMake; static, requires libpng and zlib | Local Dorn v1 | Pass | Untested | Untested |
+| `harfbuzz` | HarfBuzz 11.2.1 | CMake; static, FreeType integration | Local Dorn v1 | Pass | Untested | Untested |
+| `glfw` | GLFW 3.4 | CMake; static, null platform, no graphics context | Local Dorn v1 | Pass | Untested | Untested |
+| `icu` | ICU 77.1 | Configure/Make via recipe; static libraries and Unicode data | Local Dorn v1 | Pass | Untested | Untested |
+| `json_records_cli` | JSON records CLI | CMake app; nlohmann/json, SQLite, fmt | Local Dorn v1 | Pass | Untested | Untested |
+| `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Untested | Untested |
+| `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Untested | Untested |
+| `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Untested | Untested |
+| `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Untested | Untested |
+
+The two consumer CLIs declare their dependencies in `dorn.toml` and are
+published to the temporary registry. Dorn's build command builds dependencies
+of the root manifest, not the root itself, so each test locks the published
+app from a second manifest, builds and installs it with Dorn, and runs the
+installed executable on sample input.
+
+The sparse test uses an immutable HTTPS metadata fixture because the CLI
+rejects plaintext HTTP indexes. The foreign tests exercise the adapters'
+supported static metadata layouts, not the full upstream ports or package
+managers. They prefill the pinned-archive cache after fetching the upstream
+archive; Dorn verifies the foreign pin when resolving and building offline.
 
 zlib 1.3.1's CMake project always generates both static and shared targets.
 The fixture disables versioned SONAME symlinks, as in the existing zlib e2e
 tests, and links the static archive. On Unix, the libpng fixture switches its
 CMake alias helper from symlinks to copies; the package's compiled sources are
-unchanged. Dorn currently rejects symlinks during artifact capture. SQLite and
-Lua fixtures embed the test recipe after checking the upstream hash. In each
-repacked fixture Dorn verifies the resulting archive's BLAKE3 checksum.
+unchanged. Dorn currently rejects symlinks during artifact capture. The
+OpenSSL recipe removes two build-directory symlinks that upstream's
+out-of-tree build creates and does not need after installation. The ICU recipe
+installs copies of its versioned Make configuration aliases. The zstd fixture
+adds a top-level CMake file that delegates to upstream's `build/cmake`.
+In each repacked fixture Dorn verifies the resulting archive's BLAKE3 checksum.
 
 ## Run
 
 Install a native C/C++ toolchain, curl, CMake 3.24 or newer, and Ninja.
-Install Meson for inih, Make and a POSIX shell for Lua and libogg, and bubblewrap
-on Linux for Lua's sandboxed recipe step. The suite requires network access to
-the pinned source URLs; missing tools or downloads fail their tests rather than
-counting as passes.
+Install Meson for inih, Make and a POSIX shell for Unix builds, Perl for
+OpenSSL, and bubblewrap on Linux for sandboxed recipe steps. The suite requires
+network access to the pinned source URLs; missing tools or downloads fail their
+tests rather than counting as passes.
 
 ```sh
 cargo test -p dorn-cli --test compat -- --ignored --test-threads=2 --nocapture
@@ -55,7 +86,6 @@ cargo test -p dorn-cli --test phase3 -- --ignored
 The existing ignored suites also passed on this Linux host. They cover a
 synthetic package through the vcpkg filesystem adapter, real fmt through vcpkg
 metadata migration into a local registry, and additional shared-library,
-cross-build, and signed remote **binary cache** cases. They do not establish
-real-library coverage through the sparse HTTPS index or native Git registry.
-The latter needs the Git registry implementation on main. This matrix does
-not yet cover a real MSBuild package or standalone upstream applications.
+cross-build, and signed remote **binary cache** cases. The native Git registry
+format crate is on main, but the CLI client is not. This matrix does not yet
+cover a real MSBuild package or standalone upstream applications.
