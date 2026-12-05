@@ -334,6 +334,9 @@ def summary(entries, suite):
 
     if suite in ("resolve", "ecosystem"):
         columns = ["Workload", "Tool", "Wall (s)", "Peak RSS (MiB)", "Packages", "Version distance", "Status"]
+    elif suite == "build-large":
+        columns = ["Tool", "Builds", "Cold (s)", "Binary reuse (s)", "Install/deploy (s)",
+                   "Cold RSS (MiB)", "Cache/work/store (MiB)", "Prefix (MiB)", "Status"]
     else:
         columns = ["Tool", "Cold (s)", "Binary reuse (s)", "Install/deploy (s)", "Cold RSS (MiB)",
                    "Cache/work/store (MiB)", "Prefix (MiB)", "Consumer compile (s)", "Status"]
@@ -344,12 +347,29 @@ def summary(entries, suite):
         if suite in ("resolve", "ecosystem"):
             row = [item["workload"], item["tool"], stats(samples, "seconds"), stats(samples, "peak_rss_bytes", 2**20),
                    stats(samples, "packages"), stats(samples, "version_distance"), status]
+        elif suite == "build-large":
+            row = [item["tool"], stats(samples, "builds_executed"), stats(samples, "cold_seconds"),
+                   stats(samples, "reuse_seconds"), stats(samples, "install_seconds"),
+                   stats(samples, "cold_rss_bytes", 2**20), stats(samples, "storage_bytes", 2**20),
+                   stats(samples, "prefix_bytes", 2**20), status]
         else:
             row = [item["tool"], stats(samples, "cold_seconds"), stats(samples, "reuse_seconds"),
                    stats(samples, "install_seconds"), stats(samples, "cold_rss_bytes", 2**20),
                    stats(samples, "storage_bytes", 2**20), stats(samples, "prefix_bytes", 2**20),
                    stats(samples, "consumer_seconds"), status]
         rows.append("| " + " | ".join(row) + " |")
+    if suite == "build-large":
+        for item in entries:
+            if item.get("tool") == "dorn" and item.get("samples"):
+                per_pkg = item["samples"][0].get("per_package_seconds")
+                if per_pkg:
+                    rows.append("")
+                    rows.append("### Dorn per-package cold compile cost (s)")
+                    rows.append("| Package | Cold compile (s) |")
+                    rows.append("|---|---|")
+                    for pkg, sec in per_pkg.items():
+                        rows.append(f"| {pkg} | {sec:.3f} |")
+                    rows.append(f"| **Sum (sequential)** | **{sum(per_pkg.values()):.3f}** |")
     return "\n".join(rows)
 
 
@@ -373,7 +393,7 @@ ECOSYSTEM_SEEDS = {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=["resolve", "ecosystem", "build"], required=True)
+    parser.add_argument("--suite", choices=["resolve", "ecosystem", "build", "build-large"], required=True)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--jobs", type=int,
                         default=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
@@ -444,6 +464,9 @@ def main():
                     except (Failed, ValueError, KeyError) as exc:
                         item["status"] = f"failed: {exc}"
                         print(item["status"], flush=True)
+    elif args.suite == "build-large":
+        from bench.compare.build_large import build_large_suite
+        entries = build_large_suite(Session, Failed, PINS, commands, scratch, tools_dir, args.repeat, args.jobs)
     else:
         from bench.compare.build import build_suite
         entries = build_suite(Session, Failed, PINS, commands, scratch, tools_dir, args.repeat, args.jobs)
@@ -458,7 +481,7 @@ def main():
     universe.save(json_path, record)
     lines = [f"# Dorn comparative baseline — {host} {ARCH} ({date.today()})",
              "Values are median [min, max]. Numbers are not directly comparable where phases differ."]
-    for name in ("resolve", "ecosystem", "build"):
+    for name in ("resolve", "ecosystem", "build", "build-large"):
         if name in record:
             data = record[name]
             lines.extend([f"## {name.capitalize()} ({data['repeat']} repeats)", summary(data["entries"], name)])
