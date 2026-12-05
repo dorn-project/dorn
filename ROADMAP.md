@@ -71,7 +71,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; libogg consumer verified on Linux and macOS arm64. macOS x86-64 unverified. |
-| [ ] **B6** MSBuild | build | B4, T4 | Windows | Explicit file staging in the build crate; x64 project and ARM64 solution outputs verified on Windows x64. CLI dispatch pending; native ARM64 and Linux/macOS not run. |
+| [x] **B6** MSBuild | build | B4, T4 | Windows | CLI dispatch with explicit file staging; Windows x64 lock/install and DLL consumer, plus ARM64 solution cross-build verified. Native Windows ARM64 and macOS not run. |
 | [x] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap and macOS sandbox-exec isolate filesystem and network. Native macOS arm64 compile and isolation verified; macOS x86-64 unverified and Linux not rechecked for this change. Windows remains opt-in via `--allow-unsandboxed` and was not rechecked. |
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |

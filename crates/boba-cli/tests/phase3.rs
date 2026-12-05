@@ -364,7 +364,7 @@ fn adaptive_lock_prefers_a_cached_compatible_version() {
         registry.join("index/bad.toml"),
         format!(
             "[[version]]\nversion = '1.0.0'\nchecksum = '{}'\narchive = 'lib.tar'\n\
-             build = {{ backend = 'msbuild' }}\n",
+             build = {{ backend = 'unsupported-test-backend' }}\n",
             boba_core::Digest::of(b"unused archive")
         ),
     )
@@ -373,7 +373,9 @@ fn adaptive_lock_prefers_a_cached_compatible_version() {
     let output = boba(&consumer, &["--offline", "-v", "lock"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("cache-aware baseline unavailable; unsupported build backend msbuild"),
+        stderr.contains(
+            "cache-aware baseline unavailable; unsupported build backend unsupported-test-backend"
+        ),
         "{stderr}"
     );
     success(output);
@@ -523,7 +525,11 @@ fn relock_does_not_replace_a_locked_release_with_an_unsupported_backend() {
     success(boba(dir, &["--offline", "lock"]));
     let lock = dir.join("boba.lock");
     let baseline = fs::read(&lock).unwrap();
-    fs::write(&index, first + &release("2.0.0", "msbuild")).unwrap();
+    fs::write(
+        &index,
+        first + &release("2.0.0", "unsupported-test-backend"),
+    )
+    .unwrap();
     let output = success(boba(dir, &["--offline", "lock"]));
     assert!(output.contains("pubgrub fallback"), "{output}");
     assert_eq!(fs::read(lock).unwrap(), baseline);
@@ -843,11 +849,42 @@ fn fast_fallback_rejects_a_seed_with_an_unsupported_backend() {
     let digest = boba_core::Digest::of(b"offline archive");
     fs::write(
         registry.join("index/a.toml"),
-        format!("[[version]]\nversion = '1.0.0'\nchecksum = '{digest}'\narchive = 'a.tar'\nbuild = {{ backend = 'msbuild' }}\n"),
+        format!("[[version]]\nversion = '1.0.0'\nchecksum = '{digest}'\narchive = 'a.tar'\nbuild = {{ backend = 'unsupported-test-backend' }}\n"),
     )
     .unwrap();
     let output = success(boba(dir, &["--offline", "lock"]));
     assert!(output.contains("solver: pubgrub fallback"), "{output}");
+}
+
+#[test]
+fn lock_rejects_msbuild_candidates_on_unsupported_platforms() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (_, registry) = publisher(dir);
+    fs::create_dir(registry.join("index")).unwrap();
+    let digest = boba_core::Digest::of(b"offline archive");
+    fs::write(
+        registry.join("index/a.toml"),
+        format!("[[version]]\nversion = '1.0.0'\nchecksum = '{digest}'\narchive = 'a.tar'\nbuild = {{ backend = 'msbuild' }}\n"),
+    )
+    .unwrap();
+    let mut targets = vec!["x86_64-linux-gnu", "aarch64-apple-darwin"];
+    if !cfg!(windows) {
+        targets.push("x86_64-windows-msvc");
+    }
+    for target in targets {
+        fs::write(
+            dir.join("boba.toml"),
+            format!("[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n[dependencies]\na = {{ version = '*', registry = 'local' }}\n[registries.local]\nurl = 'registry'\n"),
+        )
+        .unwrap();
+        let output = success(boba(dir, &["--offline", "lock"]));
+        assert!(
+            output.contains("fallback (unsupported build backend msbuild"),
+            "{target}: {output}"
+        );
+        fs::remove_file(dir.join("boba.lock")).unwrap();
+    }
 }
 
 #[test]

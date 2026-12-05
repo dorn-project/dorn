@@ -2,8 +2,8 @@ use std::{collections::BTreeMap, num::NonZeroUsize, path::Path};
 
 use boba_abi::CompilerFamily;
 use boba_build::{
-    AutotoolsBackend, BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend,
-    execute,
+    AutotoolsBackend, BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, MsBuildBackend,
+    RecipeBackend, execute,
 };
 use boba_cache::{BinaryCache, LocalBinaryCache, RemoteBinaryCache};
 use boba_cas::LocalCas;
@@ -252,6 +252,11 @@ pub(crate) fn build_backend(
         "meson" => Ok(&MesonBackend),
         "recipe" => Ok(&RecipeBackend),
         "autotools" if AutotoolsBackend::supports_target(target) => Ok(&AutotoolsBackend),
+        "msbuild"
+            if cfg!(windows) && target.os == Os::Windows && target.env == boba_core::Env::Msvc =>
+        {
+            Ok(&MsBuildBackend)
+        }
         _ => Err(Error::UnsupportedBackend {
             package: Box::new(package.clone()),
             backend: backend.into(),
