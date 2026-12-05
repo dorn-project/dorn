@@ -23,6 +23,7 @@ boba-recipe = { path = "crates/boba-recipe" }
 boba-cache = { path = "crates/boba-cache" }
 boba-build = { path = "crates/boba-build" }
 boba-install = { path = "crates/boba-install" }
+boba-migrate = { path = "crates/boba-migrate" }
 assert_cmd = "2"
 base64 = "0.22"
 blake3 = "1"
@@ -34,6 +35,7 @@ fs2 = "0.4"
 goblin = { version = "=0.10.5", default-features = false, features = ["std", "elf32", "elf64", "endian_fd", "mach32", "mach64"] }
 predicates = "3"
 pubgrub = "=0.3.0"
+reflink-copy = "=0.1.33"
 resolvo = "=0.12.2"
 microlp = "=0.2.11"
 rustix = { version = "1", features = ["fs"] }

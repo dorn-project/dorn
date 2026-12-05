@@ -20,10 +20,153 @@ fn boba(dir: &Path, args: &[&str]) -> Output {
 fn success(output: Output) -> String {
     assert!(
         output.status.success(),
-        "{}",
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+#[ignore = "requires GitHub, curl, CMake, and a native C++ compiler"]
+fn migrates_upstream_ports_and_builds_a_fmt_consumer() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let vcpkg = "https://raw.githubusercontent.com/microsoft/vcpkg/82a12286b87933ba253617ab98a0494671317cc3/ports";
+    let conan = "https://raw.githubusercontent.com/conan-io/conan-center-index/85067200eada12bf8163bdac01f923cdc3c74adf/recipes/fmt/all";
+    for (kind, input, url, files, output, fetch) in [
+        (
+            "vcpkg",
+            "fmt",
+            format!("{vcpkg}/fmt"),
+            ["vcpkg.json", "portfile.cmake"],
+            "fmt-output",
+            true,
+        ),
+        (
+            "vcpkg",
+            "zlib",
+            format!("{vcpkg}/zlib"),
+            ["vcpkg.json", "portfile.cmake"],
+            "zlib-output",
+            false,
+        ),
+        (
+            "conan",
+            "conan-fmt",
+            conan.into(),
+            ["conanfile.py", "conandata.yml"],
+            "conan-output",
+            false,
+        ),
+    ] {
+        let input = dir.join(input);
+        fs::create_dir(&input).unwrap();
+        for file in files {
+            success(
+                Command::new("curl")
+                    .args(["-fsSL", "--retry", "2", "--max-time", "60"])
+                    .arg(format!("{url}/{file}"))
+                    .arg("-o")
+                    .arg(input.join(file))
+                    .output()
+                    .unwrap(),
+            );
+        }
+        let mut args = vec!["migrate", kind, input.to_str().unwrap(), "--out", output];
+        if fetch {
+            args.push("--fetch");
+        }
+        success(boba(dir, &args));
+        let report = fs::read_to_string(dir.join(output).join("MIGRATION.md")).unwrap();
+        assert!(report.contains("partial") && report.contains("patch"));
+    }
+    assert!(
+        dir.join("fmt-output/registry/index/fmtlib/fmt.toml")
+            .is_file()
+    );
+    assert!(dir.join("conan-output/index-draft.toml").is_file());
+    assert!(dir.join("zlib-output/index-draft.toml").is_file());
+    fs::write(
+        dir.join("boba.toml"),
+        r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+[registries.migrated]
+url = "./fmt-output/registry"
+[dependencies]
+"fmtlib/fmt" = { version = "=12.2.1", registry = "migrated" }
+"#,
+    )
+    .unwrap();
+    success(boba(dir, &["lock"]));
+    let built = success(boba(dir, &["--offline", "build"]));
+    assert!(built.contains("built fmtlib/fmt 12.2.1"), "{built}");
+    let cached = success(boba(dir, &["--offline", "build"]));
+    assert!(cached.contains("cached fmtlib/fmt 12.2.1"), "{cached}");
+    let installed = success(boba(dir, &["--offline", "install"]));
+    assert!(
+        installed.contains("installed fmtlib/fmt 12.2.1"),
+        "{installed}"
+    );
+    fs::write(dir.join("main.cc"), "#include <fmt/format.h>\nint main() { return fmt::format(\"{} + {}\", 2, 3) == \"2 + 3\" ? 0 : 1; }\n").unwrap();
+    #[cfg(windows)]
+    let consumer = {
+        let env = boba_toolchain::ProbeEnv::from_process();
+        let toolchain = boba_toolchain::detect(&env)
+            .0
+            .into_iter()
+            .find(|tc| {
+                tc.target == boba_core::Target::host()
+                    && tc.compiler.family == boba_abi::CompilerFamily::Msvc
+            })
+            .expect("native MSVC compiler");
+        let env = boba_toolchain::msvc_build_env(env, &toolchain).unwrap();
+        let consumer = "consumer.exe";
+        success(
+            Command::new(toolchain.cc)
+                .current_dir(dir)
+                .env_clear()
+                .envs(env.vars)
+                .env("PATH", std::env::join_paths(env.path_dirs).unwrap())
+                .args([
+                    "/nologo",
+                    "/std:c++17",
+                    "/utf-8",
+                    "/EHsc",
+                    "/MD",
+                    "/I.boba/prefix/include",
+                    "main.cc",
+                    ".boba/prefix/lib/fmt.lib",
+                    "/Fe:consumer.exe",
+                ])
+                .output()
+                .unwrap(),
+        );
+        consumer
+    };
+    #[cfg(not(windows))]
+    let consumer = {
+        success(
+            Command::new("c++")
+                .current_dir(dir)
+                .args([
+                    "-std=c++17",
+                    "-I.boba/prefix/include",
+                    "main.cc",
+                    "-L.boba/prefix/lib",
+                    "-lfmt",
+                    "-o",
+                    "consumer",
+                ])
+                .output()
+                .unwrap(),
+        );
+        "consumer"
+    };
+    success(Command::new(dir.join(consumer)).output().unwrap());
+    println!("{built}{cached}{installed}fmt consumer passed");
 }
 
 #[test]
@@ -68,7 +211,10 @@ download_url = "https://example.test/lib.tar.gz"
         "cyclonedx-json",
     ];
     let first = success(boba(dir, &args));
-    assert_eq!(first, include_str!("fixtures/cyclonedx.json"));
+    assert_eq!(
+        first,
+        include_str!("fixtures/cyclonedx.json").replace("\r\n", "\n")
+    );
     let timed: serde_json::Value =
         serde_json::from_str(&success(boba(dir, &[&args[..], &["--timestamp"]].concat()))).unwrap();
     assert!(

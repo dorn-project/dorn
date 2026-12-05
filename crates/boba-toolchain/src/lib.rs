@@ -2,8 +2,10 @@
 
 mod abi;
 mod apple;
+mod clang_cl;
 mod env;
 mod gnu;
+mod msvc;
 
 use std::{
     collections::BTreeMap,
@@ -14,8 +16,13 @@ use boba_abi::{CRuntime, CompilerId, CxxStdlib};
 use boba_core::Target;
 
 pub use apple::{AppleProbe, AppleSdk, macos_version};
+pub use clang_cl::ClangClProbe;
 pub use env::EnvProbe;
 pub use gnu::{ClangProbe, GccProbe};
+pub use msvc::{
+    MsvcEnvironment, MsvcInstallation, MsvcProbe, installations as msvc_installations,
+    msvc_build_env, msvc_build_env_with_identity,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -31,6 +38,11 @@ pub enum Error {
     UnknownRuntime,
     #[error("unimplemented: {0}")]
     Unimplemented(&'static str),
+    #[error("{probe}: {message}")]
+    Probe {
+        probe: &'static str,
+        message: String,
+    },
     #[error("Apple clang probe: {0}")]
     Apple(&'static str),
 }
@@ -91,30 +103,14 @@ pub trait ToolchainProbe {
     fn probe(&self, env: &ProbeEnv) -> Result<Vec<Toolchain>, Error>;
 }
 
-macro_rules! stub_probe {
-    ($probe:ident, $name:literal) => {
-        pub struct $probe;
-
-        impl ToolchainProbe for $probe {
-            fn name(&self) -> &'static str {
-                $name
-            }
-            fn probe(&self, _env: &ProbeEnv) -> Result<Vec<Toolchain>, Error> {
-                Err(Error::Unimplemented(self.name()))
-            }
-        }
-    };
-}
-
-stub_probe!(MsvcProbe, "msvc (vswhere)");
-
 pub fn default_probes() -> Vec<Box<dyn ToolchainProbe>> {
     vec![
         Box::new(EnvProbe),
         Box::new(AppleProbe),
+        Box::new(MsvcProbe),
         Box::new(GccProbe),
         Box::new(ClangProbe),
-        Box::new(MsvcProbe),
+        Box::new(ClangClProbe),
     ]
 }
 
@@ -157,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn probes_explicit_compilers_first_and_apple_sdk_before_path_compilers() {
+    fn probes_explicit_compilers_then_platform_sdks_then_path_compilers() {
         assert_eq!(
             default_probes()
                 .iter()
@@ -166,9 +162,10 @@ mod tests {
             [
                 "env-vars (CC/CXX)",
                 "apple (xcrun)",
+                "msvc (vswhere)",
                 "gcc",
                 "clang",
-                "msvc (vswhere)"
+                "clang-cl"
             ]
         );
     }
@@ -204,6 +201,7 @@ mod tests {
         ));
         let (found, errors) = detect(&env);
         assert!(found.is_empty());
+        assert_eq!(errors.len(), 1);
         assert!(
             errors
                 .iter()

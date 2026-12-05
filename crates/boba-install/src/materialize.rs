@@ -313,9 +313,30 @@ fn stage(
     } else {
         (copy, LinkStrategy::Copy)
     };
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    let (copy, strategy) = if preferred == LinkStrategy::Reflink {
+        if reflink_copy::reflink_file(&input, copy.as_file()).is_ok() {
+            (copy, LinkStrategy::Reflink)
+        } else {
+            (tempfile::NamedTempFile::new_in(parent)?, LinkStrategy::Copy)
+        }
+    } else {
+        (copy, LinkStrategy::Copy)
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let strategy = LinkStrategy::Copy;
     let mut copy = copy;
+    #[cfg(windows)]
+    let actual = {
+        if strategy == LinkStrategy::Copy {
+            let mut input = input;
+            input.rewind()?;
+            io::copy(&mut input, &mut copy)?;
+        }
+        copy.rewind()?;
+        Digest::copy(copy.as_file(), io::sink())?
+    };
+    #[cfg(not(windows))]
     let actual = if strategy == LinkStrategy::Reflink {
         Digest::copy(copy.as_file(), io::sink())?
     } else {
@@ -545,7 +566,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn reflink_or_copy_verifies_and_keeps_cas_private() {
         let (temp, cas, _) = setup();
@@ -554,10 +575,14 @@ mod tests {
         let manifest = ArtifactManifest::default();
         let (path, installed) = stage(&cas, &manifest, &file, dir, dir, &[]).unwrap();
         let input = File::open(cas.path(&file.digest)).unwrap();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         let cloned = tempfile::NamedTempFile::new_in(dir).unwrap();
         #[cfg(target_os = "linux")]
-        let expected = if rustix::fs::ioctl_ficlone(cloned.as_file(), &input).is_ok() {
+        let supported = rustix::fs::ioctl_ficlone(cloned.as_file(), &input).is_ok();
+        #[cfg(windows)]
+        let supported = reflink_copy::reflink_file(&input, cloned.as_file()).is_ok();
+        #[cfg(any(target_os = "linux", windows))]
+        let expected = if supported {
             LinkStrategy::Reflink
         } else {
             LinkStrategy::Copy
@@ -581,6 +606,12 @@ mod tests {
         println!("materialization strategy: {:?}", installed.strategy);
         fs::write(&path, b"modified").unwrap();
         assert_eq!(cas.read(&file.digest).unwrap(), b"original");
+        assert!(
+            fs::metadata(cas.path(&file.digest))
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
         let mut corrupt = file.clone();
         corrupt.digest = Digest::of(b"different");
         let candidate = cas.path(&corrupt.digest);
@@ -712,6 +743,10 @@ mod tests {
             permissions.set_mode(0o600);
         }
         #[cfg(not(unix))]
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "The test must write to the CAS blob on platforms without Unix mode bits"
+        )]
         permissions.set_readonly(false);
         fs::set_permissions(&fake_path, permissions).unwrap();
         fs::write(&fake_path, b"corrupt").unwrap();
