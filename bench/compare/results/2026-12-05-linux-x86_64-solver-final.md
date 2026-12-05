@@ -61,6 +61,32 @@ A dash means no safe gap could be calculated (no incumbent or no proof).
 | vcpkg-1000 | (5418, 99, 1456) | 0/0 | 3 | 0.218 | 34.148 |
 | spack-1000 | (11464, 76, 808) | 0/0 | 3 | 0.147 | 25.137 |
 
+### Adaptive recheck after neighborhood invalidation
+
+The adaptive harness was rerun at `66053e5b8f5afe7aaed87572da4a1a784c6262377d142787040dbfa19bbbd56b` on logical CPU 7 after fixing
+stale blocker neighborhoods. The original matrix above remains the equal-budget comparison;
+this follow-up uses the same seven fixture hashes and three repeats per budget. All 42 trials
+again selected exact and proved the same full optima. Every lock matched its original bytes.
+Wall time and RSS moved between runs, but these cells never ran blocker search, so those
+differences do not measure the effect of invalidating neighborhoods.
+
+| Graph | Budget s | Miss gap | Wall s | RSS MiB | Byte-identical locks |
+|---|---:|---:|---:|---:|---:|
+| chain-4000 | 5 | 0 → 0 | 1.121 → 1.146 | 143.809 → 143.812 | 3/3 |
+| chain-4000 | 30 | 0 → 0 | 1.126 → 1.140 | 143.688 → 143.809 | 3/3 |
+| diamonds-4000 | 5 | 0 → 0 | 1.277 → 1.155 | 119.730 → 119.980 | 3/3 |
+| diamonds-4000 | 30 | 0 → 0 | 1.271 → 1.154 | 119.980 → 119.480 | 3/3 |
+| hubs-4000 | 5 | 0 → 0 | 3.414 → 3.375 | 268.797 → 268.793 | 3/3 |
+| hubs-4000 | 30 | 0 → 0 | 3.379 → 3.371 | 268.293 → 268.793 | 3/3 |
+| modular-4000 | 5 | 0 → 0 | 3.213 → 3.224 | 169.379 → 169.250 | 3/3 |
+| modular-4000 | 30 | 0 → 0 | 3.216 → 3.227 | 169.250 → 169.250 | 3/3 |
+| conflicts-4000 | 5 | 0 → 0 | 3.752 → 3.607 | 386.191 → 386.293 | 3/3 |
+| conflicts-4000 | 30 | 0 → 0 | 3.756 → 3.592 | 386.188 → 386.047 | 3/3 |
+| vcpkg-1000 | 5 | 0 → 0 | 0.218 → 0.214 | 34.148 → 34.273 | 3/3 |
+| vcpkg-1000 | 30 | 0 → 0 | 0.214 → 0.211 | 34.395 → 34.270 | 3/3 |
+| spack-1000 | 5 | 0 → 0 | 0.147 → 0.145 | 25.137 → 25.012 | 3/3 |
+| spack-1000 | 30 | 0 → 0 | 0.151 → 0.142 | 25.008 → 25.133 | 3/3 |
+
 ## Measurements and limitations
 
 - **1 s, 4,000 packages:** fallback / timeout-with-incumbent / no-incumbent-timeout counts
