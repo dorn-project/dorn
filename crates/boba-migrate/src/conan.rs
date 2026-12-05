@@ -119,6 +119,43 @@ fn python_line<'a>(line: &'a str, triple: &mut Option<u8>) -> Option<&'a str> {
     (!contains_triple).then_some(line)
 }
 
+pub(crate) fn backend(text: &str) -> Option<&'static str> {
+    let mut triple = None;
+    let mut meson = false;
+    for line in text
+        .lines()
+        .filter_map(|line| python_line(line, &mut triple))
+    {
+        let mut quote = None;
+        let mut chars = line.char_indices().peekable();
+        while let Some((index, ch)) = chars.next() {
+            if let Some(end) = quote {
+                if ch == '\\' {
+                    chars.next();
+                } else if ch == end {
+                    quote = None;
+                }
+            } else if matches!(ch, '\'' | '"') {
+                quote = Some(ch);
+            } else if ch.is_ascii_alphabetic() || ch == '_' {
+                while chars
+                    .next_if(|&(_, ch)| ch.is_ascii_alphanumeric() || ch == '_')
+                    .is_some()
+                {}
+                let end = chars.peek().map_or(line.len(), |&(i, _)| i);
+                if line[end..].trim_start().starts_with('(') {
+                    match &line[index..end] {
+                        "cmake_layout" | "CMake" => return Some("cmake"),
+                        "meson_layout" | "Meson" => meson = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    meson.then_some("meson")
+}
+
 fn assignment<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let (name, value) = line.split_once('=')?;
     (name.trim() == key).then(|| value.trim())
@@ -339,6 +376,14 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_backend_names_in_comments_and_strings() {
+        let text = "class R(ConanFile):\n    '''CMake(fake)'''\n    doc = 'cmake_layout(fake)'\n    # CMake(fake)\n";
+        assert_eq!(backend(text), None);
+        assert_eq!(backend(&format!("{text}    Meson (self)\n")), Some("meson"));
+        assert_eq!(backend("cmake = CMake(self)"), Some("cmake"));
+    }
 
     #[test]
     fn reads_only_direct_conan_recipe_attributes() {

@@ -250,13 +250,7 @@ fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
         conan::attribute(&text, "name")
             .ok_or_else(|| Error::Invalid("missing literal Conan recipe name".into()))?,
     )?;
-    let backend = if text.contains("CMake(") || text.contains("cmake_layout(") {
-        Some("cmake")
-    } else if text.contains("Meson(") || text.contains("meson_layout(") {
-        Some("meson")
-    } else {
-        None
-    };
+    let backend = conan::backend(&text);
     import.warn("Conan Python was not executed; review options, generators, toolchain and packaging behavior");
     let mut versions = Vec::new();
     let pin = conan::attribute(&text, "version");
