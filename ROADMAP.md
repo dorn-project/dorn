@@ -102,4 +102,4 @@ reference oracle. This is a benchmark decision, not a change to production
 | [x] **S1** SBOM | cli, lockfile | G3, C4 | Any | Deterministic target-specific CycloneDX 1.5 with locked provenance. |
 | [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, atomic index append, and optional signatures. HTTP publishing is deferred. |
 | [x] **G8** Static migration | migrate, cli | G4 | Any | Import Conan and vcpkg metadata into native manifests and reviewed local registry entries; no foreign runtime. |
-| [ ] **E1** IDE output | build, cli | C3, X1 | Any | Local CMake/recipe commands and consumer include flags exported; cross-target integration deferred. |
+| [x] **E1** IDE output | build, cli | C3, X1 | Any | Per-target compile commands, consumer flags (target, sysroot, system headers) and CMake toolchain/presets; x86-64 → AArch64 consumer preset verified on Linux. Windows and macOS unverified; Meson/Autotools command export deferred. Follow-up: per-target default install prefix (targets currently share `.boba/prefix`, so presets need a matching `install --target`). |

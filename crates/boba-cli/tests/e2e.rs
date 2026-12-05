@@ -1193,7 +1193,7 @@ fixture = { url = "registry" }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
-#[ignore = "requires curl, CMake, and the native and aarch64-linux-gnu GNU toolchains"]
+#[ignore = "requires curl, CMake 3.23+, and the native and aarch64-linux-gnu GNU toolchains"]
 fn cross_builds_and_installs_aarch64_zlib_and_lz4() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -1228,7 +1228,7 @@ lz4 = { url = "lz4/registry" }
     run(&["lock"]);
     let host = run(&["build"]);
     let target = "aarch64-linux-gnu";
-    let cross = run(&["build", "--target", target]);
+    let cross = run(&["build", "--target", target, "--compile-commands"]);
     print!("Host builds:\n{host}Cross builds:\n{cross}");
     assert_eq!(cross.lines().count(), 2);
     for package in ["madler/zlib", "lz4/lz4"] {
@@ -1269,6 +1269,44 @@ lz4 = { url = "lz4/registry" }
         }
         println!("{name}: all archive members have ELF e_machine AArch64");
     }
+    let ide = root.join(".boba/targets").join(target);
+    let db: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(ide.join("compile_commands.json")).unwrap()).unwrap();
+    assert!(!db.is_empty());
+    assert!(!root.join(".boba/compile_commands.json").exists());
+    let flags = fs::read_to_string(ide.join("compile_flags.txt")).unwrap();
+    assert!(flags.starts_with("--target=aarch64-linux-gnu\n"), "{flags}");
+    assert!(flags.contains("-isystem\n"), "{flags}");
+    fs::write(root.join("consumer.c"), LZ4_CONSUMER).unwrap();
+    fs::write(
+        root.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.23)\nproject(consumer C)\nfind_package(ZLIB REQUIRED)\nfind_library(LZ4 lz4 REQUIRED)\nfind_path(LZ4_INCLUDE lz4.h REQUIRED)\nadd_executable(consumer consumer.c)\ntarget_include_directories(consumer PRIVATE ${LZ4_INCLUDE})\ntarget_link_libraries(consumer PRIVATE ${LZ4} ZLIB::ZLIB)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("CMakeUserPresets.json"),
+        r#"{"version": 4, "include": [".boba/CMakePresets.json"]}"#,
+    )
+    .unwrap();
+    let preset = format!("boba-{target}");
+    print!(
+        "{}",
+        command_output(
+            Command::new("cmake")
+                .current_dir(root)
+                .args(["--preset", &preset])
+        )
+    );
+    let build = root.join("build").join(&preset);
+    command_output(Command::new("cmake").arg("--build").arg(&build));
+    let elf = fs::read(build.join("consumer")).unwrap();
+    assert_eq!(u16::from_le_bytes([elf[18], elf[19]]), 183);
+    let consumer_db = fs::read_to_string(build.join("compile_commands.json")).unwrap();
+    assert!(
+        consumer_db.contains("aarch64-linux-gnu-gcc"),
+        "{consumer_db}"
+    );
+    println!("consumer configured from {preset} links AArch64 zlib and LZ4");
 }
 
 #[test]

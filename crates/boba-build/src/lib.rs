@@ -3,6 +3,7 @@
 mod autotools;
 mod cmake;
 mod executor;
+pub mod ide;
 mod meson;
 mod recipe;
 pub mod staging;
