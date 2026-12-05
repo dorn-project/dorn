@@ -26,6 +26,8 @@ pub enum Error {
     Index(String),
     #[error("registry source for {0:?} was not found")]
     MissingSource(PackageId),
+    #[error("upstream download metadata for {0:?} changed since it was locked; run `boba lock`")]
+    Relock(Box<PackageId>),
     #[error("source checksum mismatch: expected {expected}, got {actual}")]
     Checksum { expected: Digest, actual: Digest },
     #[error(transparent)]
@@ -50,6 +52,19 @@ pub trait Registry {
             .into_iter()
             .find(|package| package.id == *id)
             .ok_or_else(|| Error::MissingSource(id.clone()))
+    }
+    /// Summary of a locked package without downloading its source. Registries that derive
+    /// checksums from archives may return `checksum` as is; `fetch_source` still verifies it.
+    /// `sha256` and `download_url` are the lock's recorded values, for drift detection.
+    fn locked(
+        &self,
+        id: &PackageId,
+        checksum: &Digest,
+        sha256: Option<&str>,
+        download_url: Option<&str>,
+    ) -> Result<PackageSummary, Error> {
+        let _ = (checksum, sha256, download_url);
+        self.package(id)
     }
     /// Import source bytes only if they match the expected (locked) checksum.
     fn fetch_source(

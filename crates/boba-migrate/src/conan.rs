@@ -159,12 +159,14 @@ pub(crate) fn backend(text: &str) -> Option<&'static str> {
     meson.then_some("meson")
 }
 
-/// Describes the first statement in a `source`, `generate`, `build`, `configure` or `layout`
-/// hook that the static translation cannot reproduce.
+/// Describes the first statement in a `source`, `generate`, `build`, `configure`, `layout` or
+/// `package` hook that the static translation cannot reproduce.
 pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
     let mut triple = None;
     let mut hook: Option<(&str, usize)> = None;
     let mut statement = String::new();
+    let mut helper = false;
+    let mut body = None;
     for line in text
         .lines()
         .filter_map(|line| python_line(line, &mut triple))
@@ -178,15 +180,39 @@ pub(crate) fn untranslated_hook(text: &str) -> Option<String> {
             if hook.is_some_and(|(_, def)| indent <= def) {
                 hook = None;
             }
+            if indent == 0 {
+                // Skip only definite helpers, so a class header split across lines is still scanned.
+                helper = trimmed.starts_with("def ")
+                    || (trimmed.starts_with("class ")
+                        && trimmed.ends_with(':')
+                        && !recipe_class(trimmed));
+                body = None;
+                continue;
+            }
+            if hook.is_none() && (helper || *body.get_or_insert(indent) != indent) {
+                continue;
+            }
             if hook.is_none() {
                 hook = method_name(trimmed)
                     .filter(|name| {
                         matches!(
                             *name,
-                            "source" | "generate" | "build" | "configure" | "layout"
+                            "source" | "generate" | "build" | "configure" | "layout" | "package"
                         )
                     })
                     .map(|name| (name, indent));
+                if let Some((name, _)) = hook {
+                    let signature: String =
+                        trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+                    if ![
+                        format!("def{name}(self):"),
+                        format!("def{name}(self)->None:"),
+                    ]
+                    .contains(&signature)
+                    {
+                        return Some(format!("{name}() has untranslated signature `{signature}`"));
+                    }
+                }
                 continue;
             }
         }
@@ -272,6 +298,15 @@ fn translatable(hook: &str, statement: &str) -> bool {
                     || removed("self.settings.rm_safe(")
             }
             "layout" => matches!(statement, "cmake_layout(self)" | "basic_layout(self)"),
+            // Removals are skipped: Boba keeps the upstream install output the recipe prunes.
+            "package" => {
+                assigned(&["CMake", "Meson"])
+                    || called(&["CMake", "Meson"], &["install"])
+                    || (statement.starts_with("copy(self,")
+                        && (statement.contains("\"licenses\"") || statement.contains("'licenses'")))
+                    || ((statement.starts_with("rm(self,") || statement.starts_with("rmdir(self,"))
+                        && statement.contains("self.package_folder"))
+            }
             _ => false,
         }
 }
@@ -610,6 +645,18 @@ class Recipe(ConanFile):
                 "build() uses untranslated `CMake(self).configure(variables={'X':1})`",
             ),
             (
+                "def build(self): CMake(self).configure(variables={'X': 1})",
+                "build() has untranslated signature `defbuild(self):CMake(self).configure(variables={'X':1})`",
+            ),
+            (
+                "def build(\n            self):\n        pass",
+                "build() has untranslated signature `defbuild(`",
+            ),
+            (
+                "def package(self):\n        save(self, 'include/gen.h', '')",
+                "package() uses untranslated `save(self,'include/gen.h','')`",
+            ),
+            (
                 "def build(self):\n        def helper():\n            pass",
                 "build() uses untranslated `defhelper():`",
             ),
@@ -720,6 +767,15 @@ class Recipe(ConanFile):
                 .unwrap()
                 .matches(&"1.5.0".parse().unwrap())
         );
+    }
+
+    #[test]
+    fn helper_methods_are_not_hooks() {
+        let text = "def package(self):\n    save(self, 'x', '')\nclass Helper:\n    def package(self):\n        save(self, 'x', '')\nclass Recipe(ConanFile):\n    name = 'demo'\n";
+        assert_eq!(untranslated_hook(text), None);
+        assert!(untranslated_hook(&text.replace("class Helper:", "class R(ConanFile):")).is_some());
+        let split = "class Recipe(\n    ConanFile,\n):\n    def build(self):\n        CMake(self).configure(variables={'X': 1})\n";
+        assert!(untranslated_hook(split).is_some());
     }
 
     #[test]

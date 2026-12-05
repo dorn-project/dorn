@@ -150,6 +150,33 @@ fn lists_verified_upstream_archives_over_http_and_offline() {
     assert_eq!(package.checksum, Digest::of(&archive));
     // Only the archive: `package` reuses the listed metadata.
     assert_eq!(requests.load(Ordering::SeqCst), 2);
+    let fresh = tempfile::tempdir().unwrap();
+    let locked = ForeignRegistry::new(
+        conan(),
+        &base,
+        fresh.path(),
+        false,
+        None,
+        Box::new(Rebased(base.clone())),
+        false,
+    )
+    .unwrap();
+    let pins = |sha256: Option<&str>, url: Option<&str>| {
+        locked.locked(&package.id, &package.checksum, sha256, url)
+    };
+    let url = package.download_url.as_deref();
+    assert_eq!(pins(package.sha256.as_deref(), url).unwrap(), package);
+    // The lock recorded another upstream pin or URL: relock instead of pairing them.
+    assert!(matches!(pins(Some("00"), url), Err(Error::Relock(_))));
+    assert!(matches!(
+        pins(
+            package.sha256.as_deref(),
+            Some("https://moved.example/a.tar.gz")
+        ),
+        Err(Error::Relock(_))
+    ));
+    // Metadata only: a locked summary never downloads the archive.
+    assert_eq!(requests.load(Ordering::SeqCst), 3);
     let bad = online.versions(&"conan/bad".parse().unwrap()).unwrap();
     let error = online.package(&bad[0].id).unwrap_err();
     assert!(error.to_string().contains("SHA-256 mismatch"), "{error}");

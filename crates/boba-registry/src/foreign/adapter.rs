@@ -469,6 +469,27 @@ impl Registry for ForeignRegistry {
         Ok(self.summary(&id.name, release, checksum))
     }
 
+    fn locked(
+        &self,
+        id: &PackageId,
+        checksum: &Digest,
+        sha256: Option<&str>,
+        download_url: Option<&str>,
+    ) -> Result<PackageSummary, Error> {
+        if id.source != self.source {
+            return Err(Error::MissingSource(id.clone()));
+        }
+        let summary = match self.overlay_package(id)? {
+            Some(summary) => summary,
+            None => self.summary(&id.name, self.release(id)?, *checksum),
+        };
+        // shortcut: vcpkg SHA-512 pins aren't in the lock, so only source builds catch a replaced archive behind an unchanged URL; record the pin if locks gain a field for it.
+        if summary.sha256.as_deref() != sha256 || summary.download_url.as_deref() != download_url {
+            return Err(Error::Relock(Box::new(id.clone())));
+        }
+        Ok(summary)
+    }
+
     fn fetch_source(
         &self,
         id: &PackageId,

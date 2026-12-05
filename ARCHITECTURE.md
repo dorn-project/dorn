@@ -196,12 +196,19 @@ dependency names in the same registry, and the first upstream archive URL. `vers
 reads metadata only and returns a stand-in checksum derived from the upstream pin;
 `package` downloads the selected archive once, verifies its SHA-256/SHA-512 pin, caches
 it by pin, and returns its BLAKE3 digest, which the lock must record. `fetch_source`
-re-verifies both, so a lock holding the stand-in fails. A release is listed only when
+re-verifies both, so a lock holding the stand-in fails. `build`/`install` with an existing lock take the summary from metadata and the locked
+checksum (`Registry::locked`), so a binary-cache hit needs no archive; only units built
+from source fetch and verify it. `locked` asks for a relock when the download URL or Conan SHA-256
+recorded in the lock differs from current metadata; vcpkg SHA-512 pins aren't locked, so
+a replaced archive behind an unchanged URL is caught only when building from source. A release is listed only when
 static conversion yields an existing backend with no migration warning. Conan
-`source`/`generate`/`build`/`configure`/`layout` hooks may contain only allowlisted
-statements (plain toolchain/deps generation, argument-free `configure()`/`build()`,
-`rm_safe` option pruning, `cmake_layout(self)`); any other statement names its hook in
-the report. Unusable releases include patches, non-SemVer schemes, vcpkg
+`source`/`generate`/`build`/`configure`/`layout`/`package` hooks must use the plain
+`def <hook>(self):` signature and may contain only allowlisted statements (plain
+toolchain/deps generation, argument-free `configure()`/`build()`, `rm_safe` option
+pruning, `cmake_layout(self)`, `install()`, license copies, and `rm`/`rmdir` under the
+package folder, which Boba skips); any other statement names its hook in the report.
+A vcpkg `vcpkg_cmake_config_fixup` `CONFIG_PATH` must be a `find_package` search path
+whose directory name starts with the port's (or `PACKAGE_NAME`'s) name. Unusable releases include patches, non-SemVer schemes, vcpkg
 `git-tree` entries, conditional or untranslated portfile commands, host dependencies,
 and features; `unsupported` reports them. Static `vcpkg_install_copyright` accepts
 literal `FILE_LIST` paths under the extracted source root and an optional literal
@@ -649,7 +656,7 @@ leaves modified files and their remaining receipt entries in place.
 
 `boba cache gc [--dry-run]` marks indexed artifact manifests and their file digests,
 plus lockfile archive digests recorded in `roots/<project-id>.toml` by fetch, build,
-and install. Receipts are not roots. It reports reclaimable or freed bytes and
+install, and by lock when the lock pins Conan/vcpkg archives. Receipts are not roots. It reports reclaimable or freed bytes and
 leaves objects less than one hour old alone. It also removes cached Conan/vcpkg archives
 under `registry/foreign-archives` whose BLAKE3 digest is not a root, with the same age
 rule. GC takes the exclusive CAS lock;

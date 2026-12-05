@@ -62,6 +62,20 @@ pub(crate) fn run(
     let Project {
         registries, roots, ..
     } = load_project(manifest_path, paths, offline, true)?;
+    let foreign = registries.keys().any(|source| {
+        matches!(
+            source,
+            SourceId::Registry {
+                protocol: RegistryProtocol::Conan | RegistryProtocol::Vcpkg,
+                ..
+            }
+        )
+    });
+    // Only pinned foreign archives need lock-time roots, so other locks work with a read-only cache.
+    let rooted = paths.filter(|_| foreign);
+    // Held until the roots are registered, so GC can't remove a pinned archive in between.
+    let cas = rooted.map(|paths| LocalCas::open(&paths.cas)).transpose()?;
+    let _gc = cas.as_ref().map(|cas| cas.lock(false)).transpose()?;
     if profile {
         eprintln!("project inputs {:.6}s", started.elapsed().as_secs_f64());
     }
@@ -131,7 +145,7 @@ pub(crate) fn run(
     pin_foreign_archives(&mut lock, &registries)?;
     let updated = lock.to_string()?;
     if previous.as_deref() == Some(&updated) {
-        return Ok(());
+        return register_roots(rooted, manifest_path, &lock);
     }
     if locked {
         return Err(Error::LockWouldChange(lock_path));
@@ -142,7 +156,18 @@ pub(crate) fn run(
         .map_err(|error| io_error("stage", error))?;
     temp.persist(&lock_path)
         .map_err(|error| io_error("replace", error.error))?;
-    Ok(())
+    register_roots(rooted, manifest_path, &lock)
+}
+
+/// Roots the lock's sources so `cache gc` keeps the foreign archives pinned for it.
+fn register_roots(
+    paths: Option<&CachePaths>,
+    manifest: &Path,
+    lock: &Lockfile,
+) -> Result<(), Error> {
+    paths.map_or(Ok(()), |paths| {
+        super::cache::register(paths, manifest, lock)
+    })
 }
 
 #[derive(Default)]

@@ -45,7 +45,7 @@ vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO owner/demo REF "v${VERSION}" 
 vcpkg_cmake_configure(SOURCE_PATH "${SOURCE_PATH}" OPTIONS -DDEMO_TESTS=OFF)
 vcpkg_cmake_install()
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include")
-vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/demo)
+vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/${PORT})
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")
 "#;
 
@@ -88,7 +88,7 @@ fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
             ("ports/demo/six/vcpkg.json", &manifest("6.0.0", 0)),
             (
                 "ports/demo/six/portfile.cmake",
-                &portfile.replace("lib/cmake/demo", "cmake"),
+                &portfile.replace("lib/cmake/${PORT}", "cmake"),
             ),
             (
                 "ports/demo/five/portfile.cmake",
@@ -321,7 +321,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             "conan/demo 1.1.0: conandata.yml patches are not applied",
             "conan/demo 2.0: conanfile.py generate() uses untranslated `tc.variables.update({\"X\":1})`",
             "conan/demo 3.0.0: conanfile.py build() uses untranslated `CMake(self).configure(build_script_folder=\"src\")`",
-            "conan/demo 4.0.0: conanfile.py copies files outside CMake install rules",
+            "conan/demo 4.0.0: conanfile.py package() uses untranslated `copy(self,\"*.h\",self.source_folder,self.package_folder)`",
             "conan/demo 5.0.0: conanfile.py build() uses untranslated `CMake(self).configure(variables={\"X\":\"1\"})`",
             "conan/demo 6.0.0: conanfile.py layout() uses untranslated `cmake_layout(self,src_folder=\"src\")`",
             "conan/demo 7.0.0: conanfile.py source() uses untranslated `get(self,**self.conan_data[\"sources\"][self.version])`",
