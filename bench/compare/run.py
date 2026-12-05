@@ -41,8 +41,11 @@ class Session:
     def __init__(self, tool, command, work):
         self.tool, self.command, self.work = tool, command, work
         work.mkdir(parents=True, exist_ok=True)
-        self.env = dict(os.environ, LC_ALL="C", CMAKE_POLICY_VERSION_MINIMUM="3.5")
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.upper().startswith("VCPKG_")}
         self.env.update({
+            "LC_ALL": "C",
+            "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
             "CONAN_HOME": str(work / "conan-home"),
             "SPACK_USER_CONFIG_PATH": str(work / "spack-config"),
             "SPACK_USER_CACHE_PATH": str(work / "spack-cache"),
@@ -51,7 +54,6 @@ class Session:
             "VCPKG_DISABLE_METRICS": "1",
         })
         self.env.pop("SPACK_DISABLE_LOCAL_CONFIG", None)
-        self.env.pop("VCPKG_BINARY_SOURCES", None)
         self.serial = 0
 
     def call(self, args, *, measured=False, external=None, cwd=None):
