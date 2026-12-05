@@ -113,6 +113,9 @@ The [short-budget rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-sh
 measures hybrid work limits and fallback delivery at 1 and 5 s.
 The [hybrid decomposition rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md)
 measures partial exact solving and a larger static blocker allowance at 5 and 30 s.
+The [exact refinement rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
+measures exact after blocker exhaustion, with the validated blocker lock
+retained if the proof misses the safety cap.
 Test warm starts with invalidated incumbents and real manifest edits; the
 lock-compatible prototype improved quality but not re-lock latency or RSS.
 Evaluate reducing or deferring the separate LP certification solve before

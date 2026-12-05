@@ -313,6 +313,11 @@ each family (vcpkg and Spack use 1,000 packages), five repeats for hubs and
 three for the others. Set `BOBA_BENCH_PROFILE=1` for phase timings.
 The [hybrid decomposition follow-up](results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md)
 uses the same fixtures and repeat counts at 5 and 30 s.
+The [exact refinement follow-up](results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
+uses five repeats on hubs and modular and three on the other families at 5
+and 30 s. Auto can emit a blocker checkpoint before exact refinement. If
+the watchdog interrupts the proof, the harness scores that checkpoint as
+feasible, not optimal or a baseline fallback.
 
 Use the vcpkg and Spack checkouts pinned in `versions.toml` (override their
 parent with `--tools`). Prepare vcpkg's Git history before running: a shallow

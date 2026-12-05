@@ -303,9 +303,15 @@ reserves estimated setup time based on the release and root dependency
 counts, plus time for finishing the lock. Blocker search uses 800,000 work
 units per estimated available second; explicit cost-guided search retains its
 lower limit. The work allowance does not depend on elapsed time. Search accepts
-only strict lexicographic improvements. Wall time is a safety cap, not an iteration
-selector: crossing it discards the optimizer result and returns the baseline,
-so machines that hit the cap can differ from machines that complete the work.
+only strict lexicographic improvements. When auto's blocker search exhausts
+its neighborhoods with deterministic work left, it checkpoints the validated
+blocker lock and tries exact on the components not already proved. The exact
+model bounds its weighted lexicographic objective by the incumbent's score.
+Only a proved strict improvement replaces the checkpoint. Wall time is a
+safety cap, not an iteration selector: crossing it discards unfinished
+optimization and returns the last completed checkpoint, or the baseline if
+none exists. Machines that hit the cap can therefore return a different lock
+from machines that complete the proof.
 Unsupported inputs, errors, and a zero budget also explicitly fall back.
 
 The [bounds follow-up](bench/compare/results/2026-12-05-linux-x86_64-solver-gap-rerun.md#five-second-bounds-and-search-follow-up)

@@ -86,6 +86,11 @@ pub struct ExactSubset {
     pub variants: Vec<SelectedVariant>,
 }
 
+struct Refinement<'a> {
+    prior: &'a Selection,
+    improved: bool,
+}
+
 impl Solver for ExactSolver<'_> {
     fn name(&self) -> &'static str {
         "exact-milp"
@@ -190,6 +195,7 @@ impl ExactSolver<'_> {
                     component,
                     &mut Vec::new(),
                     Some((certify, component_bound)),
+                    None,
                 )?;
             }
         }
@@ -229,11 +235,11 @@ impl ExactSolver<'_> {
         variants: &mut Vec<SelectedVariant>,
     ) -> Result<Selection, Error> {
         if components.len() <= 1 {
-            return self.select(target, model, variants, None);
+            return self.select(target, model, variants, None, None);
         }
         let mut selected = Selection::new();
         for component in model.split(components) {
-            selected.extend(self.select(target, component, variants, None)?);
+            selected.extend(self.select(target, component, variants, None, None)?);
         }
         Ok(selected)
     }
@@ -275,22 +281,10 @@ impl ExactSolver<'_> {
         seed: &Lockfile,
         mut take: impl FnMut(usize, usize) -> bool,
     ) -> Result<Option<ExactSubset>, Error> {
-        let PreparedExact {
-            request,
-            catalog,
-            targets,
-            ..
-        } = prepared;
-        let [model] = targets.as_slice() else {
+        let [model] = prepared.targets.as_slice() else {
             return Ok(None);
         };
-        let [root] = request.roots.as_slice() else {
-            return Ok(None);
-        };
-        if model.components.len() < 2
-            || !model.graph.unsupported.is_empty()
-            || !model.graph.missing_registries.is_empty()
-        {
+        if model.components.len() < 2 || !model.graph.complete() {
             return Ok(None);
         }
         let mut ranked: Vec<_> = model
@@ -319,6 +313,50 @@ impl ExactSolver<'_> {
             .into_iter()
             .filter_map(|(releases, edges, index)| take(releases, edges).then_some(index))
             .collect();
+        self.replace_components(prepared, seed, &chosen, false)
+    }
+
+    /// Prove a strict improvement on the components not already solved exactly.
+    pub fn refine_prepared(
+        &self,
+        prepared: PreparedExact<'_>,
+        incumbent: &Lockfile,
+        frozen: &BTreeSet<PackageKey>,
+    ) -> Result<Option<ExactSubset>, Error> {
+        let [model] = prepared.targets.as_slice() else {
+            return Ok(None);
+        };
+        if !model.graph.complete() {
+            return Ok(None);
+        }
+        let chosen = model
+            .components
+            .iter()
+            .enumerate()
+            .filter_map(|(index, keys)| {
+                (keys.is_disjoint(frozen) && !keys.is_disjoint(&model.graph.required))
+                    .then_some(index)
+            })
+            .collect();
+        self.replace_components(prepared, incumbent, &chosen, true)
+    }
+
+    fn replace_components(
+        &self,
+        prepared: PreparedExact<'_>,
+        seed: &Lockfile,
+        chosen: &BTreeSet<usize>,
+        refine: bool,
+    ) -> Result<Option<ExactSubset>, Error> {
+        let PreparedExact {
+            request,
+            catalog,
+            targets,
+            ..
+        } = prepared;
+        let [root] = request.roots.as_slice() else {
+            return Ok(None);
+        };
         if chosen.is_empty() {
             return Ok(None);
         }
@@ -333,7 +371,7 @@ impl ExactSolver<'_> {
             .filter_map(|(index, keys)| chosen.contains(&index).then_some(keys))
             .collect();
         let frozen: BTreeSet<_> = components.iter().flatten().cloned().collect();
-        let mut chosen_versions: Selection = seed
+        let prior: Selection = seed
             .graph_for(model.target)?
             .packages
             .into_iter()
@@ -342,13 +380,30 @@ impl ExactSolver<'_> {
                     name: package.name.clone(),
                     source: package.source.clone(),
                 };
-                (key != root.package.key() && !frozen.contains(&key))
-                    .then(|| (key, package.version.clone()))
+                (key != root.package.key()).then(|| (key, package.version.clone()))
             })
             .collect();
+        let mut chosen_versions = prior
+            .iter()
+            .filter(|(key, _)| !frozen.contains(*key))
+            .map(|(key, version)| (key.clone(), version.clone()))
+            .collect::<Selection>();
+        let mut refinement = refine.then_some(Refinement {
+            prior: &prior,
+            improved: false,
+        });
         let mut variants = Vec::new();
         for component in model.graph.split(components) {
-            chosen_versions.extend(self.select(model.target, component, &mut variants, None)?);
+            chosen_versions.extend(self.select(
+                model.target,
+                component,
+                &mut variants,
+                None,
+                refinement.as_mut(),
+            )?);
+        }
+        if refinement.is_some_and(|refinement| !refinement.improved) {
+            return Ok(None);
         }
         let mut selection = Some(chosen_versions);
         let lock = solve_catalog(request, &catalog, |_| Ok(selection.take()))?;
@@ -456,6 +511,7 @@ impl ExactSolver<'_> {
         model: CandidateGraph<'_>,
         selected_variants: &mut Vec<SelectedVariant>,
         component_bound: Option<(bool, &mut BoundObserver<'_>)>,
+        refinement: Option<&mut Refinement<'_>>,
     ) -> Result<Selection, Error> {
         let CandidateGraph {
             roots,
@@ -485,6 +541,7 @@ impl ExactSolver<'_> {
             .is_some_and(|(certify, _)| *certify);
         let mut rows = Vec::new();
         let mut costs = Vec::new();
+        let mut objective = BTreeMap::new();
         let mut variables = BTreeMap::<_, BTreeMap<_, Variable>>::new();
         let mut blocked = Vec::new();
         let mut options = BTreeMap::new();
@@ -550,7 +607,11 @@ impl ExactSolver<'_> {
                         .saturating_mul(compile_weight)
                         .saturating_add(relaxed.saturating_mul(distance_weight))
                         .saturating_add(rank as u64);
-                    choices.insert(version.clone(), problem.add_binary_var(cost as f64));
+                    let var = problem.add_binary_var(cost as f64);
+                    if refinement.is_some() {
+                        objective.insert(var, cost);
+                    }
+                    choices.insert(version.clone(), var);
                     cost
                 };
                 max = max.max(cost);
@@ -573,6 +634,7 @@ impl ExactSolver<'_> {
             ));
         }
         if component_bound.is_none()
+            && refinement.is_none()
             && blocked.is_empty()
             && variables.values().all(|choices| choices.len() <= 1)
         {
@@ -728,10 +790,39 @@ impl ExactSolver<'_> {
             );
             return Ok(Selection::new());
         }
+        let objective_value = |selection: &Selection| -> Result<u64, Error> {
+            selection
+                .iter()
+                .filter(|(key, _)| graph.contains_key(*key))
+                .map(|(key, version)| {
+                    variables[key]
+                        .get(version)
+                        .and_then(|var| objective.get(var))
+                        .copied()
+                        .ok_or(Error::Request(
+                            "exact refinement cannot score the incumbent",
+                        ))
+                })
+                .sum()
+        };
+        let cutoff_value = refinement
+            .as_ref()
+            .map(|refinement| objective_value(refinement.prior))
+            .transpose()?;
+        if let Some(value) = cutoff_value {
+            problem.add_constraint(
+                objective
+                    .iter()
+                    .filter(|&(_, &cost)| cost != 0)
+                    .map(|(&var, &cost)| (var, cost as f64)),
+                ComparisonOp::Le,
+                value as f64,
+            );
+        }
         let solution = problem
             .solve()
             .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
-        collect_selection(
+        let selection = collect_selection(
             target,
             &graph,
             required,
@@ -742,7 +833,15 @@ impl ExactSolver<'_> {
                     .iter()
                     .find_map(|(version, &var)| (solution[var] > 0.5).then_some(version))
             },
-        )
+        )?;
+        if let (Some(refinement), Some(prior)) = (refinement, cutoff_value) {
+            let candidate = objective_value(&selection)?;
+            if candidate > prior {
+                return Err(Error::Request("exact refinement increased the objective"));
+            }
+            refinement.improved |= candidate < prior;
+        }
+        Ok(selection)
     }
 }
 
@@ -1003,8 +1102,11 @@ fn reduce_required_domains(
 }
 
 impl<'a> CandidateGraph<'a> {
+    fn complete(&self) -> bool {
+        self.unsupported.is_empty() && self.missing_registries.is_empty()
+    }
     fn reduce_domains(&mut self, target: &Target) -> Result<(), Error> {
-        if self.unsupported.is_empty() && self.missing_registries.is_empty() {
+        if self.complete() {
             reduce_required_domains(target, &self.required, &self.graph, &mut self.visited)?;
         }
         Ok(())

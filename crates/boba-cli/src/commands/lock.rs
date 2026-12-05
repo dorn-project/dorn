@@ -152,6 +152,12 @@ pub(crate) fn run(
     Ok(())
 }
 
+#[derive(Default)]
+struct OptimizationProgress {
+    decision: Option<String>,
+    checkpoint: Option<Lockfile>,
+}
+
 fn optimize_or_fallback(
     manifest_path: &Path,
     paths: Option<&CachePaths>,
@@ -162,7 +168,7 @@ fn optimize_or_fallback(
     started: Instant,
 ) -> Lockfile {
     let budget = Duration::from_secs(options.seconds);
-    let decision = Arc::new(Mutex::new(None));
+    let progress = Arc::new(Mutex::new(OptimizationProgress::default()));
     let result = if budget.is_zero() {
         Err("optimization budget exhausted".into())
     } else if started.elapsed() >= budget {
@@ -171,7 +177,7 @@ fn optimize_or_fallback(
         let loading = Instant::now();
         let manifest = manifest_path.to_path_buf();
         let paths = paths.cloned();
-        let report = Arc::clone(&decision);
+        let report = Arc::clone(&progress);
         let fallback = Fallback {
             lock: baseline.lock.clone(),
             resolvo: baseline.resolvo,
@@ -216,12 +222,19 @@ fn optimize_or_fallback(
             lock
         }
         Err(reason) => {
-            let selected = decision.lock().ok().and_then(|choice| choice.clone());
+            let (selected, checkpoint) = progress
+                .lock()
+                .map(|mut progress| (progress.decision.take(), progress.checkpoint.take()))
+                .unwrap_or_default();
             let reason = if let Some(choice) = selected {
                 format!("{reason}; {choice}")
             } else {
                 reason
             };
+            if let Some(lock) = checkpoint {
+                println!("solver: hybrid (retained blocker incumbent; {reason})");
+                return lock;
+            }
             let mode = if baseline.resolvo {
                 "resolvo"
             } else {
@@ -243,7 +256,7 @@ fn optimize(
     baseline: &Fallback,
     options: &SolveOptions,
     started: Instant,
-    report: &Mutex<Option<String>>,
+    report: &Mutex<OptimizationProgress>,
 ) -> Result<(Lockfile, &'static str, String), Box<dyn std::error::Error>> {
     let fallback = &baseline.lock;
     let targets: BTreeMap<_, _> = request
@@ -300,8 +313,73 @@ fn optimize(
         } else {
             "hybrid"
         };
-        *choice = Some(format!("selected {selected}: {reason}"));
+        choice.decision = Some(format!("selected {selected}: {reason}"));
     }
+    let validate = |lock: &Lockfile, mode: &str| -> Result<(), Box<dyn std::error::Error>> {
+        let validation = Instant::now();
+        for target in targets.values() {
+            GreedyPlanner.validate_build_order(lock, target)?;
+            if versions.is_empty() && source_count(lock, target)? > source_count(fallback, target)?
+            {
+                return Err(
+                    format!("{mode} candidate increased compile-miss cost for {target}").into(),
+                );
+            }
+        }
+        if lock != fallback {
+            let prior: BTreeSet<_> = fallback
+                .packages
+                .iter()
+                .map(|p| (&p.source, &p.name, &p.version))
+                .collect();
+            for p in &lock.packages {
+                if lock.roots.iter().any(|root| root.source == p.source)
+                    || prior.contains(&(&p.source, &p.name, &p.version))
+                {
+                    continue;
+                }
+                let id = PackageId {
+                    source: p.source.clone(),
+                    name: p.name.clone(),
+                    version: p.version.clone(),
+                };
+                let registry = registries
+                    .get(&id.source)
+                    .ok_or_else(|| boba_resolver::Error::MissingRegistry(id.source.clone()))?;
+                build_backend(&id, &registry.package(&id)?.build.backend)?;
+            }
+        }
+        if let Some(paths) = paths.filter(|_| !versions.is_empty() && lock != fallback) {
+            let cas = LocalCas::open(&paths.cas)?;
+            let _guard = cas.lock(false)?;
+            let cache = LocalBinaryCache {
+                root: paths.binary_cache.clone(),
+                cas: &cas,
+            };
+            for target in targets.values() {
+                if same_target_plan(lock, fallback, target)? {
+                    continue;
+                }
+                if increases_plan_cost(
+                    &plan_request(lock, registries, target)?,
+                    &plan_request(fallback, registries, target)?,
+                    &cache,
+                )? {
+                    return Err(format!(
+                        "{mode} candidate increased cache-aware plan cost for {target}"
+                    )
+                    .into());
+                }
+            }
+        }
+        if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
+            eprintln!(
+                "optimizer validation {:.6}s",
+                validation.elapsed().as_secs_f64()
+            );
+        }
+        Ok(())
+    };
     let (lock, mode) = match mode {
         SolverMode::Exact => {
             let (lock, _) = if let Some(model) = prepared {
@@ -330,92 +408,42 @@ fn optimize(
                 deterministic: true,
             };
             let variants_for = |id: &PackageId| variants(target, id);
-            let (lock, _) = match prepared.filter(|_| baseline.resolvo) {
-                Some(model) => crate::joint_search::auto_hybrid(
+            if let Some(model) = prepared.filter(|_| baseline.resolvo) {
+                let result = crate::joint_search::auto_hybrid(
                     request,
                     registries,
                     &variants_for,
                     None,
                     budget,
-                    fallback.clone(),
-                    model,
-                )?,
-                None => crate::joint_search::hybrid(
+                    (fallback.clone(), model),
+                    |lock, _| {
+                        validate(lock, "hybrid")?;
+                        if started.elapsed() < Duration::from_secs(options.seconds) {
+                            if let Ok(mut progress) = report.lock() {
+                                progress.checkpoint = Some(lock.clone());
+                            }
+                        }
+                        Ok(())
+                    },
+                )?;
+                (result.lock, if result.proven { "exact" } else { "hybrid" })
+            } else {
+                let (lock, _) = crate::joint_search::hybrid(
                     request,
                     registries,
                     &variants_for,
                     None,
                     budget,
                     baseline.resolvo.then(|| fallback.clone()),
-                )?,
-            };
-            (lock, "hybrid")
+                )?;
+                (lock, "hybrid")
+            }
         }
         SolverMode::Pubgrub | SolverMode::Auto => {
             return Err("expected a selected optimizer".into());
         }
     };
-    let validation = Instant::now();
-    for target in targets.values() {
-        GreedyPlanner.validate_build_order(&lock, target)?;
-        if versions.is_empty() && source_count(&lock, target)? > source_count(fallback, target)? {
-            return Err(
-                format!("{mode} candidate increased compile-miss cost for {target}").into(),
-            );
-        }
-    }
-    if lock != *fallback {
-        let prior: BTreeSet<_> = fallback
-            .packages
-            .iter()
-            .map(|p| (&p.source, &p.name, &p.version))
-            .collect();
-        for p in &lock.packages {
-            if lock.roots.iter().any(|root| root.source == p.source)
-                || prior.contains(&(&p.source, &p.name, &p.version))
-            {
-                continue;
-            }
-            let id = PackageId {
-                source: p.source.clone(),
-                name: p.name.clone(),
-                version: p.version.clone(),
-            };
-            let registry = registries
-                .get(&id.source)
-                .ok_or_else(|| boba_resolver::Error::MissingRegistry(id.source.clone()))?;
-            build_backend(&id, &registry.package(&id)?.build.backend)?;
-        }
-    }
-    if let Some(paths) = paths.filter(|_| !versions.is_empty() && lock != *fallback) {
-        let cas = LocalCas::open(&paths.cas)?;
-        let _guard = cas.lock(false)?;
-        let cache = LocalBinaryCache {
-            root: paths.binary_cache.clone(),
-            cas: &cas,
-        };
-        for target in targets.into_values() {
-            if same_target_plan(&lock, fallback, target)? {
-                continue;
-            }
-            if increases_plan_cost(
-                &plan_request(&lock, registries, target)?,
-                &plan_request(fallback, registries, target)?,
-                &cache,
-            )? {
-                return Err(format!(
-                    "{mode} candidate increased cache-aware plan cost for {target}"
-                )
-                .into());
-            }
-        }
-    }
-    if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
-        eprintln!(
-            "optimizer validation {:.6}s",
-            validation.elapsed().as_secs_f64()
-        );
-    }
+    validate(&lock, mode)?;
     Ok((lock, mode, reason))
 }
 

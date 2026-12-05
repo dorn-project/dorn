@@ -314,8 +314,20 @@ fn prepared_exact_subset_replaces_only_selected_components() {
         run(|_, _| true).unwrap().unwrap().lock,
         solver.solve_decomposed(&req, &registries).unwrap().0
     );
+    let refine = |lock: &Lockfile, frozen: &BTreeSet<_>| {
+        solver.refine_prepared(solver.prepare(&req, &registries).unwrap(), lock, frozen)
+    };
+    let refined = refine(&subset.lock, &subset.frozen).unwrap().unwrap();
+    assert_eq!(refined.variants.len(), 2);
+    assert_eq!(
+        refined.lock,
+        solver.solve_decomposed(&req, &registries).unwrap().0
+    );
+    assert!(refine(&refined.lock, &BTreeSet::new()).unwrap().is_none());
+    assert!(refine(&refined.lock, &refined.frozen).unwrap().is_none());
     let mut invalid = seed.clone();
     invalid.targets.clear();
+    assert!(refine(&invalid, &subset.frozen).is_err());
     assert!(
         solver
             .solve_prepared_subset(

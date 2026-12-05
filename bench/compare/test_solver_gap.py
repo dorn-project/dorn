@@ -1,6 +1,8 @@
 """Structural and scoring checks for the equal-budget fixtures."""
 
 from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -8,11 +10,29 @@ from check import validate
 from exact_adapters import Problem
 from joint import generate_costs
 from real_universe import extract, project, recipe
-from solver_gap import reference
+from solver_gap import reference, rust_trial
 from universe import FAMILIES, structured
 
 
 class SolverGapTest(unittest.TestCase):
+    @patch("solver_gap.score", return_value=(2, 0, 0))
+    @patch("solver_gap.measure_process")
+    def test_refinement_checkpoint_requires_a_complete_event(self, measure, score):
+        with TemporaryDirectory() as scratch:
+            output = Path(scratch)
+            measure.return_value = (137, 5, 1024)
+            for suffix, expected in (
+                ('incumbent [{"a":"default"},"blocker"]\nproof exact\n', "feasible"),
+                ('incumbent [{"a":"default"},"blocker"]', "fallback"),
+                ("", "fallback"),
+            ):
+                with self.subTest(suffix=suffix):
+                    (output / "events").write_text('fallback "seed"\n' + suffix)
+                    row = rust_trial("unused", output, output, {}, {}, "auto", 5)
+                    self.assertEqual(row["status"], expected)
+                    self.assertFalse(row["proven_optimal"])
+                    self.assertEqual(score.call_args.args[3], "blocker" if suffix.endswith("\n") else "seed")
+
     def test_structured_graphs_are_seeded_and_have_a_mandatory_witness(self):
         for family in FAMILIES:
             with self.subTest(family=family):

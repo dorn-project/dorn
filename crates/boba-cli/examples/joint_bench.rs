@@ -416,9 +416,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                             strategy: lns::Strategy::Core,
                             deterministic: true,
                         },
-                        lock.clone(),
-                        model,
+                        (lock.clone(), model),
+                        |lock, variants| {
+                            println!(
+                                "incumbent {}",
+                                serde_json::to_string(&(
+                                    variant_names(variants)?,
+                                    lock.to_string()?
+                                ))?
+                            );
+                            io::stdout().flush()?;
+                            Ok(())
+                        },
                     )
+                    .map(|result| {
+                        if result.proven {
+                            println!("proof exact");
+                        }
+                        (result.lock, result.variants)
+                    })
                 } else if mode == "lp" {
                     lns::lp_seed(&request, &registries, &variants_for, &abi).and_then(
                         |(seed, lp)| {
@@ -525,18 +541,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         .solve_with_variants(&request, &registries)?,
         _ => return Err(MODES.into()),
     };
-    let variants = variants
-        .into_iter()
-        .map(|mut choice| {
-            let name = choice
-                .options
-                .remove("variant")
-                .ok_or("missing variant name")?;
-            Ok((choice.package.name.to_string(), name))
-        })
-        .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?;
     println!("{}", started.elapsed().as_nanos());
-    println!("{}", serde_json::to_string(&variants)?);
+    println!("{}", serde_json::to_string(&variant_names(&variants)?)?);
     print!("{}", lock.to_string()?);
     Ok(())
+}
+
+fn variant_names(
+    variants: &[boba_resolver::SelectedVariant],
+) -> Result<BTreeMap<String, &str>, Box<dyn Error>> {
+    variants
+        .iter()
+        .map(|choice| {
+            let name = choice
+                .options
+                .get("variant")
+                .ok_or("missing variant name")?;
+            Ok((choice.package.name.to_string(), name.as_str()))
+        })
+        .collect()
 }

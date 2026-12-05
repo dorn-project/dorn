@@ -50,13 +50,20 @@ def rust_trial(exe, work, output, model, costs, solver, budget):
                wall_seconds=wall, peak_rss_bytes=rss, proven_optimal=False)
     lines = (output / "events").read_text().splitlines(keepends=True)
     fallback = None
-    while lines and lines[0].startswith(("fallback ", "decision ", "fallback-reason ", "lp-bound ")):
+    incumbent = None
+    exact_proof = False
+    while lines and lines[0].startswith(("fallback ", "decision ", "fallback-reason ", "lp-bound ",
+                                         "incumbent ", "proof ")):
         line = lines.pop(0)
         if not line.endswith("\n"):
             break
         event, data = line.split(" ", 1)
         if event == "fallback":
             fallback = json.loads(data)
+        elif event == "incumbent":
+            incumbent = json.loads(data)
+        elif event == "proof":
+            exact_proof = data.strip() == "exact"
         elif event == "decision":
             row["decision"], row["reason"] = data.strip().split(" ", 1)
         elif event == "lp-bound":
@@ -73,10 +80,14 @@ def rust_trial(exe, work, output, model, costs, solver, budget):
                                  solver == "pubgrub" or "fallback_reason" in row)
         if "fallback_reason" in row:
             row["status"] = "fallback"
-        elif solver == "exact" or row.get("decision") == "exact":
+        elif solver == "exact" or row.get("decision") == "exact" or exact_proof:
             row.update(status="optimal", proven_optimal=True)
         elif solver == "lp" and row["objective"][0] == row.get("certified_miss_bound"):
             row.update(status="miss-optimal", proven_miss_optimal=True)
+    elif incumbent is not None:
+        variants, lock = incumbent
+        row.update(status="feasible", objective=score(model, costs, variants, lock, False),
+                   refinement_reason="external safety deadline")
     elif fallback is not None:
         row.update(status="fallback", objective=score(model, costs, {}, fallback, True))
         row.setdefault("fallback_reason", "external safety deadline")

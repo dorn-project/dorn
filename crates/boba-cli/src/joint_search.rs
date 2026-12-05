@@ -85,21 +85,25 @@ type Choices = BTreeMap<PackageName, Choice>;
 type Releases = BTreeMap<PackageName, BTreeMap<Version, PackageSummary>>;
 type Score = (u64, u64, u64);
 
-pub fn auto_choice(features: &ModelFeatures, seconds: u64) -> (bool, String) {
+fn exact_estimate(features: &ModelFeatures) -> f64 {
     let density = features.edges as f64 / features.candidates.max(1) as f64;
     let spread = f64::from(features.cost_spread);
-    let largest = features.component_variables.last().copied().unwrap_or(0);
     let coefficient =
         0.20 * (density.max(0.25) / 0.5).sqrt() * (0.6 + 0.4 * spread / (8.0 + spread));
-    let estimate = 0.02
-        + 8e-6 * features.candidates as f64
+    0.02 + 8e-6 * features.candidates as f64
         + 7e-6 * features.edges as f64
         + 1e-4 * features.component_variables.len() as f64
         + features
             .component_variables
             .iter()
             .map(|&variables| coefficient * (variables as f64 / 2000.0).powf(1.5))
-            .sum::<f64>();
+            .sum::<f64>()
+}
+
+pub fn auto_choice(features: &ModelFeatures, seconds: u64) -> (bool, String) {
+    let density = features.edges as f64 / features.candidates.max(1) as f64;
+    let largest = features.component_variables.last().copied().unwrap_or(0);
+    let estimate = exact_estimate(features);
     let exact = estimate <= seconds as f64 * 0.6;
     let reason = format!(
         "auto: estimated exact {estimate:.3}s vs {:.3}s allowance; candidates={}, variables={}, edges/candidate={density:.2}, cost spread={}, components={}, largest component={largest} variables",
@@ -192,6 +196,13 @@ pub fn search(
         budget,
         &BTreeSet::new(),
     )
+    .map(|(lock, variants, _)| (lock, variants))
+}
+
+pub struct AutoHybrid {
+    pub lock: Lockfile,
+    pub variants: Vec<SelectedVariant>,
+    pub proven: bool,
 }
 
 pub fn auto_hybrid(
@@ -200,9 +211,9 @@ pub fn auto_hybrid(
     variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
     abi: Option<&AbiProfile>,
     budget: Budget,
-    seed: Lockfile,
-    prepared: PreparedExact<'_>,
-) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
+    (seed, prepared): (Lockfile, PreparedExact<'_>),
+    mut checkpoint: impl FnMut(&Lockfile, &[SelectedVariant]) -> Result<(), Box<dyn Error>>,
+) -> Result<AutoHybrid, Box<dyn Error>> {
     let [root] = request.roots.as_slice() else {
         return Err("hybrid requires one root".into());
     };
@@ -212,19 +223,27 @@ pub fn auto_hybrid(
         variants: &|_, id| variants_for(id),
     };
     let started = Instant::now();
-    let subset = exact.solve_prepared_subset(prepared, &seed, |releases, edges| {
-        let estimate = 1e-4
-            + 8e-6 * releases as f64
-            + 7e-6 * edges as f64
-            + 0.23 * (releases as f64 / 2000.0).powf(1.5);
-        if estimate > remaining {
-            return false;
-        }
-        remaining -= estimate;
-        true
-    })?;
-    if let Some(subset) = subset {
-        if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
+    let profile = std::env::var_os("BOBA_BENCH_PROFILE").is_some();
+    let (subset, prepared) = if prepared.features.component_variables.len() < 2 {
+        (None, Some(prepared))
+    } else {
+        (
+            exact.solve_prepared_subset(prepared, &seed, |releases, edges| {
+                let estimate = 1e-4
+                    + 8e-6 * releases as f64
+                    + 7e-6 * edges as f64
+                    + 0.23 * (releases as f64 / 2000.0).powf(1.5);
+                if estimate > remaining {
+                    return false;
+                }
+                remaining -= estimate;
+                true
+            })?,
+            None,
+        )
+    };
+    let (seed, frozen, fixed_variants) = if let Some(subset) = subset {
+        if profile {
             eprintln!(
                 "partial exact {:.6}s frozen {}",
                 started.elapsed().as_secs_f64(),
@@ -232,23 +251,64 @@ pub fn auto_hybrid(
             );
         }
         if subset.lock.packages.len() == subset.variants.len() + 1 {
-            return Ok((subset.lock, subset.variants));
+            return Ok(AutoHybrid {
+                lock: subset.lock,
+                variants: subset.variants,
+                proven: true,
+            });
         }
-        let (lock, mut variants) = search_unfrozen(
-            root,
-            registries,
-            subset.lock,
-            variants_for,
-            abi,
-            budget,
-            &subset.frozen,
-        )?;
-        variants.retain(|variant| !subset.frozen.contains(&variant.package.key()));
-        variants.extend(subset.variants);
-        return Ok((lock, variants));
+        (subset.lock, subset.frozen, subset.variants)
+    } else {
+        (seed, BTreeSet::new(), Vec::new())
+    };
+    let deadline = budget
+        .started
+        .checked_add(Duration::from_secs(budget.seconds))
+        .ok_or("invalid optimization deadline")?;
+    let (lock, mut variants, exhausted) =
+        search_unfrozen(root, registries, seed, variants_for, abi, budget, &frozen)?;
+    variants.retain(|variant| !frozen.contains(&variant.package.key()));
+    variants.extend(fixed_variants.iter().cloned());
+    if exhausted && Instant::now() < deadline {
+        checkpoint(&lock, &variants)?;
+        let phase = Instant::now();
+        let refined = (|| {
+            let prepared = match prepared {
+                Some(prepared) => prepared,
+                None => exact.prepare(request, registries)?,
+            };
+            exact.refine_prepared(prepared, &lock, &frozen)
+        })();
+        if profile {
+            eprintln!(
+                "exact refinement {:.6}s ({})",
+                phase.elapsed().as_secs_f64(),
+                match &refined {
+                    Ok(Some(_)) => "improved",
+                    Ok(None) => "unchanged",
+                    Err(_) => "failed",
+                }
+            );
+        }
+        if let Ok(Some(mut refined)) = refined {
+            if Instant::now() < deadline {
+                refined.variants.extend(fixed_variants);
+                return Ok(AutoHybrid {
+                    lock: refined.lock,
+                    variants: refined.variants,
+                    proven: true,
+                });
+            }
+        }
     }
-    search(root, registries, seed, variants_for, abi, budget)
+    Ok(AutoHybrid {
+        lock,
+        variants,
+        proven: false,
+    })
 }
+
+type SearchResult = (Lockfile, Vec<SelectedVariant>, bool);
 
 fn search_unfrozen(
     root: &ResolveRoot,
@@ -258,7 +318,7 @@ fn search_unfrozen(
     abi: Option<&AbiProfile>,
     budget: Budget,
     frozen: &BTreeSet<PackageKey>,
-) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
+) -> Result<SearchResult, Box<dyn Error>> {
     let prepare = Instant::now();
     let profile = std::env::var_os("BOBA_BENCH_PROFILE").is_some();
     let duration = Duration::from_secs(budget.seconds);
@@ -323,7 +383,8 @@ fn search_unfrozen(
             })
             .sum::<Result<u64, _>>()?;
         if cost == lp.lower_bound && Instant::now() < deadline {
-            return finish(lock, root, target, incumbent);
+            return finish(lock, root, target, incumbent)
+                .map(|(lock, variants)| (lock, variants, false));
         }
         cost
     } else {
@@ -345,7 +406,9 @@ fn search_unfrozen(
     let mut releases = Releases::new();
     let mut parents = BTreeMap::<_, BTreeSet<_>>::new();
     let mut neighbors = BTreeMap::<_, BTreeSet<_>>::new();
-    let finish = |lock, incumbent| finish(lock, root, target, incumbent);
+    let finish = |lock, incumbent| {
+        finish(lock, root, target, incumbent).map(|(lock, variants)| (lock, variants, false))
+    };
     for p in &lock.packages {
         if Instant::now() >= deadline {
             return if deterministic {
@@ -512,6 +575,7 @@ fn search_unfrozen(
         eprintln!("neighborhood setup {:.6}s", prepare.elapsed().as_secs_f64());
         eprintln!("neighborhood work budget {work_left}");
     }
+    let mut exhausted = false;
     'search: loop {
         if Instant::now() >= deadline {
             if deterministic {
@@ -718,6 +782,7 @@ fn search_unfrozen(
             }
         }
         if !improved {
+            exhausted = work_left > 0;
             break;
         }
     }
@@ -727,7 +792,7 @@ fn search_unfrozen(
             return Err("hybrid candidate changed the reachable package set".into());
         }
     }
-    finish(lock, incumbent)
+    finish(lock, incumbent).map(|(lock, variants, _)| (lock, variants, exhausted))
 }
 
 fn unsupported(dep: &DependencySpec) -> bool {
