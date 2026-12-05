@@ -252,6 +252,8 @@ fn publisher(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
 fn empty_local_build_exports_an_empty_database() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
+    #[cfg(unix)]
+    let dir = &dir.canonicalize().unwrap();
     let host = boba_core::Target::host();
     let target = if host.os == boba_core::Os::Windows {
         "x86_64-linux-gnu"

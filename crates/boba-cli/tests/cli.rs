@@ -670,12 +670,14 @@ overlay = "reviewed"
 
     let cas = boba_cas::LocalCas::open(path.join("cache/cas")).unwrap();
     write("reviewed/tool.tar.gz", b"tampered");
-    boba(&["fetch"])
+    boba(&["fetch", "--target", "x86_64-linux-gnu"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("checksum mismatch"));
     write("reviewed/tool.tar.gz", reviewed);
-    boba(&["fetch"]).assert().success();
+    boba(&["fetch", "--target", "x86_64-linux-gnu"])
+        .assert()
+        .success();
     cas.verify(&boba_core::Digest::of(upstream)).unwrap();
     cas.verify(&boba_core::Digest::of(reviewed)).unwrap();
 
