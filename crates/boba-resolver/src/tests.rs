@@ -549,14 +549,15 @@ fn miss_bounds_use_required_domains_and_separate_components() {
     let mut req = request(vec![dep("a", "*"), dep("c", "*")]);
     req.roots[0].targets.truncate(1);
     let mut events = vec![];
-    solver
-        .miss_bounds(&req, &registries, |cheap, lp| events.push((cheap, lp)))
-        .unwrap();
+    research::miss_bounds(&solver, &req, &registries, |cheap, lp| {
+        events.push((cheap, lp))
+    })
+    .unwrap();
     assert_eq!(
         events,
         [(0, None), (0, Some(3.0)), (2, None), (0, Some(2.0))]
     );
-    let lp = solver.miss_relaxation(&req, &registries).unwrap();
+    let lp = research::miss_relaxation(&solver, &req, &registries).unwrap();
     assert_eq!((lp.estimate, lp.lower_bound), (5.0, 5));
     let support: Vec<_> = lp
         .weights
@@ -594,21 +595,20 @@ fn miss_bounds_use_required_domains_and_separate_components() {
         Some(version("2.0.0"))
     );
     req.roots[0].dependencies.clear();
-    let empty = solver.miss_relaxation(&req, &registries).unwrap();
+    let empty = research::miss_relaxation(&solver, &req, &registries).unwrap();
     assert!(empty.weights.is_empty());
     assert_eq!((empty.estimate, empty.lower_bound), (0.0, 0));
-    solver
-        .miss_bounds(&req, &registries, |_, _| {
-            panic!("empty model emitted a bound")
-        })
-        .unwrap();
+    research::miss_bounds(&solver, &req, &registries, |_, _| {
+        panic!("empty model emitted a bound")
+    })
+    .unwrap();
     req.roots[0].dependencies = vec![dep("a", "=3")];
     assert!(matches!(
-        solver.miss_relaxation(&req, &registries),
+        research::miss_relaxation(&solver, &req, &registries),
         Err(Error::Conflict(_))
     ));
     assert!(matches!(
-        solver.miss_bounds(&req, &registries, |_, _| {}),
+        research::miss_bounds(&solver, &req, &registries, |_, _| {}),
         Err(Error::Conflict(_))
     ));
 }

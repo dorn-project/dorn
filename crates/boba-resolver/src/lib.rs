@@ -5,9 +5,10 @@ mod resolvo;
 #[cfg(test)]
 mod tests;
 
+#[doc(hidden)]
+pub use exact::research;
 pub use exact::{
-    BuildVariant, ExactSolver, ExactSubset, MissRelaxation, ModelFeatures, PreparedExact,
-    SelectedVariant,
+    BuildVariant, ExactSolver, ExactSubset, ModelFeatures, PreparedExact, SelectedVariant,
 };
 pub use resolvo::{ResolvoSolver, ResolvoStats};
 

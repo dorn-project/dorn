@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     error::Error,
     sync::mpsc,
     thread,
@@ -15,69 +15,16 @@ use boba_lockfile::{LockedDependency, Lockfile};
 use boba_planner::GreedyPlanner;
 use boba_registry::MemoryRegistry;
 use boba_resolver::{
-    BuildVariant, ExactSolver, MissRelaxation, ModelFeatures, PreparedExact, Registries,
-    ResolveRequest, ResolveRoot, ResolvoSolver, SelectedVariant, VersionPolicy,
+    BuildVariant, ExactSolver, ModelFeatures, PreparedExact, Registries, ResolveRequest,
+    ResolveRoot, ResolvoSolver, SelectedVariant, VersionPolicy,
 };
+
+#[doc(hidden)]
+pub mod research;
 
 pub struct Budget {
     pub started: Instant,
     pub seconds: u64,
-    pub strategy: Strategy,
-    /// Reject partial results when the wall-clock safety cap fires.
-    pub deterministic: bool,
-}
-
-pub enum Strategy {
-    Random(u64),
-    CostGuided,
-    Core,
-    Lp(MissRelaxation),
-}
-
-pub fn lp_seed(
-    request: &ResolveRequest,
-    registries: &Registries,
-    variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
-    abi: &AbiProfile,
-) -> Result<(Lockfile, MissRelaxation), Box<dyn Error>> {
-    let [root] = request.roots.as_slice() else {
-        return Err("LP hybrid requires one root".into());
-    };
-    if root.targets.as_slice() != [abi.target.clone()] {
-        return Err("LP hybrid requires one target".into());
-    }
-    let started = Instant::now();
-    let lp = ExactSolver {
-        abis: std::slice::from_ref(abi),
-        variants: &|_, id| variants_for(id),
-    }
-    .miss_relaxation(request, registries)?;
-    let relaxation = started.elapsed();
-    let mut preferred = BTreeMap::<_, (&Version, f64)>::new();
-    for (id, &weight) in &lp.weights {
-        if weight <= 0.0 {
-            continue;
-        }
-        let slot = preferred.entry(id.key()).or_insert((&id.version, weight));
-        if (weight, &id.version) > (slot.1, slot.0) {
-            *slot = (&id.version, weight);
-        }
-    }
-    let preferred = preferred
-        .into_iter()
-        .map(|(key, (v, _))| (key, v.clone()))
-        .collect();
-    let (lock, stats) = ResolvoSolver.solve_preferring(request, registries, &preferred)?;
-    if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
-        eprintln!(
-            "LP setup and solve {:.6}s; repair {:.6}s (encoding {:.6}s, solving {:.6}s)",
-            relaxation.as_secs_f64(),
-            (started.elapsed() - relaxation).as_secs_f64(),
-            stats.encoding.as_secs_f64(),
-            stats.solving.as_secs_f64(),
-        );
-    }
-    Ok((lock, lp))
 }
 
 type Choice = (Version, BTreeMap<String, String>);
@@ -177,6 +124,24 @@ pub fn hybrid(
     budget: Budget,
     seed: Option<Lockfile>,
 ) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
+    let (root, seed) = hybrid_seed(request, registries, seed)?;
+    search_unfrozen(
+        root,
+        registries,
+        seed,
+        variants_for,
+        abi,
+        (budget, None),
+        &BTreeSet::new(),
+    )
+    .map(|(lock, variants, _)| (lock, variants))
+}
+
+fn hybrid_seed<'a>(
+    request: &'a ResolveRequest,
+    registries: &Registries,
+    seed: Option<Lockfile>,
+) -> Result<(&'a ResolveRoot, Lockfile), Box<dyn Error>> {
     let [root] = request.roots.as_slice() else {
         return Err("hybrid requires one root".into());
     };
@@ -196,27 +161,7 @@ pub fn hybrid(
             seed
         }
     };
-    search(root, registries, seed, variants_for, abi, budget)
-}
-
-pub fn search(
-    root: &ResolveRoot,
-    registries: &Registries,
-    lock: Lockfile,
-    variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
-    abi: Option<&AbiProfile>,
-    budget: Budget,
-) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
-    search_unfrozen(
-        root,
-        registries,
-        lock,
-        variants_for,
-        abi,
-        budget,
-        &BTreeSet::new(),
-    )
-    .map(|(lock, variants, _)| (lock, variants))
+    Ok((root, seed))
 }
 
 pub struct AutoHybrid {
@@ -283,8 +228,15 @@ pub fn auto_hybrid(
         .remaining_features(&prepared)
         .map(|features| exact_estimate(&features));
     drop(prepared);
-    let (lock, mut variants, remaining_units) =
-        search_unfrozen(root, registries, seed, variants_for, abi, budget, &frozen)?;
+    let (lock, mut variants, remaining_units) = search_unfrozen(
+        root,
+        registries,
+        seed,
+        variants_for,
+        abi,
+        (budget, None),
+        &frozen,
+    )?;
     variants.retain(|variant| !frozen.contains(&variant.package.key()));
     variants.extend(fixed_variants.iter().cloned());
     let refine = remaining_units
@@ -339,7 +291,7 @@ fn search_unfrozen(
     mut lock: Lockfile,
     variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
     abi: Option<&AbiProfile>,
-    budget: Budget,
+    (budget, mut experiment): (Budget, Option<research::Search>),
     frozen: &BTreeSet<PackageKey>,
 ) -> Result<SearchResult, Box<dyn Error>> {
     let prepare = Instant::now();
@@ -351,7 +303,9 @@ fn search_unfrozen(
         .started
         .checked_add(duration - reserve)
         .ok_or("invalid LNS wall budget")?;
-    let deterministic = budget.deterministic;
+    let deterministic = experiment
+        .as_ref()
+        .is_none_or(research::Search::deterministic);
     let [target] = root.targets.as_slice() else {
         return Err("hybrid requires one target".into());
     };
@@ -374,11 +328,12 @@ fn search_unfrozen(
             if abi.is_none() && variants.iter().any(|v| !v.cached_abis.is_empty()) {
                 return Err("hybrid requires an ABI for ABI-aware variants".into());
             }
-            let variant = match budget.strategy {
-                Strategy::Random(_) => variants.into_iter().next(),
-                _ => variants
+            let variant = if experiment.as_ref().is_some_and(research::Search::random) {
+                variants.into_iter().next()
+            } else {
+                variants
                     .into_iter()
-                    .min_by_key(|variant| (variant_cost(variant, abi), variant.options.clone())),
+                    .min_by_key(|variant| (variant_cost(variant, abi), variant.options.clone()))
             }
             .ok_or("no build variant")?;
             Ok((p.name.clone(), (p.version.clone(), variant.options)))
@@ -387,32 +342,12 @@ fn search_unfrozen(
     if incumbent.len() != lock.packages.len().saturating_sub(1) {
         return Err("ambiguous package names in hybrid lock".into());
     }
-    let mut miss = if let Strategy::Lp(lp) = &budget.strategy {
-        let cost = lock
-            .packages
-            .iter()
-            .filter(|p| p.source != root.package.source)
-            .map(|p| {
-                let id = PackageId {
-                    name: p.name.clone(),
-                    version: p.version.clone(),
-                    source: p.source.clone(),
-                };
-                variants_for(&id)
-                    .iter()
-                    .map(|v| variant_cost(v, abi).0)
-                    .min()
-                    .ok_or("no build variant")
-            })
-            .sum::<Result<u64, _>>()?;
-        if cost == lp.lower_bound && Instant::now() < deadline {
+    if let Some(experiment) = &mut experiment {
+        if experiment.initial_bound(&lock, root, variants_for, abi)? && Instant::now() < deadline {
             return finish(lock, root, target, incumbent)
                 .map(|(lock, variants)| (lock, variants, None));
         }
-        cost
-    } else {
-        0
-    };
+    }
     let sources: BTreeMap<_, _> = lock
         .packages
         .iter()
@@ -504,14 +439,16 @@ fn search_unfrozen(
                     .entry(dep.name.clone())
                     .or_default()
                     .insert(s.id.name.clone());
-                neighbors
-                    .entry(s.id.name.clone())
-                    .or_default()
-                    .insert(dep.name.clone());
-                neighbors
-                    .entry(dep.name.clone())
-                    .or_default()
-                    .insert(s.id.name.clone());
+                if experiment.is_some() {
+                    neighbors
+                        .entry(s.id.name.clone())
+                        .or_default()
+                        .insert(dep.name.clone());
+                    neighbors
+                        .entry(dep.name.clone())
+                        .or_default()
+                        .insert(s.id.name.clone());
+                }
                 pending.push(dep);
             }
         }
@@ -555,8 +492,7 @@ fn search_unfrozen(
         .cloned()
         .collect();
     let frozen_names: BTreeSet<_> = frozen.iter().map(|key| &key.name).collect();
-    let mut strategy = budget.strategy;
-    let cheapest: BTreeMap<_, _> = if matches!(strategy, Strategy::Core) {
+    let cheapest: BTreeMap<_, _> = if experiment.is_none() {
         releases
             .iter()
             .filter_map(|(name, versions)| {
@@ -579,17 +515,15 @@ fn search_unfrozen(
     };
     let mut attempted = BTreeSet::new();
     let mut changed = false;
-    let mut work_left =
-        if deterministic && matches!(strategy, Strategy::Core | Strategy::CostGuided) {
-            neighborhood_work_budget(
-                budget.seconds,
-                models.len() as u64,
-                root.dependencies.len() as u64,
-                matches!(strategy, Strategy::Core),
-            )
-        } else {
-            budget.seconds.saturating_mul(180_000)
-        };
+    let available_ms = neighborhood_available_ms(
+        budget.seconds,
+        models.len() as u64,
+        root.dependencies.len() as u64,
+    );
+    let mut work_left = experiment.as_ref().map_or(
+        available_ms.saturating_mul(BLOCKER_UNITS_PER_MS),
+        |experiment| experiment.work_budget(budget.seconds, available_ms),
+    );
     let unscaled_budget = work_left;
     if !frozen.is_empty() {
         work_left = work_left.saturating_mul(order.len() as u64) / incumbent.len().max(1) as u64;
@@ -608,34 +542,27 @@ fn search_unfrozen(
             }
             break;
         }
-        match &mut strategy {
-            Strategy::Random(random) => {
-                for i in (1..order.len()).rev() {
-                    *random = random
-                        .wrapping_mul(6364136223846793005)
-                        .wrapping_add(1442695040888963407);
-                    order.swap(i, ((*random >> 32) as usize) % (i + 1));
-                }
-            }
-            _ => {
-                let costs = order
-                    .iter()
-                    .map(|name| {
-                        Ok((
-                            name.clone(),
-                            score(
-                                std::iter::once((name, &incumbent[name])),
-                                &releases,
-                                &models,
-                                abi,
-                            )?
-                            .0
-                            .saturating_sub(cheapest.get(name).map_or(0, |&(cost, _)| cost)),
-                        ))
-                    })
-                    .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?;
-                rank_centers(&mut order, &costs);
-            }
+        if !experiment
+            .as_mut()
+            .is_some_and(|experiment| experiment.shuffle(&mut order))
+        {
+            let costs = order
+                .iter()
+                .map(|name| {
+                    Ok((
+                        name.clone(),
+                        score(
+                            std::iter::once((name, &incumbent[name])),
+                            &releases,
+                            &models,
+                            abi,
+                        )?
+                        .0
+                        .saturating_sub(cheapest.get(name).map_or(0, |&(cost, _)| cost)),
+                    ))
+                })
+                .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?;
+            rank_centers(&mut order, &costs);
         }
         let mut improved = false;
         for center in &order {
@@ -645,82 +572,41 @@ fn search_unfrozen(
                 }
                 break 'search;
             }
-            let (free, work) = match strategy {
-                Strategy::Random(_) => {
-                    let mut free = BTreeSet::new();
-                    let mut pending = VecDeque::from([center]);
-                    while let Some(name) = pending.pop_front() {
-                        if free.insert(name.clone()) {
-                            if free.len() == 16 {
-                                break;
-                            }
-                            pending.extend(neighbors.get(name).into_iter().flatten());
-                        }
-                    }
-                    (free, 0)
+            let neighborhood = if let Some(experiment) = &experiment {
+                experiment.neighborhood(
+                    center,
+                    &neighbors,
+                    &sizes,
+                    (&releases, &incumbent, &reachable),
+                    |best| blocker_neighborhood(best, &parents, &incumbent, &releases, &sizes),
+                )
+            } else {
+                let Some(&(lower, best)) = cheapest.get(center) else {
+                    continue;
+                };
+                let present = score(
+                    std::iter::once((center, &incumbent[center])),
+                    &releases,
+                    &models,
+                    abi,
+                )?
+                .0;
+                if present <= lower {
+                    continue;
                 }
-                Strategy::CostGuided | Strategy::Core | Strategy::Lp(_) => {
-                    let (free, work) = if deterministic {
-                        match strategy {
-                            Strategy::Core => {
-                                let Some(&(lower, best)) = cheapest.get(center) else {
-                                    continue;
-                                };
-                                let present = score(
-                                    std::iter::once((center, &incumbent[center])),
-                                    &releases,
-                                    &models,
-                                    abi,
-                                )?
-                                .0;
-                                if present <= lower {
-                                    continue;
-                                }
-                                let Some(neighborhood) = blocker_neighborhood(
-                                    best, &parents, &incumbent, &releases, &sizes,
-                                ) else {
-                                    continue;
-                                };
-                                neighborhood
-                            }
-                            Strategy::Lp(ref lp) => {
-                                let versions = &releases[center];
-                                let current = &versions[&incumbent[center].0];
-                                let present = lp.weights.get(&current.id).copied().unwrap_or(0.0);
-                                let Some(best) = versions
-                                    .values()
-                                    .filter(|release| {
-                                        reachable.contains(&release.id)
-                                            && lp
-                                                .weights
-                                                .get(&release.id)
-                                                .is_some_and(|&weight| weight > present)
-                                    })
-                                    .max_by(|a, b| lp.weights[&a.id].total_cmp(&lp.weights[&b.id]))
-                                else {
-                                    continue;
-                                };
-                                let Some(neighborhood) = blocker_neighborhood(
-                                    best, &parents, &incumbent, &releases, &sizes,
-                                ) else {
-                                    continue;
-                                };
-                                neighborhood
-                            }
-                            _ => bounded_neighborhood(center, &neighbors, &sizes),
-                        }
-                    } else {
-                        (direct_neighborhood(center, &neighbors), 0)
-                    };
-                    if free.is_empty() || !attempted.insert(free.clone()) {
-                        continue;
-                    }
-                    if free.iter().any(|name| frozen_names.contains(name)) {
-                        continue;
-                    }
-                    (free, work)
-                }
+                blocker_neighborhood(best, &parents, &incumbent, &releases, &sizes)
             };
+            let Some((free, work)) = neighborhood else {
+                continue;
+            };
+            if !experiment.as_ref().is_some_and(research::Search::random) {
+                if free.is_empty() || !attempted.insert(free.clone()) {
+                    continue;
+                }
+                if free.iter().any(|name| frozen_names.contains(name)) {
+                    continue;
+                }
+            }
             let Some(remaining) = work_left.checked_sub(work) else {
                 break 'search;
             };
@@ -798,11 +684,11 @@ fn search_unfrozen(
                 incumbent.extend(candidate);
                 improved = true;
                 changed = true;
-                if let Strategy::Lp(lp) = &strategy {
-                    miss -= before.0 - after.0;
-                    if miss == lp.lower_bound {
-                        break 'search;
-                    }
+                if experiment
+                    .as_mut()
+                    .is_some_and(|experiment| experiment.improved(before.0 - after.0))
+                {
+                    break 'search;
                 }
             }
         }
@@ -831,27 +717,15 @@ fn refinement_allowance(remaining_units: u64, partial_exact_seconds: f64) -> f64
     (blocker_seconds - partial_exact_seconds).max(0.0) * EXACT_BUDGET_FRACTION
 }
 
-fn neighborhood_work_budget(
-    seconds: u64,
-    releases: u64,
-    root_dependencies: u64,
-    blocker: bool,
-) -> u64 {
+fn neighborhood_available_ms(seconds: u64, releases: u64, root_dependencies: u64) -> u64 {
     let setup_and_reserve_ms = 750
         + releases
             .saturating_mul(40)
             .saturating_add(root_dependencies.saturating_mul(50))
             / 1_000;
-    let available_ms = seconds
+    seconds
         .saturating_mul(1_000)
-        .saturating_sub(setup_and_reserve_ms);
-    if blocker {
-        available_ms.saturating_mul(BLOCKER_UNITS_PER_MS)
-    } else {
-        available_ms
-            .saturating_mul(320)
-            .min(seconds.saturating_mul(180_000))
-    }
+        .saturating_sub(setup_and_reserve_ms)
 }
 
 fn index_root_dependencies(root: &ResolveRoot) -> BTreeMap<&PackageName, Vec<usize>> {
@@ -866,35 +740,10 @@ fn rank_centers(order: &mut [PackageName], costs: &BTreeMap<PackageName, u64>) {
     order.sort_by(|a, b| (Reverse(costs[a]), a).cmp(&(Reverse(costs[b]), b)));
 }
 
-fn direct_neighborhood(
-    center: &PackageName,
-    neighbors: &BTreeMap<PackageName, BTreeSet<PackageName>>,
-) -> BTreeSet<PackageName> {
-    std::iter::once(center)
-        .chain(
-            neighbors
-                .get(center)
-                .into_iter()
-                .flatten()
-                .filter(|name| *name != center),
-        )
-        .take(16)
-        .cloned()
-        .collect()
-}
-
 #[derive(Clone, Copy)]
 struct NeighborhoodSize {
     variables: u64,
     edges: u64,
-}
-
-fn bounded_neighborhood(
-    center: &PackageName,
-    neighbors: &BTreeMap<PackageName, BTreeSet<PackageName>>,
-    sizes: &BTreeMap<PackageName, NeighborhoodSize>,
-) -> (BTreeSet<PackageName>, u64) {
-    sized_neighborhood(center, neighbors.get(center).into_iter().flatten(), sizes)
 }
 
 fn blocker_neighborhood(
@@ -1152,10 +1001,19 @@ mod tests {
     use boba_registry::{Error as RegistryError, Registry};
     use boba_resolver::{PubGrubSolver, Solver};
 
+    use super::research::{Strategy, bounded_neighborhood, direct_neighborhood};
     use super::*;
 
     #[test]
     fn neighborhood_work_reserves_time_for_large_release_catalogs() {
+        let neighborhood_work_budget = |seconds, releases, root_dependencies, blocker| {
+            let available = neighborhood_available_ms(seconds, releases, root_dependencies);
+            if blocker {
+                available.saturating_mul(BLOCKER_UNITS_PER_MS)
+            } else {
+                research::Search::new(Strategy::CostGuided, true).work_budget(seconds, available)
+            }
+        };
         assert_eq!(neighborhood_work_budget(5, 0, 0, false), 900_000);
         assert_eq!(neighborhood_work_budget(5, 32_000, 1, false), 900_000);
         assert_eq!(neighborhood_work_budget(5, 32_000, 3_778, false), 890_240);

@@ -396,16 +396,9 @@ fn optimize(
             let [target] = root.targets.as_slice() else {
                 return Err("hybrid requires one target".into());
             };
-            let is_auto = prepared.is_some();
             let budget = crate::joint_search::Budget {
                 started,
                 seconds: options.seconds,
-                strategy: if is_auto {
-                    crate::joint_search::Strategy::Core
-                } else {
-                    crate::joint_search::Strategy::CostGuided
-                },
-                deterministic: true,
             };
             let variants_for = |id: &PackageId| variants(target, id);
             if let Some(model) = prepared.filter(|_| baseline.resolvo) {

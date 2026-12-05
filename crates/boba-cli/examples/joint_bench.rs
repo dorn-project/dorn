@@ -249,14 +249,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             .collect()
     };
     if mode == "bounds" {
-        ExactSolver {
-            abis: std::slice::from_ref(&abi),
-            variants: &|_, id| variants_for(id),
-        }
-        .miss_bounds(&request, &registries, |cheap, lp| match lp {
-            Some(value) => println!("lp {value}"),
-            None => println!("cheap {cheap}"),
-        })?;
+        boba_resolver::research::miss_bounds(
+            &ExactSolver {
+                abis: std::slice::from_ref(&abi),
+                variants: &|_, id| variants_for(id),
+            },
+            &request,
+            &registries,
+            |cheap, lp| match lp {
+                Some(value) => println!("lp {value}"),
+                None => println!("cheap {cheap}"),
+            },
+        )?;
         println!("done");
         return Ok(());
     }
@@ -280,7 +284,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let (lock, variants) = match mode.as_str() {
-        "guided-lns" => lns::search(
+        "guided-lns" => lns::research::search(
             &request.roots[0],
             &registries,
             guided_seed.ok_or("missing Resolvo seed")?,
@@ -292,9 +296,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .next()
                     .ok_or("expected LNS budget in seconds")?
                     .parse()?,
-                strategy: lns::Strategy::CostGuided,
-                deterministic: false,
             },
+            lns::research::Search::new(lns::research::Strategy::CostGuided, false),
         )?,
         "pubgrub" | "lns" | "hybrid" | "auto" | "auto-guided" | "core" | "warm" | "lp" => {
             let baseline = Instant::now();
@@ -410,12 +413,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &registries,
                         &variants_for,
                         Some(&abi),
-                        lns::Budget {
-                            started,
-                            seconds,
-                            strategy: lns::Strategy::Core,
-                            deterministic: true,
-                        },
+                        lns::Budget { started, seconds },
                         (lock.clone(), model),
                         |lock, variants| {
                             println!(
@@ -436,69 +434,57 @@ fn main() -> Result<(), Box<dyn Error>> {
                         (result.lock, result.variants)
                     })
                 } else if mode == "lp" {
-                    lns::lp_seed(&request, &registries, &variants_for, &abi).and_then(
+                    lns::research::lp_seed(&request, &registries, &variants_for, &abi).and_then(
                         |(seed, lp)| {
                             println!("lp-bound {} {}", lp.estimate, lp.lower_bound);
-                            lns::search(
+                            lns::research::search(
                                 &request.roots[0],
                                 &registries,
                                 seed,
                                 &variants_for,
                                 Some(&abi),
-                                lns::Budget {
-                                    started,
-                                    seconds,
-                                    strategy: lns::Strategy::Lp(lp),
-                                    deterministic: true,
-                                },
+                                lns::Budget { started, seconds },
+                                lns::research::Search::new(lns::research::Strategy::Lp(lp), true),
                             )
                         },
                     )
-                } else if matches!(mode.as_str(), "core" | "warm") {
-                    let seed: Result<Lockfile, Box<dyn Error>> = (|| {
-                        if mode != "warm" {
-                            return Ok(lock.clone());
-                        }
+                } else if mode == "warm" {
+                    (|| {
                         let previous = Lockfile::from_str(&fs::read_to_string("previous.lock")?)?;
                         request.policy = VersionPolicy::PreferLocked;
                         request.locked = Some(previous);
-                        Ok(PubGrubSolver.solve(&request, &registries)?)
-                    })();
-                    seed.and_then(|seed| {
-                        lns::search(
+                        let seed = PubGrubSolver.solve(&request, &registries)?;
+                        lns::research::search(
                             &request.roots[0],
                             &registries,
                             seed,
                             &variants_for,
                             Some(&abi),
-                            lns::Budget {
-                                started,
-                                seconds,
-                                strategy: match mode.as_str() {
-                                    "core" => lns::Strategy::Core,
-                                    _ => lns::Strategy::CostGuided,
-                                },
-                                deterministic: true,
-                            },
+                            lns::Budget { started, seconds },
+                            lns::research::Search::new(lns::research::Strategy::CostGuided, true),
                         )
-                    })
+                    })()
+                } else if mode == "auto-guided" {
+                    lns::research::guided_hybrid(
+                        &request,
+                        &registries,
+                        &variants_for,
+                        Some(&abi),
+                        lns::Budget { started, seconds },
+                        seed,
+                    )
                 } else {
                     lns::hybrid(
                         &request,
                         &registries,
                         &variants_for,
                         Some(&abi),
-                        lns::Budget {
-                            started,
-                            seconds,
-                            strategy: if mode == "auto" {
-                                lns::Strategy::Core
-                            } else {
-                                lns::Strategy::CostGuided
-                            },
-                            deterministic: true,
+                        lns::Budget { started, seconds },
+                        if mode == "core" {
+                            Some(lock.clone())
+                        } else {
+                            seed
                         },
-                        seed,
                     )
                 };
                 match result {
@@ -517,18 +503,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .ok_or("expected LNS budget in seconds")?
                     .parse()?;
                 let seed = args.next().ok_or("expected LNS seed")?.parse()?;
-                lns::search(
+                lns::research::search(
                     &request.roots[0],
                     &registries,
                     lock,
                     &variants_for,
                     Some(&abi),
-                    lns::Budget {
-                        started,
-                        seconds,
-                        strategy: lns::Strategy::Random(seed),
-                        deterministic: false,
-                    },
+                    lns::Budget { started, seconds },
+                    lns::research::Search::new(lns::research::Strategy::Random(seed), false),
                 )?
             } else {
                 (lock, Vec::new())

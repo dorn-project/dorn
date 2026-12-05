@@ -233,10 +233,23 @@ it does not build anything or search all possible resolutions. Without the flag,
 locking still prefers existing locked versions when possible, or the newest
 eligible versions for a fresh lock.
 
+#### Lock solver pipeline
+
+```text
+manifest + registry + prior lock/cache hints
+  |-- PubGrub (default) ----------------------------------------> validate/write
+  `-- opt-in: validated Resolvo seed or PubGrub fallback
+         |-- exact: reduced model -> components -> path DP / MILP
+         |-- hybrid: deterministic miss-cost blocker neighborhoods
+         `-- auto: prepared reduced model + static estimate
+                |-- estimate fits -> exact using prepared model
+                `-- otherwise -> partial exact -> blockers -> gated exact refinement
+         validated result / completed checkpoint / fallback ----> validate/write
+```
+
 The object-safe `Solver` contract returns a lock without depending on the
-planner. ExactSolver and Resolvo implement it; the benchmark and CLI share
-guided neighborhood search in the CLI crate. For each target, ExactSolver
-it uses binary version variables, at-most-one constraints and implications
+planner. ExactSolver and Resolvo implement it. For each target, ExactSolver
+uses binary version variables, at-most-one constraints and implications
 for active required dependencies. Each version has a set of build-option
 variants with source compile costs and cached producer ABI profiles. Cache
 entries are scoped to package identity (including version) and exact build
@@ -269,7 +282,10 @@ using real build keys. It rejects increases in plan cost, not ties. The exact
 hint-only objective does not need a toolchain; changed plans that need cache
 validation still use the target toolchain. The hints alone do not prove cache
 availability for a target.
-Hybrid starts with Resolvo and uses fixed-boundary, cost-guided neighborhoods.
+Hybrid starts with Resolvo and uses fixed-boundary, miss-cost blocker
+neighborhoods. This intentionally replaces cost-guided search for explicit
+`--solver hybrid`, which can change its lock bytes; PubGrub, exact, and auto
+retain their policies.
 It supports one root, one target, and an unconditional feature-free fixed
 package set. Exact can handle independent target graphs but not feature selection.
 
@@ -289,9 +305,8 @@ Resolvo seed and a complete single-target model, hybrid auto first spends up
 to 25% of the requested budget in estimated work solving independent
 components exactly, smallest first. It keeps those results fixed and scales
 blocker work by the fraction of selected packages outside those components.
-Explicit `hybrid` still uses cost-guided neighborhoods. Auto reuses its
-reduced candidate model, component partition and catalog for exact solving
-and lock assembly.
+Auto reuses its reduced candidate model, component partition and catalog
+for exact solving and lock assembly.
 Required-domain reduction indexes release support and reverse dependencies
 once per target. When every domain in an exact component has at most one
 release, exact takes the required dependency closure without encoding the
@@ -305,14 +320,14 @@ The CLI reports the choice and reason.
 
 The optimization budget defaults to five seconds and includes project and
 fallback preparation. If preparation exhausts the budget, the CLI finishes
-the fallback rather than starting optimization. Guided search visits
+the fallback rather than starting optimization. Blocker search visits
 neighborhoods in deterministic order, admits at most 128 release variables and
 768 dependency-edge visits per neighborhood, and charges a deterministic work
 budget based on squared release variables and boundary/constraint work. It
 reserves estimated setup time based on the release and root dependency
 counts, plus time for finishing the lock. Blocker search uses 800,000 work
-units per estimated available second; explicit cost-guided search retains its
-lower limit. The work allowance does not depend on elapsed time. Search accepts
+units per estimated available second. The work allowance does not depend on
+elapsed time. Search accepts
 only strict lexicographic improvements. When auto's blocker search exhausts
 its neighborhoods with deterministic work left, it estimates exact on the
 components not already proved. Refinement runs only when that estimate fits
@@ -326,34 +341,7 @@ none exists. Machines that hit the cap can therefore return a different lock
 from machines that complete the proof.
 Unsupported inputs, errors, and a zero budget also explicitly fall back.
 
-The [bounds follow-up](bench/compare/results/2026-12-05-linux-x86_64-solver-gap-rerun.md#five-second-bounds-and-search-follow-up)
-compares mandatory-package minima and independent component LP relaxations.
-The LP bounds are stronger, but they do not provide a lock or prove the
-secondary ABI and version objectives. Keep their calculation out of the CLI's
-wall budget. Deterministic miss-cost blocker neighborhoods improve the tested
-5 s incumbents, but are still far from the reference optima; mixing guided,
-blocker and random-walk operators did not beat the blocker operator alone.
-Clingo's conflict learning plus unsatisfiable-core optimization and RC2's
-weighted core relaxation provide stronger global search than these local
-neighborhoods. Neither Clingo optimization strategy nor RC2 returned an
-incumbent on these three fixtures within the 5 s end-to-end budget.
-Warm starts improved quality on lock-compatible manifest edits, but did not
-reduce median wall time or RSS. They remain benchmark-only.
-
-The LP-guided hybrid experiment charges primal relaxation, dual certification
-and seed repair to the same wall budget as search. It rounds each package's
-largest positive release weight (newer release breaks ties), then asks Resolvo
-for a feasible lock preferring those releases. Search frees packages with a
-more strongly supported LP release and the choices blocking that release.
-An exact-arithmetic lower bound derived from dual multipliers can certify the
-integer miss objective; it does not certify ABI or version tie-breaks.
-The [315-trial follow-up](bench/compare/results/2026-12-05-linux-x86_64-solver-lp.md)
-certified miss-optimal locks on diamonds at 5 s and hubs at 30 s, but fell back
-on hubs and modular at 5 s and on chains even at 30 s. A leave-one-family-out
-portfolio using budget and edge density found no held-out quality improvement
-over exact/blocker dispatch. LP therefore remains benchmark-only.
-
-#### Solver research and recommendation
+#### Evidence and research-only alternatives
 
 The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)
 compares the same mandatory-package fixtures and lexicographic objective across
@@ -364,20 +352,24 @@ external concretizer comparison: its metadata-only cache markers exercise native
 reuse, but unit build counts cannot express weighted misses or penalize ABI
 relaxation, so its locks are also scored afterward.
 
-For these synthetic graphs, use ExactSolver for roughly 250 packages or fewer,
-and prefer Resolvo-seeded, cost-guided LNS for larger graphs when an anytime
-answer matters. Clingo is the reference oracle; RC2 supplies an independent
-optimum check where it finishes. Guided LNS uses fixed-boundary neighborhoods
-and returns a feasible incumbent without claiming optimality. Its equal-budget
-results against random LNS were mixed, with the biggest gains at 4000 packages.
-The in-process BatSat prototype was dropped: no optima proved and no objective
-gain over guided LNS at equal budget.
-
-The dominance presolve prototype was also dropped. After ExactSolver's
-existing ABI/cache and variant normalization, preserving incoming constraints
-limited the full-model variable reduction to at most 1%. Fixing mandatory
-singletons removed many neighborhood variables, but did not consistently
-improve solve time, memory, or equal-budget LNS objectives.
+- Retained: [blockers and component decomposition](bench/compare/results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md),
+  [checkpointed refinement](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md),
+  [mandatory-path DP](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md),
+  and the [reduced-model estimator cap](bench/compare/results/2026-12-05-linux-x86_64-solver-root-lp-estimate.md).
+  Clingo is the reference oracle; RC2 supplies an independent optimum check
+  where it finishes.
+- Benchmark only: cost-guided and random LNS are historical controls.
+  [Warm starts and LP bounds](bench/compare/results/2026-12-05-linux-x86_64-solver-gap-rerun.md#five-second-bounds-and-search-follow-up)
+  did not consistently improve both quality and resource use.
+  [LP-guided search](bench/compare/results/2026-12-05-linux-x86_64-solver-lp.md)
+  did not improve held-out dispatch; its bound certifies miss cost, not ABI
+  and version tie-breaks.
+- Dropped: SAT-core and dominance presolve did not show a repeatable win
+  ([baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)).
+  [Seeded walks](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
+  added work without improving the final result. [Exact windows and wider
+  separator DP](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md)
+  did not demonstrate a general end-to-end improvement over the retained path DP.
 
 ### ADR-16 — Accepted: declarative-first recipes
 

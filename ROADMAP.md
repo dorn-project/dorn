@@ -88,20 +88,19 @@ BatSat prototype did not improve on guided LNS or prove an optimum and was dropp
 The dominance presolve prototype was dropped after reducing neighborhood
 size without a repeatable time, memory, or equal-budget objective gain.
 
-Recommendation for follow-on research: use ExactSolver through roughly 250
-packages, guided LNS above that threshold for budgeted answers, and Clingo as the
-reference oracle. Production `boba lock` keeps PubGrub as its default;
-`--solver exact|hybrid|auto` opts in where supported and falls back to the
-PubGrub baseline otherwise. Auto estimates cost from model structure and can
-solve independent components separately. The Linux gap fixtures now exercise
-family-held-out calibration and size-bounded hybrid neighborhoods. Validate on
-more real graphs, extend feature support and cache modeling, and verify native Windows/macOS
-before considering a default change.
+Production `boba lock` keeps PubGrub as its default; `--solver exact|hybrid|auto`
+opts in where supported. Auto estimates cost from model structure and can
+solve independent components separately. Clingo remains the reference oracle.
+Linux fixtures exercise family-held-out calibration and size-bounded
+neighborhoods. Native Windows and macOS validation, more real graphs, feature
+support in joint optimization, and dependency-sensitive cache modeling remain
+open; no default change is planned here.
 
 The 4,000-package, 5 s follow-up found tight component LP bounds, but no
 comparable incumbent quality from local search. Keep the bounds as a benchmark
-diagnostic. Auto now uses miss-cost blockers instead of cost-guided neighborhoods
-when its exact estimate exceeds the allowance; explicit hybrid is unchanged.
+diagnostic. Both explicit hybrid and auto's hybrid route now use miss-cost
+blockers. Explicit hybrid's switch from cost-guided search intentionally changes
+its lock bytes on some inputs; cost-guided, warm, and LP remain benchmark-only.
 Auto reuses the reduced exact model instead of rebuilding it after dispatch.
 Opt-in locks now reuse a build-order- and backend-validated Resolvo seed
 as the fallback when it can honor the request; PubGrub still handles
