@@ -496,7 +496,11 @@ fn check_untranslatable_python(text: &str, backend: Backend) -> Option<String> {
                             || python_string_literal(rhs).is_some()
                             || rhs.parse::<i64>().is_ok()
                             || rhs == "self.options.shared"
-                            || rhs == "bool(self.options.shared)";
+                            || rhs == "bool(self.options.shared)"
+                            || rhs == "not self.options.shared"
+                            || rhs == "not bool(self.options.shared)"
+                            || rhs == "self.options.get_safe(\"fPIC\", True)"
+                            || rhs == "self.options.get_safe(\"shared\", False)";
                         if !is_static {
                             return Some(format!(
                                 "generate() sets dynamic CMake variable: {trimmed}"
@@ -532,8 +536,14 @@ fn extract_static_options(text: &str, backend: Backend) -> BTreeMap<String, Stri
                         };
                         let rhs = strip_python_comment(rhs.trim());
                         let val = match rhs {
-                            "True" => Some("ON".to_owned()),
-                            "False" => Some("OFF".to_owned()),
+                            "True"
+                            | "not self.options.shared"
+                            | "not bool(self.options.shared)"
+                            | "self.options.get_safe(\"fPIC\", True)" => Some("ON".to_owned()),
+                            "False"
+                            | "self.options.shared"
+                            | "bool(self.options.shared)"
+                            | "self.options.get_safe(\"shared\", False)" => Some("OFF".to_owned()),
                             s if python_string_literal(s).is_some() => {
                                 python_string_literal(s).map(ToOwned::to_owned)
                             }
