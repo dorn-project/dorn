@@ -254,7 +254,7 @@ fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
     )?;
     let backend = conan::backend(&text);
     import.warn("Conan Python was not executed; review options, generators, toolchain and packaging behavior");
-    let mut versions = Vec::new();
+    let mut versions = BTreeMap::<semver::Version, (String, Release)>::new();
     let pin = conan::attribute(&text, "version");
     for (raw_version, source) in data.sources {
         let Some(version) = crate::numeric_semver(&raw_version) else {
@@ -270,6 +270,19 @@ fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
             import.warn(format!("{version}: Conan patches were not applied"));
         }
         if pin.is_none_or(|pin| pin == raw_version) {
+            if let Some((previous, _)) = versions.get(&version) {
+                let discarded = if raw_version == version.to_string() {
+                    previous
+                } else {
+                    &raw_version
+                };
+                import.warn(format!(
+                    "skipped duplicate Conan source version {discarded:?} normalized to {version}"
+                ));
+                if discarded == &raw_version {
+                    continue;
+                }
+            }
             let url = match source.url {
                 ConanUrls::Single(url) => url,
                 ConanUrls::Mirrors(urls) => {
@@ -284,19 +297,19 @@ fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                     first
                 }
             };
-            versions.push(Release {
+            let release = Release {
                 version,
                 url,
                 checksum: source.sha256,
                 sha512: false,
                 filename: None,
-            });
+            };
+            versions.insert(release.version.clone(), (raw_version, release));
         }
     }
-    versions.sort_by(|a, b| a.version.cmp(&b.version));
     Ok(Port {
         name,
-        versions,
+        versions: versions.into_values().map(|(_, release)| release).collect(),
         deps: conan::dependencies(import, &text, true),
         backend,
         options: Table::new(),

@@ -143,6 +143,27 @@ fn normalizes_short_conan_project_and_recipe_versions() {
 }
 
 #[test]
+fn prefers_exact_conan_source_keys_over_normalized_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("conanfile.py");
+    fs::write(&input, "class Demo(ConanFile):\n    name = 'demo'\n    def layout(self):\n        cmake_layout(self)\n").unwrap();
+    fs::write(input.with_file_name("conandata.yml"), format!(
+        "sources:\n  '1.0':\n    url: https://example.com/short.zip\n    sha256: '{}'\n  '1.0.0':\n    url: https://example.com/exact.zip\n    sha256: '{}'\n",
+        "0".repeat(64), "1".repeat(64),
+    )).unwrap();
+    let out = dir.path().join("out");
+    run(Conan, &input, &out, None, None, false).unwrap();
+    let index = fs::read_to_string(out.join("index-draft.toml")).unwrap();
+    assert!(!index.contains("short.zip"));
+    assert!(index.contains("exact.zip"));
+    assert!(
+        fs::read_to_string(out.join("MIGRATION.md"))
+            .unwrap()
+            .contains("duplicate")
+    );
+}
+
+#[test]
 fn unverified_ports_emit_native_drafts_and_report_omissions() {
     let out = tempfile::tempdir().unwrap();
     for (ecosystem, input) in [(Conan, "conan-fmt"), (Vcpkg, "vcpkg-zlib")] {
