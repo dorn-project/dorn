@@ -1,0 +1,296 @@
+use std::{fs, path::Path};
+
+use boba_cas::LocalCas;
+use boba_core::{Digest, PackageName};
+use boba_registry::{ForeignRegistry, LocalRegistry, Registry};
+use sha2::{Digest as _, Sha256, Sha512};
+
+use super::*;
+
+fn write(root: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+/// Seeds the adapter's pinned-archive cache so the test stays offline.
+fn seed(cache: &Path, pin: &str, archive: &[u8]) {
+    let dir = cache.join("foreign-archives");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(pin), archive).unwrap();
+}
+
+fn open(
+    source: &str,
+    index: &Path,
+    cache: &Path,
+    overlay: Option<LocalRegistry>,
+    adapter: Box<dyn ForeignIndex>,
+) -> ForeignRegistry {
+    ForeignRegistry::open(
+        source.parse().unwrap(),
+        index.to_str().unwrap(),
+        cache,
+        true,
+        overlay,
+        adapter,
+    )
+    .unwrap()
+}
+
+const PORTFILE: &str = r#"
+vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO owner/demo REF "v${VERSION}" SHA512 @SHA@)
+vcpkg_cmake_configure(SOURCE_PATH "${SOURCE_PATH}" OPTIONS -DDEMO_TESTS=OFF)
+vcpkg_cmake_install()
+file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include")
+vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")
+"#;
+
+#[test]
+fn vcpkg_filesystem_registry_lists_newest_static_port_revisions() {
+    let root = tempfile::tempdir().unwrap();
+    let archive = b"demo 1.0.0 source";
+    let sha512 = format!("{:x}", Sha512::digest(archive));
+    let portfile = PORTFILE.replace("@SHA@", &sha512);
+    let manifest = |version: &str, port: u32| {
+        format!(
+            r#"{{"name":"demo","version-semver":"{version}","port-version":{port},
+            "dependencies":["base",{{"name":"winonly","platform":"windows"}}]}}"#
+        )
+    };
+    write(
+        root.path(),
+        &[
+            (
+                "versions/d-/demo.json",
+                &format!(
+                    r#"{{"versions":[
+                    {{"version-semver":"1.0.0","port-version":0,"path":"$/ports/demo/old"}},
+                    {{"version-semver":"1.0.0","port-version":1,"path":"$/ports/demo/new"}},
+                    {{"version":"2.0.0","git-tree":"{}"}},
+                    {{"version-date":"2024-01-01","path":"$/ports/demo/date"}},
+                    {{"version-semver":"3.0.0","path":"$/ports/demo/three"}}]}}"#,
+                    "a".repeat(40)
+                ),
+            ),
+            ("ports/demo/old/vcpkg.json", &manifest("1.0.0", 0)),
+            ("ports/demo/old/portfile.cmake", "unreadable("),
+            ("ports/demo/new/vcpkg.json", &manifest("1.0.0", 1)),
+            ("ports/demo/new/portfile.cmake", &portfile),
+            ("ports/demo/three/vcpkg.json", &manifest("3.0.0", 0)),
+            (
+                "ports/demo/three/portfile.cmake",
+                &format!("if(VCPKG_TARGET_IS_WINDOWS)\nendif()\n{portfile}"),
+            ),
+        ],
+    );
+    let cache = tempfile::tempdir().unwrap();
+    seed(cache.path(), &format!("sha512-{sha512}"), archive);
+    let registry = open(
+        "registry+vcpkg+https://ports.example/",
+        root.path(),
+        cache.path(),
+        None,
+        Box::new(VcpkgFilesystem),
+    );
+    let name: PackageName = "vcpkg/demo".parse().unwrap();
+    let packages = registry.versions(&name).unwrap();
+    assert_eq!(packages.len(), 1);
+    let package = &packages[0];
+    assert_eq!(package.id.version.to_string(), "1.0.0");
+    assert_eq!(package.checksum, Digest::of(archive));
+    assert_eq!(
+        package.download_url.as_deref(),
+        Some("https://github.com/owner/demo/archive/v1.0.0.tar.gz")
+    );
+    assert_eq!(package.build.backend, "cmake");
+    assert_eq!(package.build.options["cmake.DEMO_TESTS"], "OFF");
+    let deps: Vec<_> = package
+        .dependencies
+        .iter()
+        .map(|dep| {
+            (
+                dep.name.to_string(),
+                dep.cfg.is_some(),
+                dep.source == package.id.source,
+            )
+        })
+        .collect();
+    assert_eq!(
+        deps,
+        [
+            ("vcpkg/base".into(), false, true),
+            ("vcpkg/winonly".into(), true, true)
+        ]
+    );
+    let unsupported = registry.unsupported(&name).unwrap();
+    assert_eq!(unsupported.len(), 3, "{unsupported:?}");
+    assert!(unsupported[0].contains("2024-01-01#0: vcpkg version scheme has no SemVer order"));
+    assert!(unsupported[1].contains("2.0.0#0: git-tree entries"));
+    assert!(unsupported[2].contains("3.0.0#0: review conditional"));
+
+    let cas_dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(cas_dir.path()).unwrap();
+    registry
+        .fetch_source(&package.id, &package.checksum, &cas)
+        .unwrap();
+    cas.verify(&package.checksum).unwrap();
+    assert!(
+        registry
+            .versions(&"vcpkg/absent".parse().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+
+    write(
+        root.path(),
+        &[("ports/demo/new/vcpkg.json", &manifest("1.0.1", 1))],
+    );
+    let error = registry.versions(&name).unwrap_err();
+    assert!(error.to_string().contains("does not match"), "{error}");
+}
+
+const RECIPE: &str = r#"
+from conan import ConanFile
+from conan.tools.cmake import CMake, cmake_layout
+
+class Demo(ConanFile):
+    name = "demo"
+    requires = "zlib/[>=1.2 <2]"
+
+    def layout(self):
+        cmake_layout(self)
+"#;
+
+#[test]
+fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
+    let root = tempfile::tempdir().unwrap();
+    let archive = b"demo 1.0.0 source";
+    let sha256 = format!("{:x}", Sha256::digest(archive));
+    write(
+        root.path(),
+        &[
+            (
+                "recipes/demo/config.yml",
+                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1.0\": {folder: all}\n  \"2.0\": {folder: imperative}\n",
+            ),
+            ("recipes/demo/all/conanfile.py", RECIPE),
+            (
+                "recipes/demo/all/conandata.yml",
+                &format!(
+                    "sources:\n  \"1.0.0\":\n    url: [\"https://example.org/demo-1.0.0.tar.gz\", \"https://mirror.example/demo-1.0.0.tar.gz\"]\n    sha256: \"{sha256}\"\n  \"1.1.0\":\n    url: \"https://example.org/demo-1.1.0.tar.gz\"\n    sha256: \"{}\"\npatches:\n  \"1.1.0\":\n    - patch_file: fix.patch\n",
+                    "0".repeat(64)
+                ),
+            ),
+            (
+                "recipes/demo/imperative/conanfile.py",
+                &format!("{RECIPE}\n    def generate(self):\n        tc.variables[\"X\"] = 1\n"),
+            ),
+            ("recipes/demo/imperative/conandata.yml", "sources: {}\n"),
+        ],
+    );
+    let overlay = root.path().join("overlay");
+    let patched = b"reviewed demo 1.1.0";
+    write(
+        &overlay,
+        &[
+            (
+                "config.toml",
+                "index = 1\nprotocol = 'boba'\nurl = 'https://overlay.example/'\n",
+            ),
+            (
+                "index/conan/demo.toml",
+                &format!(
+                    "[[version]]\nversion = '1.1.0'\nchecksum = '{}'\narchive = 'demo.tar.gz'\n",
+                    Digest::of(patched)
+                ),
+            ),
+            ("demo.tar.gz", std::str::from_utf8(patched).unwrap()),
+        ],
+    );
+    let cache = tempfile::tempdir().unwrap();
+    seed(cache.path(), &format!("sha256-{sha256}"), archive);
+    let name: PackageName = "conan/demo".parse().unwrap();
+    let source = "registry+conan+https://center.example/";
+    let upstream = open(
+        source,
+        root.path(),
+        cache.path(),
+        None,
+        Box::new(ConanCenter),
+    );
+    let packages = upstream.versions(&name).unwrap();
+    assert_eq!(packages.len(), 1);
+    let package = &packages[0];
+    assert_eq!(package.id.version.to_string(), "1.0.0");
+    assert_eq!(package.sha256.as_deref(), Some(sha256.as_str()));
+    assert_eq!(package.build.backend, "cmake");
+    assert_eq!(package.dependencies[0].name.to_string(), "conan/zlib");
+    assert_eq!(package.dependencies[0].req.to_string(), ">=1.2.0, <2.0.0");
+    assert_eq!(package.dependencies[0].source, package.id.source);
+    assert_eq!(
+        upstream.unsupported(&name).unwrap(),
+        [
+            "conan/demo 1.1.0: conandata.yml patches are not applied",
+            "conan/demo 2.0: conanfile.py uses imperative \".variables[\"",
+        ]
+    );
+
+    let reviewed = open(
+        source,
+        root.path(),
+        cache.path(),
+        Some(LocalRegistry::open(&overlay).unwrap()),
+        Box::new(ConanCenter),
+    );
+    let versions: Vec<_> = reviewed
+        .versions(&name)
+        .unwrap()
+        .into_iter()
+        .map(|summary| (summary.id.version.to_string(), summary.checksum))
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            ("1.0.0".into(), Digest::of(archive)),
+            ("1.1.0".into(), Digest::of(patched))
+        ]
+    );
+}
+
+#[test]
+fn missing_ports_and_unreadable_metadata_are_reported() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let conan = open(
+        "registry+conan+https://center.example/",
+        root.path(),
+        cache.path(),
+        None,
+        Box::new(ConanCenter),
+    );
+    assert!(
+        conan
+            .versions(&"conan/none".parse().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+    write(root.path(), &[("recipes/bad/config.yml", "versions: [")]);
+    assert!(conan.versions(&"conan/bad".parse().unwrap()).is_err());
+    write(
+        root.path(),
+        &[(
+            "recipes/gone/config.yml",
+            "versions:\n  \"1.0.0\": {folder: all}\n",
+        )],
+    );
+    let error = conan.versions(&"conan/gone".parse().unwrap()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("missing recipes/gone/all/conanfile.py"),
+        "{error}"
+    );
+}

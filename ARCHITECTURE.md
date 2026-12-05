@@ -186,12 +186,25 @@ does not affect this comparison. Future adapters retain the original upstream sp
 separately and use scheme-specific comparators for non-SemVer ports. A Conan recipe
 revision belongs to the lock's source identity (`registry+conan+<url>#<revision>`),
 not its version. `conanfile.py` and `portfile.cmake` are imperative build programs,
-not declarative metadata. The vcpkg metadata mapper takes `versions/<port>.json`,
-selects a SemVer port revision, and maps that Git tree's `vcpkg.json` to a package
-summary using the caller's upstream archive checksum. It only accepts unconditional
-string dependencies and is not wired to resolution. Static migration is separate
-from this adapter: it produces manifests, local registry entries, or native
-recipe drafts for review. Executing Conan or vcpkg recipes is deferred.
+not declarative metadata. `ForeignRegistry` serves `conan/<name>` or `vcpkg/<port>`
+from a static metadata tree (directory, `file://`, or HTTPS through the sparse metadata
+cache) using a `ForeignIndex` from `boba-migrate`: `ConanCenter` reads
+`recipes/<name>/config.yml` and each folder's `conanfile.py`/`conandata.yml` text;
+`VcpkgFilesystem` reads a filesystem registry's `versions/<c>-/<port>.json` and
+`$/`-relative port directories. Summaries use the protocol's source ID, upstream
+dependency names in the same registry, and the first upstream archive URL. Listing
+downloads each archive once, verifies its SHA-256/SHA-512 pin, caches it by pin, and
+records its BLAKE3 digest; `fetch_source` re-verifies both. A release is listed only when
+static conversion yields an existing backend with no migration warning. Unusable releases
+include patches, `def source`, toolchain `variables`, non-SemVer schemes, vcpkg
+`git-tree` entries, conditional or untranslated portfile commands, host dependencies,
+and features; `unsupported` reports them. Only the newest port revision of each upstream
+version is listed, because Boba versions have no revision component. Conan recipe
+revisions are not derived. A reviewed overlay is a local Boba registry (for example,
+reviewed `boba migrate --fetch` output) whose `<protocol>/<name>` versions replace
+upstream versions; summaries keep the foreign source ID and archives come from the
+overlay. Neither CLI resolution nor manifests select these adapters yet. Executing
+Conan or vcpkg recipes is deferred.
 
 ### ADR-14 — Accepted: pluggable solvers
 
@@ -455,6 +468,7 @@ flowchart TD
     boba-cache --> boba-core & boba-cas & boba-abi & boba-registry
     boba-build --> boba-core & boba-abi & boba-toolchain & boba-cas & boba-cache & boba-planner & boba-recipe
     boba-install --> boba-core & boba-cas & boba-cache
+    boba-migrate --> boba-core & boba-registry
 ```
 
 | Crate | Responsibility | Must not do | Current status |
@@ -465,14 +479,14 @@ flowchart TD
 | `boba-abi` | Describe and compare binary ABI | Probe or build | Fingerprint, exact and directional comparison |
 | `boba-toolchain` | Discover compiler candidates and derive ABI profiles | Select toolchains or build | CC/CXX, GCC, upstream Clang, Apple clang, MSVC, and clang-cl probes |
 | `boba-cas` | Store, verify, and sweep byte objects | Interpret sources or maintain indexes | Disk CAS, verification, and GC sweep |
-| `boba-registry` | Enumerate package versions and import source | Resolve or unpack sources | Memory, local v1, and sparse HTTPS adapters |
+| `boba-registry` | Enumerate package versions and import source | Resolve or unpack sources | Memory, local v1, sparse HTTPS, and static Conan/vcpkg adapters with overlays |
 | `boba-resolver` | Turn dependency requirements into a lock | Plan ABI/build actions or install | Solver contract and universal PubGrub baseline |
 | `boba-planner` | Plan build or fetch actions for a locked target | Execute actions | Deterministic dependency-first greedy planner |
 | `boba-recipe` | Parse declarative build recipes and project target overrides | Run builds or steps | Recipe v1 parser and target projection |
 | `boba-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys, artifact capture, and local CAS-backed index |
 | `boba-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering, source staging, sequential executor, CMake, Meson, and recipe backends |
 | `boba-install` | Materialize artifacts into a prefix | Build or select versions | Verified copies and Linux/macOS/ReFS reflinks, opt-in hardlinks, text relocation, receipts, verify, and uninstall |
-| `boba-migrate` | Translate foreign manifests and recipe metadata | Execute foreign recipes or resolve versions | Static Conan/vcpkg import, migration reports, and verified local registry drafts |
+| `boba-migrate` | Translate foreign manifests and recipe metadata | Execute foreign recipes or resolve versions | Static Conan/vcpkg import, migration reports, verified local registry drafts, and ConanCenter/vcpkg filesystem indexes |
 | `boba-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, fetch, build, install, uninstall, toolchain listing, host ABI display, and cache-path configuration |
 
 ## 5. Core data models

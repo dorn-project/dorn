@@ -289,7 +289,7 @@ pub(super) fn validate_archive(path: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn inside(root: &Path, path: &str) -> Result<PathBuf, Error> {
+pub(crate) fn inside(root: &Path, path: &str) -> Result<PathBuf, Error> {
     let path = fs::canonicalize(root.join(path))?;
     if !path.starts_with(root) || !path.is_file() {
         return Err(Error::Index(format!(

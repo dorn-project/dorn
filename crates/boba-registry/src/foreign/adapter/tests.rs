@@ -1,0 +1,260 @@
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+};
+
+use sha2::Digest as _;
+
+use super::*;
+
+/// Toy index: `ports/<port>` lines are `<version> <url> <sha256>` or `<version> !<reason>`.
+struct Lines;
+
+impl ForeignIndex for Lines {
+    fn releases(
+        &self,
+        port: &str,
+        _source: &SourceId,
+        read: &ReadFile<'_>,
+    ) -> Result<Vec<(String, Result<ForeignRelease, String>)>, Error> {
+        let Some(text) = read(&format!("ports/{port}"))? else {
+            return Ok(Vec::new());
+        };
+        Ok(text
+            .lines()
+            .map(|line| {
+                let (version, rest) = line.split_once(' ').unwrap();
+                let release = match rest.strip_prefix('!') {
+                    Some(reason) => Err(reason.to_owned()),
+                    None => {
+                        let (url, sha) = rest.split_once(' ').unwrap();
+                        Ok(ForeignRelease {
+                            version: version.parse().unwrap(),
+                            url: url.into(),
+                            pin: ForeignPin::Sha256(sha.into()),
+                            dependencies: Vec::new(),
+                            build: PackageBuild::default(),
+                        })
+                    }
+                };
+                (version.to_owned(), release)
+            })
+            .collect())
+    }
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Serves fixed paths until the test ends; counts requests.
+fn serve(files: BTreeMap<String, Vec<u8>>) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let count = Arc::new(AtomicUsize::new(0));
+    let counter = count.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            counter.fetch_add(1, Ordering::SeqCst);
+            let mut lines = BufReader::new(&mut stream).lines();
+            let request = lines.next().unwrap().unwrap();
+            for line in lines {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let path = request.split(' ').nth(1).unwrap().trim_start_matches('/');
+            let (status, body) = match files.get(path) {
+                Some(body) => ("200 OK", body.as_slice()),
+                None => ("404 Not Found", &b""[..]),
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(body).unwrap();
+        }
+    });
+    (base, count)
+}
+
+fn conan() -> SourceId {
+    "registry+conan+https://center.example/".parse().unwrap()
+}
+
+#[test]
+fn lists_verified_upstream_archives_over_http_and_offline() {
+    let archive = b"upstream archive".to_vec();
+    let ports = format!(
+        "1.0.0 @a.tar.gz {}\n2.0.0 !Conan patches need a reviewed overlay",
+        sha256(&archive)
+    );
+    let (base, requests) = serve(BTreeMap::from([
+        ("ports/demo".into(), ports.into_bytes()),
+        (
+            "ports/bad".into(),
+            format!("1.0.0 @a.tar.gz {}", sha256(b"other")).into_bytes(),
+        ),
+        ("ports/broken".into(), b"1.0.0 !no static source".to_vec()),
+        ("a.tar.gz".into(), archive.clone()),
+    ]));
+    /// Expands `@` to the loopback base URL.
+    struct Rebased(String);
+    impl ForeignIndex for Rebased {
+        fn releases(
+            &self,
+            port: &str,
+            source: &SourceId,
+            read: &ReadFile<'_>,
+        ) -> Result<Vec<(String, Result<ForeignRelease, String>)>, Error> {
+            Lines.releases(port, source, &|path| {
+                Ok(read(path)?.map(|text| text.replace('@', &self.0)))
+            })
+        }
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let open = |offline| {
+        ForeignRegistry::new(
+            conan(),
+            &base,
+            cache.path(),
+            offline,
+            None,
+            Box::new(Rebased(base.clone())),
+            false,
+        )
+        .unwrap()
+    };
+    let online = open(false);
+    let name: PackageName = "conan/demo".parse().unwrap();
+    let packages = online.versions(&name).unwrap();
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].checksum, Digest::of(&archive));
+    assert_eq!(packages[0].id.source, conan());
+    assert_eq!(
+        packages[0].sha256.as_deref(),
+        Some(sha256(&archive).as_str())
+    );
+    let error = online.versions(&"conan/bad".parse().unwrap()).unwrap_err();
+    assert!(error.to_string().contains("SHA-256 mismatch"), "{error}");
+    let error = online
+        .versions(&"conan/broken".parse().unwrap())
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("1.0.0: no static source"),
+        "{error}"
+    );
+    assert_eq!(
+        online.unsupported(&name).unwrap(),
+        ["conan/demo 2.0.0: Conan patches need a reviewed overlay"]
+    );
+    assert!(
+        online
+            .versions(&"conan/missing".parse().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        online
+            .versions(&"vcpkg/demo".parse().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+
+    let before = requests.load(Ordering::SeqCst);
+    let offline = open(true);
+    assert_eq!(offline.versions(&name).unwrap(), packages);
+    let cas_dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(cas_dir.path()).unwrap();
+    let wrong = Digest::of(b"wrong");
+    assert!(matches!(
+        offline.fetch_source(&packages[0].id, &wrong, &cas),
+        Err(Error::Checksum { .. })
+    ));
+    offline
+        .fetch_source(&packages[0].id, &packages[0].checksum, &cas)
+        .unwrap();
+    cas.verify(&packages[0].checksum).unwrap();
+    assert_eq!(requests.load(Ordering::SeqCst), before);
+
+    fs::write(
+        cache
+            .path()
+            .join(format!("foreign-archives/sha256-{}", sha256(&archive))),
+        b"tampered",
+    )
+    .unwrap();
+    assert!(offline.versions(&name).is_err());
+}
+
+#[test]
+fn overlays_replace_upstream_versions_and_serve_their_archives() {
+    let root = tempfile::tempdir().unwrap();
+    let index = root.path().join("index");
+    let overlay = root.path().join("overlay");
+    fs::create_dir_all(index.join("ports")).unwrap();
+    fs::create_dir_all(overlay.join("index/conan")).unwrap();
+    let patched = b"reviewed patched archive";
+    fs::write(overlay.join("demo.tar.gz"), patched).unwrap();
+    fs::write(
+        overlay.join("config.toml"),
+        "index = 1\nprotocol = 'boba'\nurl = 'https://overlay.example/'\n",
+    )
+    .unwrap();
+    fs::write(
+        overlay.join("index/conan/demo.toml"),
+        format!(
+            "[[version]]\nversion = '2.0.0'\nchecksum = '{}'\narchive = 'demo.tar.gz'\nbuild = {{ backend = 'recipe' }}\n[[version.dependency]]\nname = 'conan/base'\nreq = '^1'\n",
+            Digest::of(patched)
+        ),
+    )
+    .unwrap();
+    fs::write(
+        index.join("ports/demo"),
+        "2.0.0 https://unreachable.invalid/a.tar.gz 00\n3.0.0 !needs overlay",
+    )
+    .unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let registry = ForeignRegistry::open(
+        conan(),
+        index.to_str().unwrap(),
+        cache.path(),
+        true,
+        Some(LocalRegistry::open(&overlay).unwrap()),
+        Box::new(Lines),
+    )
+    .unwrap();
+    let packages = registry.versions(&"conan/demo".parse().unwrap()).unwrap();
+    assert_eq!(packages.len(), 1);
+    let package = &packages[0];
+    assert_eq!(package.id.source, conan());
+    assert_eq!(package.dependencies[0].source, conan());
+    assert_eq!(package.build.backend, "recipe");
+    let cas_dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(cas_dir.path()).unwrap();
+    registry
+        .fetch_source(&package.id, &package.checksum, &cas)
+        .unwrap();
+    cas.verify(&Digest::of(patched)).unwrap();
+    assert!(registry.read("../outside").is_err());
+    assert!(
+        ForeignRegistry::open(
+            SourceId::default_registry(),
+            index.to_str().unwrap(),
+            cache.path(),
+            true,
+            None,
+            Box::new(Lines),
+        )
+        .is_err()
+    );
+}

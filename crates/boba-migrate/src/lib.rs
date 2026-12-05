@@ -3,6 +3,7 @@
 mod conan;
 mod port;
 mod project;
+mod registry;
 mod vcpkg;
 
 use std::{
@@ -14,6 +15,8 @@ use std::{
 
 use boba_core::PackageName;
 use toml::{Table, Value};
+
+pub use registry::{ConanCenter, VcpkgFilesystem};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -54,11 +57,16 @@ struct Import {
     ecosystem: Ecosystem,
     registry: String,
     mappings: BTreeMap<String, PackageName>,
+    /// Keep `<ecosystem>/<name>` names for foreign registry adapters.
+    upstream: bool,
     warnings: Vec<String>,
 }
 
 impl Import {
     fn mapped(&self, name: &str) -> Result<PackageName, Error> {
+        if self.upstream {
+            return Ok(format!("{}/{name}", self.ecosystem.name()).parse()?);
+        }
         let key = format!("{}:{name}", self.ecosystem.name());
         if let Some(mapped) = self.mappings.get(&key) {
             return Ok(mapped.clone());
@@ -103,6 +111,7 @@ pub fn run(
             .map(|text| toml::from_str(&text))
             .transpose()?
             .unwrap_or_default(),
+        upstream: false,
         warnings: Vec::new(),
     };
     let locate = match ecosystem {

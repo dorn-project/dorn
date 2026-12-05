@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use boba_cas::LocalCas;
 use boba_core::{Digest, PackageId, PackageName, PackageSummary};
 
+pub use foreign::{ForeignIndex, ForeignPin, ForeignRegistry, ForeignRelease, ReadFile};
 pub use local::LocalRegistry;
 pub use sparse::SparseHttpRegistry;
 

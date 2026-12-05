@@ -308,8 +308,10 @@ dependencies = [
 name = "boba-migrate"
 version = "0.0.0"
 dependencies = [
+ "boba-cas",
  "boba-core",
  "boba-manifest",
+ "boba-registry",
  "semver",
  "serde",
  "serde_json",
@@ -357,6 +359,7 @@ dependencies = [
  "fs2",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "toml",

@@ -474,6 +474,7 @@ mod tests {
             ecosystem: crate::Ecosystem::Conan,
             registry: "conan".into(),
             mappings: Default::default(),
+            upstream: false,
             warnings: Vec::new(),
         };
         let deps = dependencies(&mut import, "[requires]\nfmt/1.2#rev # pin", false);
@@ -531,6 +532,7 @@ mod tests {
             ecosystem: crate::Ecosystem::Conan,
             registry: "conan".into(),
             mappings: Default::default(),
+            upstream: false,
             warnings: Vec::new(),
         };
         let text = "[requires] # main\nfmt/1.0 # pinned\n[options] # settings\nfmt/*:header_only=True # note";
@@ -598,6 +600,7 @@ mod tests {
             ecosystem: crate::Ecosystem::Conan,
             registry: "conan".into(),
             mappings: Default::default(),
+            upstream: false,
             warnings: Vec::new(),
         };
         let deps = dependencies(&mut import, text, true);
@@ -645,6 +648,7 @@ mod tests {
             ecosystem: crate::Ecosystem::Conan,
             registry: "conan".into(),
             mappings: Default::default(),
+            upstream: false,
             warnings: Vec::new(),
         };
         let text = "class Recipe(ConanFile):\n    name = 'demo'\n    if flag:\n        requires = 'bad/1.0'\n    requires = 'good/2.0'\n";

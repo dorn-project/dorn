@@ -66,8 +66,8 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **G2** Sparse HTTP | registry | F1 | Any | HTTPS index v1 with ETag revalidation, offline cache, and verified archive streaming. |
 | [x] **G3** Registry trust | registry, cli | G2, C2 | Any | Manifest-pinned Ed25519 index signatures and overlapping rotation keys. |
 | [x] **G4** Foreign version mapping | registry | F1 | Any | Helpers for vcpkg SemVer plus numeric port-version and Conan recipe revision sources. |
-| [ ] **G5** Conan adapter | registry, migrate | G4 | Any | Static project and recipe migration available; imperative runtime integration deferred. |
-| [ ] **G6** vcpkg adapter | registry, migrate | G4 | Any | Static project and port migration available; imperative ports still need native review and overlays. |
+| [ ] **G5** Conan adapter | registry, migrate | G4 | Any | `ForeignRegistry` + `ConanCenter` map static recipes to digest-verified summaries; reviewed overlays replace patched or imperative versions. Open: CLI/manifest wiring (lock.rs) and Conan revisions. Verified on Linux only; Windows and macOS unverified. |
+| [ ] **G6** vcpkg adapter | registry, migrate | G4 | Any | `ForeignRegistry` + `VcpkgFilesystem` map static filesystem-registry ports (newest port revision per version); reviewed overlays cover imperative ports. Open: CLI/manifest wiring (lock.rs) and Git-tree registries. Verified on Linux only; Windows and macOS unverified. |
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; libogg consumer verified on Linux and macOS arm64. macOS x86-64 unverified. |
