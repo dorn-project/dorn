@@ -6,6 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+use boba_abi::CompilerFamily;
 use boba_core::{Arch, Env, Os};
 use boba_toolchain::{ProbeEnv, macos_version};
 
@@ -199,6 +200,7 @@ fn configure_args(
         ]),
         _ => {}
     }
+    let mut windows_sdk = None;
     if let Some(ninja) = ctx.env.find_program(Path::new("ninja")) {
         args.extend([
             "-G".into(),
@@ -211,6 +213,12 @@ fn configure_args(
             !name.eq_ignore_ascii_case("CMAKE_GENERATOR") || value.starts_with("Visual Studio ")
         })
     {
+        if ctx.toolchain.compiler.family == CompilerFamily::ClangCl {
+            return Err(Error::ConfigureOption {
+                option: "CMAKE_GENERATOR".into(),
+                reason: "clang-cl requires the Ninja generator; install Ninja on PATH".into(),
+            });
+        }
         let platform = match ctx.toolchain.target.arch {
             Arch::Aarch64 => Some("ARM64"),
             Arch::X86_64 => Some("x64"),
@@ -218,6 +226,18 @@ fn configure_args(
         };
         if let Some(platform) = platform {
             args.extend(["-A".into(), platform.into()]);
+        }
+        if let Some((vc, sdk)) = ctx
+            .options
+            .get("boba.msvc-toolset")
+            .and_then(|identity| identity.strip_prefix("vc="))
+            .and_then(|identity| identity.split_once(";sdk="))
+        {
+            args.extend(["-T".into(), format!("version={vc}").into()]);
+            if sdk != "none" {
+                args.push(define("CMAKE_SYSTEM_VERSION", sdk));
+                windows_sdk = Some(sdk);
+            }
         }
     }
     let darwin = ctx.darwin_target();
@@ -237,6 +257,7 @@ fn configure_args(
             }
         }
         let selected = match variable {
+            "CMAKE_SYSTEM_VERSION" => windows_sdk.map(OsStr::new),
             "CMAKE_OSX_ARCHITECTURES" => darwin.map(|(arch, _)| OsStr::new(arch)),
             "CMAKE_OSX_DEPLOYMENT_TARGET" => min_os.as_deref().map(OsStr::new),
             "CMAKE_OSX_SYSROOT" => ctx.darwin_sdk_path().map(Path::as_os_str),
@@ -478,6 +499,46 @@ pub(crate) mod tests {
                 .iter()
                 .any(|arg| arg == "-A")
         );
+    }
+
+    #[test]
+    fn visual_studio_uses_selected_msvc_versions() {
+        let mut ctx = context(Path::new("somewhere"));
+        ctx.toolchain.target = "x86_64-windows-msvc".parse().unwrap();
+        ctx.toolchain.compiler.family = CompilerFamily::Msvc;
+        ctx.options.insert(
+            "boba.msvc-toolset".into(),
+            "vc=14.44.35207;sdk=10.0.22621.0".into(),
+        );
+        let args = configure_args(&ctx, |_| None).unwrap();
+        assert!(
+            args.windows(2)
+                .any(|args| args == ["-T", "version=14.44.35207"])
+        );
+        assert!(
+            args.iter()
+                .any(|arg| arg == "-DCMAKE_SYSTEM_VERSION=10.0.22621.0")
+        );
+        ctx.options.insert(
+            "cmake.CMAKE_SYSTEM_VERSION:STRING".into(),
+            "10.0.99999.0".into(),
+        );
+        assert!(matches!(
+            configure_args(&ctx, |_| None),
+            Err(Error::ConfigureOption { option, .. }) if option == "cmake.CMAKE_SYSTEM_VERSION:STRING"
+        ));
+    }
+
+    #[test]
+    fn visual_studio_rejects_clang_cl_without_ninja() {
+        let mut ctx = context(Path::new("somewhere"));
+        ctx.toolchain.target = "x86_64-windows-msvc".parse().unwrap();
+        ctx.toolchain.compiler.family = CompilerFamily::ClangCl;
+        assert!(matches!(
+            configure_args(&ctx, |_| None),
+            Err(Error::ConfigureOption { option, reason })
+                if option == "CMAKE_GENERATOR" && reason.contains("clang-cl requires the Ninja generator")
+        ));
     }
 
     #[test]

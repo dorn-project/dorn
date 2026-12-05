@@ -110,6 +110,19 @@ fn build_env(
         env.vars.retain(|name, _| !name.eq_ignore_ascii_case(key));
         env.vars.insert(key.into(), value);
     }
+    if let Some(version) = &installation.windows_sdk_version {
+        env.vars
+            .retain(|name, _| !name.eq_ignore_ascii_case("WindowsSDKVersion"));
+        env.vars.insert("WindowsSDKVersion".into(), version.clone());
+        if let Some(root) = env
+            .vars
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("WindowsSdkDir"))
+            .map(|(_, root)| root.clone())
+        {
+            env.vars.insert("CMAKE_WINDOWS_KITS_10_DIR".into(), root);
+        }
+    }
     env.path_dirs.splice(..0, installation.environment.path);
     let identity = format!(
         "vc={};sdk={}",
@@ -547,6 +560,8 @@ pub(super) mod tests {
             vars: [
                 ("Include".into(), "old".into()),
                 ("lib".into(), "old".into()),
+                ("windowssdkversion".into(), "old".into()),
+                ("WindowsSdkDir".into(), "sdk root".into()),
             ]
             .into(),
             path_dirs: vec!["original".into()],
@@ -554,9 +569,11 @@ pub(super) mod tests {
         let (matched, identity) =
             build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).unwrap();
         assert_eq!(identity.as_deref(), Some("vc=14.40.0;sdk=10.0.22621.0"));
-        assert_eq!(matched.vars.len(), 2);
+        assert_eq!(matched.vars.len(), 5);
         assert_eq!(matched.vars["INCLUDE"], "vc/include");
         assert_eq!(matched.vars["LIB"], "vc/lib");
+        assert_eq!(matched.vars["WindowsSDKVersion"], "10.0.22621.0");
+        assert_eq!(matched.vars["CMAKE_WINDOWS_KITS_10_DIR"], "sdk root");
         assert_eq!(
             matched.path_dirs,
             [PathBuf::from("vc/bin"), PathBuf::from("original")]
