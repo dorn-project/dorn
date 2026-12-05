@@ -267,6 +267,7 @@ fn exact_components_match_the_full_model() {
         (features.candidates, features.variables, features.edges),
         (6, 6, 4)
     );
+    assert_eq!(features.binding_edges, 2);
     assert_eq!(features.cost_spread, 1);
     assert_eq!(features.component_variables, [2, 4]);
     assert_eq!(
@@ -311,6 +312,7 @@ fn prepared_exact_subset_replaces_only_selected_components() {
     assert_eq!(remaining.candidates, 4);
     assert_eq!(remaining.variables, 4);
     assert_eq!(remaining.edges, 3);
+    assert_eq!(remaining.binding_edges, 2);
     assert_eq!(remaining.cost_spread, 1);
     assert_eq!(subset.variants.len(), 1);
     assert_eq!(subset.frozen.len(), 1);
@@ -384,6 +386,7 @@ fn exact_features_exclude_releases_ruled_out_by_combined_bounds() {
     };
     let features = solver.model_features(&req, &registries).unwrap();
     assert_eq!((features.candidates, features.variables), (5, 4));
+    assert_eq!(features.binding_edges, 0);
     assert_eq!(features.component_variables, [1, 3]);
     assert_eq!(
         solver.solve_decomposed(&req, &registries).unwrap().0,

@@ -54,6 +54,7 @@ pub struct ModelFeatures {
     pub candidates: usize,
     pub variables: usize,
     pub edges: usize,
+    pub binding_edges: usize,
     pub cost_spread: u32,
     pub component_variables: Vec<usize>,
 }
@@ -435,7 +436,7 @@ impl ExactSolver<'_> {
         let mut result = ModelFeatures::default();
         let mut lowest = u32::MAX;
         let mut highest = 0;
-        for keys in components {
+        for keys in components.clone() {
             result.edges += model
                 .graph
                 .roots
@@ -454,6 +455,10 @@ impl ExactSolver<'_> {
                 .component_variables
                 .push(result.variables - variables);
         }
+        result.binding_edges = model.graph.binding_edges(
+            model.target,
+            components.flat_map(|keys| keys.iter().flat_map(|key| model.graph.graph[key].values())),
+        );
         result.cost_spread = highest.saturating_sub(lowest);
         result.component_variables.sort_unstable();
         (!result.component_variables.is_empty()).then_some(result)
@@ -530,6 +535,8 @@ impl ExactSolver<'_> {
                 (&mut lowest, &mut highest),
             );
             let components = model.components(target);
+            result.binding_edges +=
+                model.binding_edges(target, model.graph.values().flat_map(BTreeMap::values));
             result
                 .component_variables
                 .extend(components.iter().map(|keys| {
@@ -1163,6 +1170,34 @@ fn reduce_required_domains(
 }
 
 impl<'a> CandidateGraph<'a> {
+    fn binding_edges<'b>(
+        &self,
+        target: &Target,
+        releases: impl Iterator<Item = &'b PackageSummary>,
+    ) -> usize {
+        let domains: BTreeMap<_, Vec<_>> = self
+            .graph
+            .iter()
+            .map(|(key, versions)| {
+                let live = versions
+                    .values()
+                    .filter(|summary| self.visited.contains(&summary.id))
+                    .map(|summary| &summary.id.version)
+                    .collect();
+                (key, live)
+            })
+            .collect();
+        releases
+            .filter(|summary| self.visited.contains(&summary.id))
+            .flat_map(|summary| mandatory_dependencies(&summary.dependencies, target))
+            .filter(|dep| {
+                domains.get(&dep_key(dep)).is_some_and(|versions| {
+                    versions.len() > 1 && versions.iter().any(|version| !dep.req.matches(version))
+                })
+            })
+            .count()
+    }
+
     fn complete(&self) -> bool {
         self.unsupported.is_empty() && self.missing_registries.is_empty()
     }

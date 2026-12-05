@@ -946,6 +946,7 @@ mod tests {
             candidates: 32_000,
             variables: 16_000,
             edges: 32_000,
+            binding_edges: 32_000,
             cost_spread: 40,
             component_variables: vec![16_000],
         };
@@ -953,5 +954,20 @@ mod tests {
         features.component_variables = vec![100; 160];
         assert!(auto_choice(&features, 5).0);
         assert!(auto_choice(&ModelFeatures::default(), 5).0);
+    }
+
+    #[test]
+    fn auto_estimates_branching_from_binding_edges() {
+        let mut features = ModelFeatures {
+            candidates: 32_000,
+            variables: 16_000,
+            edges: 32_000,
+            binding_edges: 32_000,
+            cost_spread: 40,
+            component_variables: vec![16_000],
+        };
+        assert!(!auto_choice(&features, 5).0);
+        features.binding_edges = 0;
+        assert!(auto_choice(&features, 5).0);
     }
 }

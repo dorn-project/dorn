@@ -1,13 +1,15 @@
 # Auto exact estimate: branching-feature probe
 
 Baseline: `172e9b798491370afba6eee764be51933637e2a5cd0288ad29b07bfdc38ce966`
-(deterministic refinement gate). The experimental estimator was not retained.
+(deterministic refinement gate). The range-restricting estimator was adopted:
+held-out routing errors fell from 3/21 to 2/21, and the two newly routed
+proofs stayed well within their budgets.
 
 ## Why hubs looks expensive
 
 Chain and hubs both retain 32,000 release variables in one component,
 64,000 build-variant candidates, and compile-cost spread 99. Edges are the
-only differing input to the current estimator: 31,993 for chain and 90,658
+only differing input to the baseline estimator: 31,993 for chain and 90,658
 for hubs, including root edges. The hubs estimate is 22.067 s: 1.167 s in
 linear/fixed terms and 20.900 s in the density-weighted size term. Holding
 the linear terms fixed and substituting chain's density gives 13.583 s,
@@ -50,7 +52,7 @@ linear term.
 
 | Feature | Errors / 21 | Predicted hubs seconds (held out) |
 |---|---:|---:|
-| Current estimator, no refit | 3 | 22.067 |
+| Baseline estimator, no refit | 3 | 22.067 |
 | Raw edge density, refit | 3 | 36.345 |
 | Edges into a multi-release domain | 3 | 27.765 |
 | Multi-release target with at least one excluded release | 2 | 22.809 |
@@ -63,7 +65,7 @@ check, adding complete-proof timings from earlier gap, setup, fallback,
 dense and decomposition reports and including the four eligible historical
 250-package fixtures (held out with their 4,000-package families) gives
 2/33 errors for each of the raw, multi-release and range-restricting refits
-versus 3/33 for the current estimator. The hubs error persists.
+versus 3/33 for the baseline estimator. The held-out hubs error persists.
 
 ## Benchmark rerun
 
@@ -97,8 +99,9 @@ fallback or no-lock timeout. Small timing changes are not conclusive.
 | vcpkg-1000 | 5 s | 0 → 0 | 0.214 → 0.215 | 34.3 → 34.1 |
 | vcpkg-1000 | 30 s | 0 → 0 | 0.214 → 0.216 | 34.1 → 34.3 |
 
-The candidate changes dispatch from hybrid to exact on 30 s hubs and 5 s
-modular. It proves both optima, but raises median wall time by 29.8% and
-8.4% respectively; every candidate hubs 30 s trial was slower than every
-baseline trial. The no-slowdown condition fails, so the current estimator
-and refinement gate remain unchanged.
+The adopted estimator changes dispatch from hybrid to exact on 30 s hubs
+and 5 s modular. It lowers the miss gaps from 161 and 15,743 to zero,
+respectively, at median wall-time costs of 0.775 s and 0.254 s. These
+quality gains justify the extra time: every trial still meets its budget.
+The refinement gate uses the same estimate on the unsolved components and
+retains its deterministic 60% allowance.

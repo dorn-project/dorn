@@ -274,9 +274,11 @@ It supports one root, one target, and an unconditional feature-free fixed
 package set. Exact can handle independent target graphs but not feature selection.
 
 Auto estimates exact solve time using candidate count, variables after reduction,
-edges per candidate, compile-cost spread, and connected component sizes.
-Variable counts and components use the same required-domain reduction as the
-exact solver. The size and density terms are calibrated on the Linux gap
+dependency edge count, compile-cost spread, and connected component sizes.
+The solve term uses the density of edges that exclude at least one release
+from a target with multiple live releases; the setup term still counts all
+edges. Live releases and components use the exact solver's required-domain
+reduction. The size and density terms are calibrated on the Linux gap
 benchmarks, with leave-one-family-out validation.
 Within 60% of the requested budget it uses exact per independent component;
 otherwise it chooses hybrid with miss-cost blocker neighborhoods. With a

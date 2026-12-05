@@ -753,7 +753,7 @@ fn offline_auto_selects_hybrid_for_a_large_connected_model() {
     .unwrap();
     for package in 0..100 {
         let mut index = String::new();
-        for version in 0..100 {
+        for version in 0..120 {
             use std::fmt::Write;
             writeln!(
                 index,
@@ -763,7 +763,7 @@ fn offline_auto_selects_hybrid_for_a_large_connected_model() {
             if package > 0 {
                 writeln!(
                     index,
-                    "[[version.dependency]]\nname = 'test/lib0'\nreq = '*'"
+                    "[[version.dependency]]\nname = 'test/lib0'\nreq = '<1.100.0'"
                 )
                 .unwrap();
             } else if version == 0 {
