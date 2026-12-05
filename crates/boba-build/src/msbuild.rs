@@ -50,6 +50,18 @@ impl BuildBackend for MsBuildBackend {
             .ok_or(Error::ProgramNotFound(PROGRAM))?;
         run_program(ctx, &executable, PROGRAM, "build", args, |cmd| {
             cmd.current_dir(&ctx.source_dir);
+            if !ctx.dependency_prefixes.is_empty() {
+                for (variable, directory) in [("BobaInclude", "include"), ("BobaLib", "lib")] {
+                    let paths = ctx
+                        .dependency_prefixes
+                        .iter()
+                        .map(|prefix| prefix.join(directory));
+                    cmd.env(
+                        variable,
+                        std::env::join_paths(paths).map_err(io::Error::other)?,
+                    );
+                }
+            }
             Ok(())
         })
     }
@@ -127,12 +139,7 @@ fn build_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
         "Release"
     };
     let output = std::path::absolute(ctx.build_dir.join("out"))?;
-    let out = output
-        .to_str()
-        .ok_or_else(|| invalid("msbuild", "output directory must be Unicode"))?
-        .replace('%', "%25")
-        .replace(';', "%3B")
-        .replace(',', "%2C");
+    let out = path_property(&output)?;
     let mut args = vec![
         project(ctx)?.into_os_string(),
         "/nologo".into(),
@@ -143,6 +150,17 @@ fn build_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
         format!("/p:Platform={platform}").into(),
         format!("/p:OutDir={out}\\").into(),
     ];
+    if !ctx.dependency_prefixes.is_empty() {
+        let props = std::path::absolute(ctx.build_dir.join("dependency-paths.props"))?;
+        fs::write(
+            &props,
+            "<Project><PropertyGroup>\
+             <IncludePath>$(BobaInclude);$(IncludePath)</IncludePath>\
+             <LibraryPath>$(BobaLib);$(LibraryPath)</LibraryPath>\
+             </PropertyGroup></Project>",
+        )?;
+        args.push(format!("/p:ForceImportBeforeCppTargets={}", path_property(&props)?).into());
+    }
     if let Some(version) = vc_tools(&ctx.toolchain.cc)
         .and_then(Path::file_name)
         .and_then(OsStr::to_str)
@@ -164,6 +182,15 @@ fn build_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
         );
     }
     Ok(args)
+}
+
+fn path_property(path: &Path) -> Result<String, Error> {
+    Ok(path
+        .to_str()
+        .ok_or_else(|| invalid("msbuild", "property path must be Unicode"))?
+        .replace('%', "%25")
+        .replace(';', "%3B")
+        .replace(',', "%2C"))
 }
 
 fn project(ctx: &BuildContext) -> Result<PathBuf, Error> {
@@ -304,6 +331,45 @@ mod tests {
             ctx.host = host.clone();
             ctx.toolchain = toolchain.clone();
             ctx.env = msvc_build_env(env.clone(), toolchain).unwrap();
+            ctx.dependency_prefixes = vec![temp.path().join("locked dependency")];
+            let dependency = &ctx.dependency_prefixes[0];
+            fs::create_dir_all(dependency.join("include")).unwrap();
+            fs::create_dir_all(dependency.join("lib")).unwrap();
+            fs::write(
+                dependency.join("include/boba_dependency.h"),
+                "int boba_dependency(void);\n#pragma comment(lib, \"boba_dependency.lib\")",
+            )
+            .unwrap();
+            fs::write(
+                dependency.join("dependency.c"),
+                "int boba_dependency(void) { return 42; }",
+            )
+            .unwrap();
+            for (tool, name, args) in [
+                (
+                    &toolchain.cc,
+                    "cl.exe",
+                    vec!["/nologo", "/c", "/Zl", "dependency.c"],
+                ),
+                (
+                    toolchain.archiver.as_ref().unwrap(),
+                    "lib.exe",
+                    vec!["/nologo", "/OUT:lib/boba_dependency.lib", "dependency.obj"],
+                ),
+            ] {
+                run_program(
+                    &ctx,
+                    tool,
+                    name,
+                    "dependency",
+                    args.into_iter().map(Into::into),
+                    |cmd| {
+                        cmd.current_dir(dependency);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            }
             let entry = if arch == Arch::Aarch64 {
                 "test.sln"
             } else {
@@ -321,7 +387,7 @@ mod tests {
             fs::write(ctx.source_dir.join("test.sln"), SOLUTION).unwrap();
             fs::write(
                 ctx.source_dir.join("test.c"),
-                "__declspec(dllexport) int answer(void) { return 42; }",
+                "#include <boba_dependency.h>\n__declspec(dllexport) int answer(void) { return boba_dependency(); }",
             )
             .unwrap();
             fs::write(ctx.source_dir.join("test.h"), "int answer(void);").unwrap();
