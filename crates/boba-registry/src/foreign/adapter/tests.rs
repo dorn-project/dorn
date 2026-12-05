@@ -161,10 +161,20 @@ fn lists_verified_upstream_archives_over_http_and_offline() {
         false,
     )
     .unwrap();
-    assert_eq!(
-        locked.locked(&package.id, &package.checksum).unwrap(),
-        package
-    );
+    let pins = |sha256: Option<&str>, url: Option<&str>| {
+        locked.locked(&package.id, &package.checksum, sha256, url)
+    };
+    let url = package.download_url.as_deref();
+    assert_eq!(pins(package.sha256.as_deref(), url).unwrap(), package);
+    // The lock recorded another upstream pin or URL: relock instead of pairing them.
+    assert!(matches!(pins(Some("00"), url), Err(Error::Relock(_))));
+    assert!(matches!(
+        pins(
+            package.sha256.as_deref(),
+            Some("https://moved.example/a.tar.gz")
+        ),
+        Err(Error::Relock(_))
+    ));
     // Metadata only: a locked summary never downloads the archive.
     assert_eq!(requests.load(Ordering::SeqCst), 3);
     let bad = online.versions(&"conan/bad".parse().unwrap()).unwrap();

@@ -92,7 +92,17 @@ pub(super) fn build(
     let mut configs = BTreeMap::new();
     let mut backends = BTreeMap::<_, &dyn BuildBackend>::new();
     for (package, checksum) in &sources {
-        let summary = project.registry(package)?.locked(package, checksum)?;
+        let entry = project.lock.packages.iter().find(|locked| {
+            locked.name == package.name
+                && locked.version == package.version
+                && locked.source == package.source
+        });
+        let summary = project.registry(package)?.locked(
+            package,
+            checksum,
+            entry.and_then(|locked| locked.sha256.as_deref()),
+            entry.and_then(|locked| locked.download_url.as_deref()),
+        )?;
         if summary.checksum != *checksum {
             return Err(boba_registry::Error::Checksum {
                 expected: *checksum,
@@ -140,7 +150,20 @@ pub(super) fn build(
         .map_err(Box::new)?;
     for unit in &plan.units {
         if matches!(unit.action, Action::BuildFromSource { .. }) {
-            project.fetch(&unit.package, &sources[&unit.package], cache.cas)?;
+            let checksum = &sources[&unit.package];
+            // Source builds re-check the current pin, so changed metadata never pairs with an old archive.
+            let actual = project
+                .registry(&unit.package)?
+                .package(&unit.package)?
+                .checksum;
+            if actual != *checksum {
+                return Err(boba_registry::Error::Checksum {
+                    expected: *checksum,
+                    actual,
+                }
+                .into());
+            }
+            project.fetch(&unit.package, checksum, cache.cas)?;
         }
     }
     execute(

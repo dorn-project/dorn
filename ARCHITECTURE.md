@@ -198,7 +198,9 @@ reads metadata only and returns a stand-in checksum derived from the upstream pi
 it by pin, and returns its BLAKE3 digest, which the lock must record. `fetch_source`
 re-verifies both, so a lock holding the stand-in fails. `build`/`install` with an existing lock take the summary from metadata and the locked
 checksum (`Registry::locked`), so a binary-cache hit needs no archive; only units built
-from source fetch and verify it. A release is listed only when
+from source fetch and verify it. `locked` asks for a relock when the download URL or Conan SHA-256
+recorded in the lock differs from current metadata; vcpkg SHA-512 pins aren't locked, so
+a replaced archive behind an unchanged URL is caught only when building from source. A release is listed only when
 static conversion yields an existing backend with no migration warning. Conan
 `source`/`generate`/`build`/`configure`/`layout`/`package` hooks must use the plain
 `def <hook>(self):` signature and may contain only allowlisted statements (plain

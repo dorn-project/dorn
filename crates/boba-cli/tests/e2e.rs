@@ -2004,12 +2004,11 @@ index = "ports"
     // The upstream archive is gone, but the binary cache hits, so a locked install needs no source.
     fs::remove_dir_all(root.join("cache/registry/foreign-archives")).unwrap();
     let hex = Digest::of(&upstream).hex();
-    fs::remove_file(
-        root.join("cache/cas/objects")
-            .join(&hex[..2])
-            .join(&hex[2..]),
-    )
-    .unwrap();
+    let object = root
+        .join("cache/cas/objects")
+        .join(&hex[..2])
+        .join(&hex[2..]);
+    fs::remove_file(&object).unwrap();
     let again = root.join("again");
     let reinstalled = run(&["install", "--prefix", again.to_str().unwrap()]);
     assert!(
@@ -2018,4 +2017,33 @@ index = "ports"
     );
     assert!(again.join("include/demo.h").is_file());
     assert!(!cas().contains(&Digest::of(&upstream)));
+
+    // Upstream replaces the archive in place; a source build must not reuse the old one from CAS.
+    fs::write(&object, &upstream).unwrap();
+    let replaced = [upstream.as_slice(), b"\0"].concat();
+    let new_sha = format!("{:x}", Sha512::digest(&replaced));
+    let portfile = root.join("ports/ports/demo/portfile.cmake");
+    let text = fs::read_to_string(&portfile)
+        .unwrap()
+        .replace(&sha512, &new_sha);
+    write("ports/ports/demo/portfile.cmake", text.as_bytes());
+    write(
+        &format!("cache/registry/foreign-archives/sha512-{new_sha}"),
+        &replaced,
+    );
+    let drifted = Command::new(env!("CARGO_BIN_EXE_boba"))
+        .current_dir(root)
+        .args([
+            "--offline",
+            "--cache-dir",
+            "cache",
+            "build",
+            "--profile",
+            "debug",
+        ])
+        .output()
+        .unwrap();
+    assert!(!drifted.status.success());
+    let stderr = String::from_utf8_lossy(&drifted.stderr);
+    assert!(stderr.contains("checksum mismatch"), "{stderr}");
 }
