@@ -596,6 +596,21 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn distfile_filename_identifies_an_extensionless_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("vcpkg.json");
+        let out = dir.path().join("out");
+        fs::write(&input, r#"{"name":"demo","version":"1.0.0"}"#).unwrap();
+        fs::write(input.with_file_name("portfile.cmake"), format!("vcpkg_download_distfile(ARCHIVE URLS https://example.com/download FILENAME foo.tar.gz SHA512 {})", "0".repeat(128))).unwrap();
+        crate::run(Ecosystem::Vcpkg, &input, &out, None, None, false).unwrap();
+        assert!(
+            fs::read_to_string(out.join("index-draft.toml"))
+                .unwrap()
+                .contains("https://example.com/download")
+        );
+    }
+
     fn parse_vcpkg(text: &str) -> (Result<Port, Error>, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("vcpkg.json");
