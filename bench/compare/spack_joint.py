@@ -127,10 +127,11 @@ def main():
     if args.repeat < 1:
         parser.error("--repeat must be positive")
     revision = PINS["spack"]["commit"]
-    checkout = args.tools / "spack"
+    tools = args.tools.resolve()
+    checkout = tools / "spack"
     if subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip() != revision:
         parser.error(f"expected pinned Spack revision {revision}")
-    command = [args.tools / "venv/bin/python", checkout / "bin/spack"]
+    command = [tools / "venv/bin/python", checkout / "bin/spack"]
     scratch = args.scratch.resolve() / datetime.now(timezone.utc).strftime("spack-joint-%Y%m%dT%H%M%S%fZ")
     print(f"Scratch and raw logs: {scratch}", flush=True)
     seed, timeout = PINS["baseline"]["seed"], 60
