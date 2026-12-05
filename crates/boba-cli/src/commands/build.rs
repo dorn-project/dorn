@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, num::NonZeroUsize, path::Path};
 
+use boba_abi::CompilerFamily;
 use boba_build::{
     AutotoolsBackend, BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend,
     execute,
@@ -275,6 +276,15 @@ pub(super) fn build_config(
         &Target::host(),
         &toolchain.target,
     );
+    if summary.build.backend == "recipe"
+        && toolchain.target.os == Os::Windows
+        && matches!(
+            toolchain.compiler.family,
+            CompilerFamily::Msvc | CompilerFamily::ClangCl
+        )
+    {
+        options.insert("boba.msvc-recipe-driver".into(), "1".into());
+    }
     record_sdk_options(
         &mut options,
         &toolchain.target.os,
@@ -298,7 +308,7 @@ impl CostModel for UnitCompileCost {
 
 #[cfg(test)]
 mod tests {
-    use boba_abi::{CRuntime, CompilerFamily, CompilerId};
+    use boba_abi::{CRuntime, CompilerId};
     use boba_cache::{BuildKey, BuildKeyInput};
     use boba_core::{Digest, PackageId, SourceId, Version};
 
@@ -322,6 +332,73 @@ mod tests {
         record_backend_options(&mut input.options, "recipe", &target, &target);
         assert_eq!(input.options["boba.elf-rpath"], "origin-v1");
         assert_ne!(BuildKey::compute(&input), stale_key);
+    }
+
+    #[test]
+    fn msvc_recipe_revision_only_invalidates_affected_build_keys() {
+        let package = PackageId {
+            name: "test".parse().unwrap(),
+            version: Version::new(1, 0, 0),
+            source: SourceId::default_registry(),
+        };
+        let checksum = Digest::of(b"same source");
+        for (target, family, backend, changes_key) in [
+            ("x86_64-windows-msvc", CompilerFamily::Msvc, "recipe", true),
+            (
+                "x86_64-windows-msvc",
+                CompilerFamily::ClangCl,
+                "recipe",
+                true,
+            ),
+            (
+                "x86_64-windows-msvc",
+                CompilerFamily::Clang,
+                "recipe",
+                false,
+            ),
+            ("x86_64-windows-gnu", CompilerFamily::Gcc, "recipe", false),
+            ("x86_64-windows-msvc", CompilerFamily::Msvc, "cmake", false),
+            ("x86_64-linux-gnu", CompilerFamily::Gcc, "recipe", false),
+        ] {
+            let toolchain = Toolchain {
+                compiler: CompilerId {
+                    family,
+                    version: Version::new(20, 0, 0),
+                },
+                cc: "cc".into(),
+                cxx: None,
+                linker: None,
+                archiver: None,
+                target: target.parse().unwrap(),
+                runtime: None,
+                cxx_stdlib: None,
+                apple_sdk: None,
+            };
+            let summary = PackageSummary {
+                id: package.clone(),
+                checksum,
+                sha256: None,
+                download_url: None,
+                dependencies: Vec::new(),
+                features: BTreeMap::new(),
+                build: boba_core::PackageBuild {
+                    backend: backend.into(),
+                    ..Default::default()
+                },
+                language: None,
+            };
+            let mut input = BuildKeyInput {
+                package: package.clone(),
+                source_checksum: checksum,
+                abi_fingerprint: Digest::of(b"same ABI"),
+                options: build_config(summary, &toolchain, "release", None).options,
+                dependency_keys: Vec::new(),
+            };
+            let revised_key = BuildKey::compute(&input);
+            let revision = input.options.remove("boba.msvc-recipe-driver");
+            assert_eq!(revision.as_deref(), changes_key.then_some("1"));
+            assert_eq!(revised_key != BuildKey::compute(&input), changes_key);
+        }
     }
 
     #[test]
