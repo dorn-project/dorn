@@ -326,14 +326,15 @@ impl GitRegistry {
                 previous.as_ref().map(|state| &state.checkpoint),
             )
             .map_err(trust)?;
-        self.persist(&checkpoint)?;
         let snapshot = GitSnapshot {
             revision: revision.to_string(),
             sequence: checkpoint.sequence,
             manifest: checkpoint.manifest,
         };
         self.retain(&snapshot)?;
+        // Move the head before the checkpoint so an interrupted update never floors above it.
         self.git(&["update-ref", "refs/dorn/head", &snapshot.revision])?;
+        self.persist(&checkpoint)?;
         Ok(Loaded { snapshot, manifest })
     }
 
