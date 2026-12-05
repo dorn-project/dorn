@@ -312,6 +312,10 @@ def host_info(commands, tools_dir, scratch):
             if not commands.get(tool):
                 continue
             checkout = Path(commands[tool][0]).resolve().parent
+        elif tool == "spack":
+            if not commands.get(tool):
+                continue
+            checkout = Path(commands[tool][-1]).resolve().parent.parent
         else:
             checkout = tools_dir / tool
         if (checkout / ".git").exists() and shutil.which("git"):
