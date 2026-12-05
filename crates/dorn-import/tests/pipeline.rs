@@ -356,6 +356,11 @@ patches:
     let (v_pkgs, v_rels) = validate_registry_dir(&out).unwrap();
     assert_eq!((v_pkgs, v_rels), (5, 6));
 
+    // CMake releases default BUILD_SHARED_LIBS=OFF and BUILD_TESTING=OFF unless overridden.
+    let fmt_idx = fs::read_to_string(out.join("packages/fmt/index.json")).unwrap();
+    assert!(fmt_idx.contains("\"BUILD_SHARED_LIBS\":\"OFF\""));
+    assert!(fmt_idx.contains("\"BUILD_TESTING\":\"OFF\""));
+
     // Idempotent re-run: preserves existing releases byte-for-byte
     let zlib_shard = out.join(dorn_index::package_index_path(&"zlib".parse().unwrap()));
     let zlib_before = fs::read(&zlib_shard).unwrap();
@@ -363,4 +368,70 @@ patches:
     assert_eq!(stats2.preserved_existing_releases, 6);
     let zlib_after = fs::read(&zlib_shard).unwrap();
     assert_eq!(zlib_before, zlib_after);
+}
+
+#[test]
+fn quarantines_archive_with_no_root_build_files() {
+    let root = tempfile::tempdir().unwrap();
+    let xmake_dir = root.path().join("xmake");
+    let (tar_empty, sha256_empty, _) =
+        make_tar_gz_with_file("nobuild-1.0.0", "README.md", b"# no cmake\n");
+    let lua_path = xmake_dir.join("packages/n/nobuild/xmake.lua");
+    fs::create_dir_all(lua_path.parent().unwrap()).unwrap();
+    fs::write(
+        &lua_path,
+        format!(
+            r#"package("nobuild")
+    set_license("MIT")
+    add_urls("https://github.com/example/nobuild/archive/v$(version).tar.gz")
+    add_versions("1.0.0", "{sha256_empty}")
+    on_install(function (package)
+        import("package.tools.cmake").install(package, {{}})
+    end)
+"#
+        ),
+    )
+    .unwrap();
+
+    let cache_path = root.path().join("cache.json");
+    let mut cache = ArchiveCache::default();
+    let verified = verify_archive_bytes(&tar_empty, Some(&sha256_empty), None).unwrap();
+    assert!(verified.root_files_checked);
+    assert!(verified.root_files.is_empty());
+    cache.insert(
+        "https://github.com/example/nobuild/archive/v1.0.0.tar.gz",
+        Some(&sha256_empty),
+        None,
+        verified,
+    );
+    cache.save(&cache_path).unwrap();
+
+    let cfg = ImportConfig {
+        sources: vec![SourceConfig {
+            ecosystem: Ecosystem::Xmake,
+            path: xmake_dir,
+            upstream_url: "https://github.com/xmake-io/xmake-repo".into(),
+            upstream_revision: "3333333333333333333333333333333333333333".into(),
+            enabled: true,
+        }],
+        canonical_names: BTreeMap::new(),
+        wrapdb_licenses: BTreeMap::new(),
+        allow_packages: Vec::new(),
+        deny_packages: Vec::new(),
+        max_versions_per_package: None,
+    };
+
+    let out = root.path().join("registry");
+    let opts = RunOptions {
+        verify_archives: false,
+        jobs: 1,
+        limit_packages: None,
+        only_packages: Default::default(),
+        cache_path: Some(cache_path),
+        authoring_only: true,
+    };
+    let stats = run_import(&cfg, &out, &opts).unwrap();
+    assert_eq!(stats.published_packages, 0);
+    let q_text = fs::read_to_string(out.join("import/reports/quarantine.json")).unwrap();
+    assert!(q_text.contains("missing_root_build_file"));
 }

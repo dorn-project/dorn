@@ -27,6 +27,9 @@ pub struct VerifiedArchive {
     /// (populated for completeness checks such as `CMakeLists.txt`, `meson.build`, `configure`).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub root_files: BTreeSet<String>,
+    /// True once `root_files` has been inspected (distinguishes an empty root from legacy cache entries).
+    #[serde(default)]
+    pub root_files_checked: bool,
 }
 
 /// Persistent JSON cache keyed by `"<url>|<sha256_or_empty>|<sha512_or_empty>"`.
@@ -171,6 +174,7 @@ pub fn verify_archive_bytes(
         strip_components,
         size_bytes: bytes.len() as u64,
         root_files,
+        root_files_checked: true,
     })
 }
 

@@ -357,8 +357,8 @@ pub fn run_import(
                 }
             };
 
-            // Verify root build-system marker file when archive layout was recorded.
-            if !verified.root_files.is_empty() {
+            // Verify root build-system marker file whenever archive layout was inspected.
+            if verified.root_files_checked || !verified.root_files.is_empty() {
                 let required_marker = match sc.winner.backend {
                     dorn_index::Backend::Cmake => Some("CMakeLists.txt"),
                     dorn_index::Backend::Meson => Some("meson.build"),
@@ -465,6 +465,16 @@ pub fn run_import(
                 sidecars_to_write.push((output_dir.join(patch_rel), p.bytes.clone()));
             }
 
+            let mut build_options = sc.winner.options.clone();
+            if sc.winner.backend == dorn_index::Backend::Cmake {
+                build_options
+                    .entry("BUILD_SHARED_LIBS".to_owned())
+                    .or_insert_with(|| "OFF".to_owned());
+                build_options
+                    .entry("BUILD_TESTING".to_owned())
+                    .or_insert_with(|| "OFF".to_owned());
+            }
+
             let release = Release {
                 version: sc.winner.version.clone(),
                 yanked: false,
@@ -484,7 +494,7 @@ pub fn run_import(
                 features,
                 build: Build {
                     backend: sc.winner.backend,
-                    options: sc.winner.options.clone(),
+                    options: build_options,
                     recipe: None,
                     patches: patch_digests,
                 },
