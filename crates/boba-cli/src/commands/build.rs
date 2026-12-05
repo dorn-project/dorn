@@ -31,6 +31,13 @@ pub(crate) fn run(
     policy: BuildPolicy,
     compile_commands: bool,
 ) -> Result<(), Error> {
+    let host = Target::host();
+    if compile_commands && host.os == Os::Windows && target != host && target.os == Os::Windows {
+        return Err(Box::new(boba_build::Error::UnsupportedPlatform(
+            "--compile-commands for Windows cross targets",
+        ))
+        .into());
+    }
     let cas = LocalCas::open(&paths.cas)?;
     let _lock = cas.lock(false)?;
     let cache = LocalBinaryCache {
@@ -343,6 +350,41 @@ mod tests {
     use boba_core::{Digest, PackageId, SourceId, Version};
 
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_windows_cross_ide_export_before_opening_cache() {
+        let host = Target::host();
+        let target = if host.arch == boba_core::Arch::Aarch64 {
+            "x86_64-windows-msvc"
+        } else {
+            "aarch64-windows-msvc"
+        }
+        .parse()
+        .unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let paths =
+            CachePaths::resolve(Some(&temp.path().join("cache")), &host.os, |_| None).unwrap();
+        let error = run(
+            &temp.path().join("boba.toml"),
+            target,
+            "release",
+            &paths,
+            BuildPolicy {
+                offline: true,
+                allow_unsandboxed: false,
+            },
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--compile-commands for Windows cross targets"),
+            "{error}"
+        );
+        assert!(!paths.root.exists());
+    }
 
     #[test]
     fn msbuild_revision_only_marks_windows_msbuild_options() {
