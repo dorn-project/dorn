@@ -231,8 +231,15 @@ struct ConanData {
 
 #[derive(Deserialize)]
 struct ConanSource {
-    url: String,
+    url: ConanUrls,
     sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ConanUrls {
+    Single(String),
+    Mirrors(Vec<String>),
 }
 
 fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
@@ -264,9 +271,23 @@ fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
             import.warn(format!("{version}: Conan patches were not applied"));
         }
         if conan::attribute(&text, "version").is_none_or(|pin| pin == version.to_string()) {
+            let url = match source.url {
+                ConanUrls::Single(url) => url,
+                ConanUrls::Mirrors(urls) => {
+                    let mut urls = urls.into_iter();
+                    let first = urls.next().ok_or_else(|| {
+                        Error::Invalid(format!("{version}: empty Conan source URL list"))
+                    })?;
+                    for mirror in urls {
+                        let mirror = https(&mirror)?;
+                        import.warn(format!("{version}: unused Conan source mirror: {mirror}"));
+                    }
+                    first
+                }
+            };
             versions.push(Release {
                 version,
-                url: source.url,
+                url,
                 checksum: source.sha256,
                 sha512: false,
             });
@@ -533,6 +554,38 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conan_source_mirrors_use_first_url_and_report_alternatives() {
+        let dir = tempfile::tempdir().unwrap();
+        let recipe = dir.path().join("conanfile.py");
+        let out = dir.path().join("out");
+        fs::write(&recipe, "name = 'demo'\ncmake_layout(self)\n").unwrap();
+        let data = dir.path().join("conandata.yml");
+        let write_urls = |urls| {
+            fs::write(
+                &data,
+                format!(
+                    "sources:\n  1.0.0:\n    url: {urls}\n    sha256: '{}'\n",
+                    "0".repeat(64)
+                ),
+            )
+            .unwrap();
+        };
+        write_urls("[https://example.com/source.zip, https://mirror.example.com/source.zip]");
+        crate::run(Ecosystem::Conan, &recipe, &out, None, None, false).unwrap();
+        let draft = fs::read_to_string(out.join("index-draft.toml")).unwrap();
+        assert!(draft.contains("https://example.com/source.zip"));
+        assert!(!draft.contains("mirror.example.com"));
+        assert!(
+            fs::read_to_string(out.join("MIGRATION.md"))
+                .unwrap()
+                .contains("https://mirror.example.com/source.zip")
+        );
+        write_urls("[]");
+        let error = crate::run(Ecosystem::Conan, &recipe, &out, None, None, false).unwrap_err();
+        assert!(error.to_string().contains("empty Conan source URL list"));
+    }
 
     #[test]
     fn unsupported_conan_archive_is_rejected_before_fetch() {
