@@ -201,7 +201,7 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
             if python {
                 Some((index, python_line(line, &mut triple)?))
             } else {
-                Some((index, line))
+                Some((index, line.split_once('#').map_or(line, |(head, _)| head)))
             }
         })
         .peekable();
@@ -392,6 +392,20 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn txt_accepts_inline_comments() {
+        let mut import = Import {
+            ecosystem: crate::Ecosystem::Conan,
+            registry: "conan".into(),
+            mappings: Default::default(),
+            warnings: Vec::new(),
+        };
+        let text = "[requires] # main\nfmt/1.0 # pinned\n[options] # settings\nfmt/*:header_only=True # note";
+        assert_eq!(dependencies(&mut import, text, false).len(), 1);
+        assert_eq!(import.warnings.len(), 1);
+        assert!(!import.warnings[0].contains("# note"));
+    }
 
     #[test]
     fn one_component_tilde_allows_new_minor_versions() {
