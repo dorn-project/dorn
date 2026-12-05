@@ -1,6 +1,6 @@
 # Registry maintainer tool
 
-`dorn-index` works on a local [Dorn Git registry v2](https://github.com/dorn-project/registry/blob/main/SPEC.md)
+`dorn-index` works on a local [Dorn Git registry v1](https://github.com/dorn-project/registry/blob/main/SPEC.md)
 checkout without a registry server. Build the binary with
 `cargo build --locked -p dorn-index`.
 

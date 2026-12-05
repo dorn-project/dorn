@@ -71,7 +71,7 @@ pub struct RawDependency {
 }
 
 /// A recipe or release that failed static conversion, completeness, archive verification,
-/// or `dorn-index` validation. Never published into `index/v2/packages/`.
+/// or `dorn-index` validation. Never published into `git-index/v1/packages/`.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 pub struct QuarantineEntry {
     pub ecosystem: Ecosystem,

@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ArtifactFile, ArtifactManifest, BinaryCache, BuildKey, BuildKeyInput, Error};
 
-const SCHEMA: u32 = 3;
+const SCHEMA: u32 = 1;
+const INDEX_DIR: &str = "index-v1";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,49 +36,45 @@ impl LocalBinaryCache<'_> {
         struct References {
             files: Vec<ArtifactFile>,
         }
-        for index in ["index", "index-v2", "index-v3"] {
-            let shards = match fs::read_dir(self.root.join(index)) {
-                Ok(shards) => shards,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error.into()),
+        let shards = match fs::read_dir(self.root.join(INDEX_DIR)) {
+            Ok(shards) => shards,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        for shard in shards {
+            let shard = shard?;
+            let name = shard.file_name();
+            let Some(prefix) = name.to_str().filter(|name| name.len() == 2) else {
+                continue;
             };
-            for shard in shards {
-                let shard = shard?;
-                let name = shard.file_name();
-                let Some(prefix) = name.to_str().filter(|name| name.len() == 2) else {
+            if !shard.file_type()?.is_dir() {
+                continue;
+            }
+            for entry in fs::read_dir(shard.path())? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let Some(suffix) = name.to_str().filter(|name| name.len() == 62) else {
                     continue;
                 };
-                if !shard.file_type()?.is_dir() {
+                if format!("blake3:{prefix}{suffix}")
+                    .parse::<Digest>()
+                    .is_err()
+                    || !entry.file_type()?.is_file()
+                {
                     continue;
                 }
-                for entry in fs::read_dir(shard.path())? {
-                    let entry = entry?;
-                    let name = entry.file_name();
-                    let Some(suffix) = name.to_str().filter(|name| name.len() == 62) else {
-                        continue;
-                    };
-                    if format!("blake3:{prefix}{suffix}")
-                        .parse::<Digest>()
-                        .is_err()
-                        || !entry.file_type()?.is_file()
-                    {
+                let digest = fs::read_to_string(entry.path())?.trim().parse()?;
+                marked.insert(digest);
+                let bytes = match self.cas.read(&digest) {
+                    Ok(bytes) => bytes,
+                    Err(dorn_cas::Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
                         continue;
                     }
-                    let digest = fs::read_to_string(entry.path())?.trim().parse()?;
-                    marked.insert(digest);
-                    let bytes = match self.cas.read(&digest) {
-                        Ok(bytes) => bytes,
-                        Err(dorn_cas::Error::Io(error))
-                            if error.kind() == io::ErrorKind::NotFound =>
-                        {
-                            continue;
-                        }
-                        Err(error) => return Err(error.into()),
-                    };
-                    let references: References =
-                        toml::from_str(std::str::from_utf8(&bytes).map_err(io::Error::other)?)?;
-                    marked.extend(references.files.into_iter().map(|file| file.digest));
-                }
+                    Err(error) => return Err(error.into()),
+                };
+                let references: References =
+                    toml::from_str(std::str::from_utf8(&bytes).map_err(io::Error::other)?)?;
+                marked.extend(references.files.into_iter().map(|file| file.digest));
             }
         }
         Ok(())
@@ -86,7 +83,7 @@ impl LocalBinaryCache<'_> {
     pub(super) fn index_path(&self, key: &BuildKey) -> PathBuf {
         let hex = key.0.hex();
         let (shard, name) = hex.split_at(2);
-        self.root.join("index-v3").join(shard).join(name)
+        self.root.join(INDEX_DIR).join(shard).join(name)
     }
 
     fn candidates(&self, input: &BuildKeyInput) -> PathBuf {

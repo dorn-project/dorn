@@ -20,7 +20,7 @@ fn published_releases_only_allow_yanks_and_additions() {
     let candidate = tempfile::tempdir().unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/canonical");
     let mut shard = PackageIndex::parse(
-        &fs::read(fixture.join("index/v2/packages/demo/wrapper.json")).unwrap(),
+        &fs::read(fixture.join("git-index/v1/packages/demo/wrapper.json")).unwrap(),
     )
     .unwrap();
     let mut second = shard.versions[0].clone();
@@ -97,7 +97,7 @@ fn published_releases_only_allow_yanks_and_additions() {
         ok(cli(candidate.path(), &build("2")));
         ok(cli(candidate.path(), &["sign", "--key", "test.seed"]));
         bad(cli(candidate.path(), &verify), error);
-        fs::remove_dir_all(candidate.path().join("index")).unwrap();
+        fs::remove_dir_all(candidate.path().join(dorn_index::INDEX_PATH)).unwrap();
         shard = baseline.clone();
     }
     shard.versions[0].yanked = true;
@@ -232,7 +232,7 @@ fn fixture_build_sign_verify_and_tamper_detection() {
     fs::write(shard, b"tampered\n").unwrap();
     bad(cli(root, &verify), "stale or tampered generated file");
     ok(cli(root, &build));
-    let extra = root.join("index/v2/extra.json");
+    let extra = root.join("git-index/v1/extra.json");
     fs::write(&extra, b"{}\n").unwrap();
     bad(cli(root, &verify), "extra generated file");
     fs::remove_file(extra).unwrap();

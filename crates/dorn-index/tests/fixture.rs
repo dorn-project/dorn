@@ -7,8 +7,8 @@ use dorn_index::{
 };
 use sha2::{Digest as _, Sha256, Sha512};
 
-const MANIFEST: &[u8] = include_bytes!("fixtures/canonical/index/v2/manifest.json");
-const SIGNATURES: &[u8] = include_bytes!("fixtures/canonical/index/v2/manifest.sig.json");
+const MANIFEST: &[u8] = include_bytes!("fixtures/canonical/git-index/v1/manifest.json");
+const SIGNATURES: &[u8] = include_bytes!("fixtures/canonical/git-index/v1/manifest.sig.json");
 const ARCHIVE: &[u8] = include_bytes!("fixtures/sources/example.tar");
 
 fn pin() -> String {
@@ -34,7 +34,7 @@ fn canonical_fixture_authenticates_every_blob() {
     );
     assert_eq!(
         manifest.digest().unwrap().to_string(),
-        "blake3:8456f38205f79f125d04a4938bcf7d92947f8d776d1f15ee07500243d9a9292c"
+        "blake3:6ebc886dd948b0fda04f7675b03e6bec6fc6e11a13cfff260ad39dc3416b3e53"
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/canonical");
     assert_eq!(fs::read(root.join(MANIFEST_PATH)).unwrap(), MANIFEST);
@@ -83,15 +83,15 @@ fn rejects_noncanonical_and_mismatched_metadata() {
         Err(Error::NonCanonical)
     ));
     let repeated =
-        String::from_utf8_lossy(MANIFEST).replacen("\"schema\":2", "\"schema\":2,\"schema\":2", 1);
+        String::from_utf8_lossy(MANIFEST).replacen("\"schema\":1", "\"schema\":1,\"schema\":1", 1);
     assert!(Manifest::parse(repeated.as_bytes()).is_err());
-    let future = String::from_utf8_lossy(MANIFEST).replacen("\"schema\":2", "\"schema\":3", 1);
+    let future = String::from_utf8_lossy(MANIFEST).replacen("\"schema\":1", "\"schema\":99", 1);
     assert!(matches!(
         Manifest::parse(future.as_bytes()),
-        Err(Error::UnsupportedVersion(3))
+        Err(Error::UnsupportedVersion(99))
     ));
     let name: PackageName = "demo/wrapper".parse().unwrap();
-    let bytes = include_bytes!("fixtures/canonical/index/v2/packages/demo/wrapper.json");
+    let bytes = include_bytes!("fixtures/canonical/git-index/v1/packages/demo/wrapper.json");
     let mut shard = PackageIndex::parse(bytes).unwrap();
     assert!(matches!(
         manifest.verify_package(&name, b"unexpected"),

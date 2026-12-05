@@ -427,7 +427,12 @@ lib = {{ version = "1", features = ["{feature}"], registry = "fixture" }}
     let lock_path = path.join("dorn.lock");
     fs::write(&lock_path, "version = 2\n").unwrap();
     run("lock").arg("--locked").assert().failure();
+    run("lock")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unsupported lockfile version 2"));
     assert_eq!(fs::read_to_string(&lock_path).unwrap(), "version = 2\n");
+    fs::remove_file(&lock_path).unwrap();
     run("lock").assert().success();
     let lock = dorn_lockfile::Lockfile::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
     assert_eq!(
@@ -513,10 +518,13 @@ fn cache_gc_keeps_roots_artifacts_and_fresh_objects() {
         format!("digests = ['{archive}']\n"),
     )
     .unwrap();
-    let index = root.join("binary-cache/index-v3/ab");
+    let index = root.join("binary-cache/index-v1/ab");
     fs::create_dir_all(&index).unwrap();
-    let artifact = old(format!("schema = 3\nnon_hermetic = false\n[[files]]\npath = 'lib/demo.a'\ndigest = '{file}'\nexecutable = false\nneeds_relocation = false\n").as_bytes());
+    let artifact = old(format!("schema = 1\nnon_hermetic = false\n[[files]]\npath = 'lib/demo.a'\ndigest = '{file}'\nexecutable = false\nneeds_relocation = false\n").as_bytes());
     fs::write(index.join("a".repeat(62)), artifact.to_string()).unwrap();
+    let legacy = root.join("binary-cache/index/ab");
+    fs::create_dir_all(&legacy).unwrap();
+    fs::write(legacy.join("a".repeat(62)), garbage.to_string()).unwrap();
     run(&["gc", "--dry-run"])
         .assert()
         .success()

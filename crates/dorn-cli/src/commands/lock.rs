@@ -53,10 +53,7 @@ pub(crate) fn run(
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(io_error("read", error)),
     };
-    let old_lock = match previous.as_deref().map(Lockfile::from_str).transpose() {
-        Err(dorn_lockfile::Error::UnsupportedVersion(2)) => None,
-        result => result?,
-    };
+    let old_lock = previous.as_deref().map(Lockfile::from_str).transpose()?;
     let profile = std::env::var_os("DORN_BENCH_PROFILE").is_some();
     let started = Instant::now();
     let Project {
@@ -1004,7 +1001,7 @@ mod tests {
         let checksum = Digest::of(b"archive");
         let project = |release| {
             Lockfile::from_str(&format!(
-                "version = 3\ntargets = ['{first}', '{second}']\n\
+                "version = 1\ntargets = ['{first}', '{second}']\n\
                  [[roots]]\nsource = '{root}'\ntargets = ['{first}', '{second}']\n\
                  [[package]]\nname = 'consumer'\nversion = '1.0.0'\nsource = '{root}'\n\
                  [[package.dependency]]\nname = 'a'\nversion = '{release}.0.0'\nsource = '{registry}'\ncfg = 'cfg(target_arch = \"x86_64\")'\n\

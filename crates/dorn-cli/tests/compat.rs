@@ -134,7 +134,7 @@ fn fixture_archive(release: &Release, upstream: &[u8]) -> Vec<u8> {
         Some((
             "recipe.toml",
             format!(
-                "recipe = 2\n[package]\nname = {:?}\nversion = {:?}\n[source]\nurl = {:?}\nchecksum = \"{}\"\n{}",
+                "recipe = 1\n[package]\nname = {:?}\nversion = {:?}\n[source]\nurl = {:?}\nchecksum = \"{}\"\n{}",
                 release.name,
                 release.version,
                 release.url,

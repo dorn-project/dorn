@@ -81,7 +81,7 @@ the implementation.
 Update [ARCHITECTURE.md](ARCHITECTURE.md) for public `dorn-core` type changes and
 encoding changes. Changing an encoding requires bumping its version and updating
 compatibility tests and examples. Current versions: ABI `abi-v1`, build key
-`buildkey-v3`, lockfile v3, recipe v2, artifact manifest v3, registry index v1.
+`dorn-buildkey-v1`, lockfile v1, recipe v1, artifact manifest v1, registry index v1.
 
 ## Engineering rules
 

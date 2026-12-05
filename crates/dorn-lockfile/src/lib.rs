@@ -8,7 +8,7 @@ use std::{
 use dorn_core::{Digest, PackageName, SourceId, Target, Version, cfg::CfgExpr};
 use serde::{Deserialize, Serialize};
 
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -458,8 +458,8 @@ mod tests {
         let graph = empty.graph_for(&empty.targets[0]).unwrap();
         assert!(graph.packages.is_empty() && graph.edges.is_empty());
         assert!(matches!(
-            Lockfile::from_str("version = 1"),
-            Err(Error::UnsupportedVersion(1))
+            Lockfile::from_str("version = 2"),
+            Err(Error::UnsupportedVersion(2))
         ));
         assert!(Lockfile::from_str("").is_err());
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate synthetic v2 metadata and measure local builds and Git transfer."""
+"""Generate synthetic Git registry v1 metadata and measure local builds and Git transfer."""
 
 import argparse
 import gzip
@@ -40,7 +40,7 @@ def populate(root, count):
     for i in range(count):
         path = source(root, i)
         path.parent.mkdir(parents=True)
-        doc = {"schema": 2, "name": name(i), "versions": []}
+        doc = {"schema": 1, "name": name(i), "versions": []}
         for patch in range(3):
             version = f"1.0.{patch}"
             key = f"{name(i)}@{version}".encode()
@@ -84,7 +84,7 @@ def measure(binary, root, title, *args):
 
 
 def commit(root, message):
-    git(root, "add", "index/v2", "packages")
+    git(root, "add", "git-index/v1", "packages")
     git(root, "-c", "user.name=Dorn bench", "-c", "user.email=bench@example.test",
         "commit", "-qm", message)
     return git(root, "rev-parse", "HEAD", stdout=subprocess.PIPE, text=True).stdout.strip()
@@ -95,7 +95,7 @@ def update_pack(root, old, new):
         root, "pack-objects", "--revs", "--stdout", "--delta-base-offset", "--thin",
         input=f"{new}\n^{old}\n".encode(), stdout=subprocess.PIPE,
     ).stdout
-    manifest_oid = git(root, "rev-parse", f"{new}:index/v2/manifest.json",
+    manifest_oid = git(root, "rev-parse", f"{new}:git-index/v1/manifest.json",
                        stdout=subprocess.PIPE, text=True).stdout.strip()
     # Resolve thin bases in an isolated object directory so measuring a pack
     # does not change the packs used by the next simulated fetch.
@@ -133,9 +133,9 @@ def benchmark(binary, work, count):
         old = publish(1, "initial")
         measure(binary, root, "initial verify", "verify", "--registry", REGISTRY,
                 "--trusted-key", pin, "--now", ISSUED)
-        manifest = (root / "index/v2/manifest.json").read_bytes()
+        manifest = (root / "git-index/v1/manifest.json").read_bytes()
         zstd = run("zstd", "-q", "-3", "-c", cwd=root, input=manifest, stdout=subprocess.PIPE).stdout
-        manifest_oid = git(root, "rev-parse", "HEAD:index/v2/manifest.json", stdout=subprocess.PIPE).stdout
+        manifest_oid = git(root, "rev-parse", "HEAD:git-index/v1/manifest.json", stdout=subprocess.PIPE).stdout
         manifest_pack = git(root, "pack-objects", "--stdout", input=manifest_oid, stdout=subprocess.PIPE).stdout
         print(f"manifest: {len(manifest)} B raw, {len(gzip.compress(manifest, mtime=0))} B gzip-9,"
               f" {len(zstd)} B zstd-3, {len(manifest_pack)} B standalone Git pack", flush=True)

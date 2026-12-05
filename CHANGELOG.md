@@ -49,15 +49,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 Initial feature set established across Phases 0–3:
 
 - Declarative `dorn.toml` manifests, workspaces, and deterministic universal
-  lockfiles (`version = 3`) with automatic adaptive resolution.
+  lockfiles (`version = 1`) with automatic adaptive resolution.
 - Content-addressed storage (BLAKE3), ABI fingerprints (`abi-v1`),
-  dependency-aware build keys (`buildkey-v3`), and local/remote signed binary
+  dependency-aware build keys (`dorn-buildkey-v1`), and local/remote signed binary
   caches (`dorn cache gc|verify|push`).
 - Local and sparse HTTPS Dorn registries (`index = 1`) with manifest-pinned
   Ed25519 signatures, local publishing (`dorn publish`), and static Conan/vcpkg
   migration (`dorn migrate`).
 - Build backends for CMake, Meson, Unix Autotools, Windows MSBuild, and
-  declarative Dorn recipes (`recipe = 2`) with fail-closed sandboxing on Linux
+  declarative Dorn recipes (`recipe = 1`) with fail-closed sandboxing on Linux
   and macOS.
 - Prefix installation with relocation (ELF/Mach-O/DLL), receipts,
   `dorn install --verify`, `dorn uninstall`, CycloneDX 1.5 SBOM export

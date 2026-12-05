@@ -75,7 +75,7 @@ pub(crate) fn convert(
     if port.backend.is_none() {
         import.warn("TODO: describe native library/executable sources, compile settings and install rules in recipe.toml");
         let recipe = table([
-            ("recipe", Value::Integer(2)),
+            ("recipe", Value::Integer(1)),
             (
                 "package",
                 Value::Table(table([

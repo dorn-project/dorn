@@ -9,11 +9,11 @@ Dorn protects the following assets on developer and CI machines:
 
 - **Content-Addressed Store (CAS):** immutable source archives and build
   artifacts stored under `<cache-dir>/cas/objects/`.
-- **Binary Cache Index:** mappings from `buildkey-v3` keys to artifact
-  manifests under `<cache-dir>/binary-cache/index-v3/`.
+- **Binary Cache Index:** mappings from `dorn-buildkey-v1` keys to artifact
+  manifests under `<cache-dir>/binary-cache/index-v1/`.
 - **Install Prefixes:** materialized headers, libraries, and binaries plus
   per-package receipts under `<prefix>/.dorn/receipts/`.
-- **Project Inputs:** `dorn.toml` manifests and deterministic `dorn.lock` v3
+- **Project Inputs:** `dorn.toml` manifests and deterministic `dorn.lock` v1
   lockfiles.
 
 ## 2. Trust Boundaries
@@ -34,7 +34,7 @@ Dorn protects the following assets on developer and CI machines:
   `dorn.lock` before any bytes are published to CAS or extracted.
 - **Compromised remote cache server:** Rejected unless signed by a
   manifest-pinned Ed25519 key binding the artifact manifest digest to the exact
-  `buildkey-v3` path.
+  `dorn-buildkey-v1` path.
 - **Malicious archive extraction (Zip Slip / symlink escape):** Rejected by
   `dorn-build::staging` in a sibling temporary directory before atomic rename.
 - **CAS corruption or partial writes:** Objects are written to temporary files

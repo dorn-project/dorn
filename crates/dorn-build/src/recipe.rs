@@ -1100,7 +1100,7 @@ mod tests {
             fs::write(
                 dir.join("recipe.toml"),
                 format!(
-                    r#"recipe = 2
+                    r#"recipe = 1
 [package]
 name = "test"
 version = "1.0.0"
@@ -1237,7 +1237,7 @@ link = ["answer"]
             }
             fs::create_dir(&ctx.source_dir).unwrap();
             let recipe_text = r#"
-recipe = 2
+recipe = 1
 [package]
 name = "test"
 version = "1.0.0"

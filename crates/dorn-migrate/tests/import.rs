@@ -200,7 +200,7 @@ fn translates_meson_distfiles_and_writes_skeleton_for_unknown_backends() {
         .unwrap()
         .parse::<toml::Table>()
         .unwrap();
-    assert_eq!(skeleton["recipe"].as_integer(), Some(2));
+    assert_eq!(skeleton["recipe"].as_integer(), Some(1));
     assert_eq!(skeleton["package"]["name"].as_str(), Some("madler/zlib"));
     assert!(skeleton["source"].get("checksum").is_none());
 

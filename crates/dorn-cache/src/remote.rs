@@ -296,7 +296,7 @@ mod tests {
         let blob = b"artifact";
         let blob_digest = Digest::of(blob);
         let manifest = format!(
-            "schema = 3\nnon_hermetic = false\n[[files]]\npath = 'lib/data'\ndigest = '{blob_digest}'\nexecutable = false\nneeds_relocation = false\n"
+            "schema = 1\nnon_hermetic = false\n[[files]]\npath = 'lib/data'\ndigest = '{blob_digest}'\nexecutable = false\nneeds_relocation = false\n"
         );
         let digest = Digest::of(manifest.as_bytes());
         let index = format!("{digest}\n");

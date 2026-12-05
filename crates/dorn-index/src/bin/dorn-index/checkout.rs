@@ -7,8 +7,8 @@ use std::{
 
 use dorn_core::{Digest, PackageName};
 use dorn_index::{
-    MANIFEST_PATH, Manifest, PackageIndex, SIGNATURES_PATH, package_index_path, release_dir,
-    verify_blob,
+    INDEX_PATH, MANIFEST_PATH, Manifest, PackageIndex, SIGNATURES_PATH, package_index_path,
+    release_dir, verify_blob,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -163,11 +163,12 @@ impl Checkout {
                 .into());
             }
         }
-        let index = root.join("index");
-        if metadata(&index)?.is_some_and(|meta| !meta.is_dir()) {
-            return Err(format!("{}: expected a real directory", index.display()).into());
+        let index = root.join(INDEX_PATH);
+        let index_parent = parent(&index);
+        if metadata(index_parent)?.is_some_and(|meta| !meta.is_dir()) {
+            return Err(format!("{}: expected a real directory", index_parent.display()).into());
         }
-        let generated = files(&index.join("v2"))?;
+        let generated = files(&index)?;
         Ok(Self {
             root,
             shards,

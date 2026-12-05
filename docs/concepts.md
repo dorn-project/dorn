@@ -6,7 +6,7 @@ and **prefix installation** into distinct, verifiable steps.
 ## 1. Universal lock, target projection
 
 `dorn lock` resolves a `dorn.toml` manifest (or workspace) into a single
-`dorn.lock` (format v3) covering every declared target in `targets = [...]`.
+`dorn.lock` (format v1) covering every declared target in `targets = [...]`.
 When you run `dorn fetch`, `dorn build`, `dorn install`, or `dorn sbom`, Dorn
 projects the universal lock onto one target triple (the host by default, or
 `--target <triple>`).
@@ -32,7 +32,7 @@ For a given target, Dorn probes available compilers (`dorn toolchain list`) and
 derives an explicit ABI fingerprint (`abi-v1`) covering OS, architecture,
 compiler family, standard library, and minimum OS/deployment version.
 
-Each package's build key (`buildkey-v3`) hashes its resolved identity, source
+Each package's build key (`dorn-buildkey-v1`) hashes its resolved identity, source
 digest, build backend and options, target ABI, and the build keys of its
 dependencies. If a compatible artifact already exists in the local binary cache
 (or a configured, trusted remote binary cache), Dorn reuses it without
@@ -43,7 +43,7 @@ rebuilding.
 Dorn orchestrates existing build systems rather than replacing them:
 
 - **CMake**, **Meson**, **Unix Autotools**, and **Windows MSBuild**
-- **Dorn recipes (`recipe = 2`)** for declarative static/shared library and
+- **Dorn recipes (`recipe = 1`)** for declarative static/shared library and
   executable builds without an external build system. Recipe `argv` steps run
   under a sandbox where supported and fail closed unless `--allow-unsandboxed`
   is explicitly passed.

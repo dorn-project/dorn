@@ -208,7 +208,7 @@ impl TryFrom<RecipeData> for Recipe {
     type Error = Error;
 
     fn try_from(data: RecipeData) -> Result<Self, Error> {
-        if data.recipe != 2 {
+        if data.recipe != 1 {
             return Err(Error::Invalid(format!(
                 "unsupported recipe version {}",
                 data.recipe
@@ -355,7 +355,7 @@ mod tests {
     use super::*;
 
     const ZLIB: &str = r#"
-recipe = 2
+recipe = 1
 [package]
 name = "madler/zlib"
 version = "1.3.1"
@@ -431,7 +431,7 @@ link = ["win-system-lib"]
     #[test]
     fn rejects_invalid_paths_names_conditions_and_fields() {
         for bad in [
-            ZLIB.replace("recipe = 2", "recipe = 1"),
+            ZLIB.replace("recipe = 1", "recipe = 99"),
             ZLIB.replace("patches/fix.patch", "../fix.patch"),
             ZLIB.replace("include/zlib.h", "C:/include/zlib.h"),
             ZLIB.replace("src/**/*.c", "/src/foo.c"),
