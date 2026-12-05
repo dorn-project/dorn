@@ -50,6 +50,11 @@ def incremental(exe, fixtures, output):
         costs = json.loads((original / "costs.json").read_text())
         source = output / f"{family}-previous"
         initial = rust_trial(exe, original, source, model, costs, "hybrid", BUDGET)
+        if initial["status"] == "fallback":
+            initial.update(family=family, percent=0, changed=0, repeat=1, mode="seed")
+            rows.append(initial)
+            print(json.dumps(initial), flush=True)
+            continue
         if initial["status"] != "feasible":
             raise ValueError(f"no initial hybrid lock for {family}: {initial}")
         lines = (source / "events").read_text().splitlines(keepends=True)

@@ -1,5 +1,5 @@
-import os
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tomllib
@@ -10,6 +10,28 @@ import solver_bounds
 
 
 class SolverBoundsTest(unittest.TestCase):
+    def test_incremental_persists_fallback_seed_and_continues(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            fixtures = base / "fixtures"
+            for family in ("hubs", "modular"):
+                work = fixtures / f"{family}-4000"
+                solver_bounds.universe.boba(work, dict(roots={}, packages={}), "x86_64-linux-gnu")
+                for filename in ("universe.json", "costs.json"):
+                    (work / filename).write_text("{}")
+            output = base / "output"
+            argv = ["solver_bounds", "joint_bench", str(fixtures), str(output), "--stage", "incremental"]
+            fallback = {"status": "fallback", "objective": [42, 1, 0]}
+            with patch("sys.argv", argv), patch("sys.platform", "linux"), \
+                    patch.object(solver_bounds, "FAMILIES", ("hubs", "modular")), \
+                    patch.object(solver_bounds, "rust_trial", side_effect=lambda *args: fallback.copy()) as trial, \
+                    patch("builtins.print"):
+                solver_bounds.main()
+            self.assertEqual(trial.call_count, 2)
+            rows = json.loads((output / "incremental.json").read_text())
+            self.assertEqual([(row["family"], row["mode"], row["status"]) for row in rows],
+                             [("hubs", "seed", "fallback"), ("modular", "seed", "fallback")])
+
     def test_neighborhood_workers_receive_absolute_fixture_paths(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp)
