@@ -446,6 +446,7 @@ fn is_archive(url: &str) -> bool {
 }
 
 fn commands(text: &str) -> Vec<(String, Vec<String>)> {
+    let text = text.replace("\r\n", "\n");
     let mut commands = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
@@ -490,6 +491,17 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_portfile_commands_with_either_line_ending() {
+        let text = "vcpkg_from_github(\n    REPO madler/zlib\n)";
+        let expected = vec![(
+            "vcpkg_from_github".into(),
+            vec!["REPO".into(), "madler/zlib".into()],
+        )];
+        assert_eq!(commands(text), expected);
+        assert_eq!(commands(&text.replace('\n', "\r\n")), expected);
+    }
 
     #[test]
     fn archive_pin_is_checked_before_returning_blake3() {
