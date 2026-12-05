@@ -170,10 +170,34 @@ fn exact_solves_dense_conflicts_without_a_false_infeasible() {
     let mut req = request(roots);
     req.roots[0].targets.truncate(1);
     let abi = exact_abi(&req.roots[0].targets[0]);
+    let mut compatible = abi.clone();
+    compatible.cxx_standard = Some("17".into());
+    let costs: Vec<Vec<_>> = include_str!("testdata/conflicts-costs.txt")
+        .lines()
+        .map(|row| row.split_whitespace().collect())
+        .collect();
     let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
     let lock = ExactSolver {
-        abis: &[abi],
-        variants: &|_, _| vec![from_source(0)],
+        abis: std::slice::from_ref(&abi),
+        variants: &|_, id| {
+            let idx: usize = id
+                .name
+                .leaf()
+                .strip_prefix("bench-lib")
+                .unwrap()
+                .parse()
+                .unwrap();
+            let score = costs[idx][id.version.major as usize - 1];
+            vec![if score == "r" {
+                BuildVariant {
+                    options: BTreeMap::from([("boba.language".into(), "c".into())]),
+                    compile_cost: 1,
+                    cached_abis: vec![compatible.clone()],
+                }
+            } else {
+                from_source(score.parse().unwrap())
+            }]
+        },
     }
     .solve(&req, &registries)
     .unwrap();
@@ -339,7 +363,6 @@ fn exact_handles_empty_conflicting_and_unsupported_requests() {
                 cached_abis: vec![abis[0].clone()],
                 ..from_source(0)
             }],
-            ..solver
         }
         .solve(&req, &registries),
         Err(Error::Request("exact solver requires an ABI per target"))
