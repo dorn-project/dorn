@@ -26,6 +26,7 @@ struct Release {
     url: String,
     checksum: String,
     sha512: bool,
+    filename: Option<String>,
 }
 
 pub(crate) fn convert(
@@ -73,12 +74,14 @@ pub(crate) fn convert(
     }
     for release in port.versions {
         let url = https(&release.url)?;
-        let ext = archive_extension(&url).ok_or_else(|| {
-            Error::Invalid(format!(
-                "{}: unsupported source archive format (expected .zip, .tar.gz, or .tgz)",
-                release.version
-            ))
-        })?;
+        let ext = archive_extension(release.filename.as_deref().unwrap_or(url.path())).ok_or_else(
+            || {
+                Error::Invalid(format!(
+                    "{}: unsupported source archive format (expected .zip, .tar.gz, or .tgz)",
+                    release.version
+                ))
+            },
+        )?;
         import.warn(format!(
             "Review {} source: {}",
             release.version,
@@ -290,6 +293,7 @@ fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                 url,
                 checksum: source.sha256,
                 sha512: false,
+                filename: None,
             });
         }
     }
@@ -405,6 +409,11 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                             url,
                             checksum: checksum.into(),
                             sha512: true,
+                            filename: if command == "vcpkg_download_distfile" {
+                                get("FILENAME").map(substitute)
+                            } else {
+                                None
+                            },
                         })
                 {
                     let slot = if command == "vcpkg_from_github" {
@@ -498,10 +507,9 @@ fn hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn archive_extension(url: &Url) -> Option<&'static str> {
+fn archive_extension(path: &str) -> Option<&'static str> {
     ["zip", "tar.gz", "tgz"].into_iter().find(|ext| {
-        url.path()
-            .strip_suffix(ext)
+        path.strip_suffix(ext)
             .is_some_and(|stem| stem.ends_with('.'))
     })
 }
@@ -722,7 +730,7 @@ mod tests {
                 .contains("unsupported source archive format")
         );
         assert_eq!(
-            archive_extension(&https("https://example.com/z.tgz?token=x").unwrap()),
+            archive_extension(https("https://example.com/z.tgz?token=x").unwrap().path()),
             Some("tgz")
         );
     }
@@ -766,6 +774,7 @@ mod tests {
                 url: String::new(),
                 checksum,
                 sha512,
+                filename: None,
             };
             let mut archive = tempfile::tempfile().unwrap();
             assert_eq!(
