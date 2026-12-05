@@ -479,6 +479,39 @@ macro_rules! consumer {
     };
 }
 
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+package!(
+    LZ4_MSBUILD,
+    "lz4/lz4",
+    "1.10.0",
+    "https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0",
+    "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b",
+    "msbuild",
+    r#""msbuild.project" = "build/VS2022/liblz4/liblz4.vcxproj", "msbuild.artifact.lib/liblz4_static.lib" = "liblz4_static.lib", "msbuild.header.include/lz4.h" = "lib/lz4.h""#,
+    "",
+    &[]
+);
+consumer!(
+    #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+    lz4_msbuild,
+    LZ4_MSBUILD,
+    "C",
+    r#"
+archive(lz4 liblz4_static)
+target_link_libraries(consumer PRIVATE ${lz4})
+"#,
+    r#"
+#include <lz4.h>
+#include <string.h>
+int main(void) {
+    char encoded[LZ4_COMPRESSBOUND(4)], decoded[4];
+    int size = LZ4_compress_default("dorn", encoded, 4, sizeof encoded);
+    return size <= 0 || LZ4_decompress_safe(encoded, decoded, size, sizeof decoded) != 4
+        || memcmp(decoded, "dorn", 4) != 0;
+}
+"#
+);
+
 package!(
     ZLIB,
     "madler/zlib",
@@ -1147,7 +1180,12 @@ package!(
     "https://github.com/protocolbuffers/protobuf/releases/download/v28.3/protobuf-28.3.tar.gz",
     "7c3ebd7aaedd86fa5dc479a0fda803f602caaf78d8aff7ce83b89e1b8ae7442a",
     "cmake",
-    r#""cmake.protobuf_BUILD_TESTS" = "OFF", "cmake.protobuf_BUILD_PROTOC_BINARIES" = "OFF", "cmake.protobuf_BUILD_LIBPROTOC" = "OFF", "cmake.protobuf_ABSL_PROVIDER" = "package", "cmake.protobuf_WITH_ZLIB" = "OFF", "cmake.CMAKE_CXX_STANDARD" = "17""#,
+    // Protobuf defaults to /MT, but the external Abseil and consumer use /MD.
+    if cfg!(windows) {
+        r#""cmake.protobuf_BUILD_TESTS" = "OFF", "cmake.protobuf_BUILD_PROTOC_BINARIES" = "OFF", "cmake.protobuf_BUILD_LIBPROTOC" = "OFF", "cmake.protobuf_ABSL_PROVIDER" = "package", "cmake.protobuf_WITH_ZLIB" = "OFF", "cmake.CMAKE_CXX_STANDARD" = "17", "cmake.protobuf_MSVC_STATIC_RUNTIME" = "OFF""#
+    } else {
+        r#""cmake.protobuf_BUILD_TESTS" = "OFF", "cmake.protobuf_BUILD_PROTOC_BINARIES" = "OFF", "cmake.protobuf_BUILD_LIBPROTOC" = "OFF", "cmake.protobuf_ABSL_PROVIDER" = "package", "cmake.protobuf_WITH_ZLIB" = "OFF", "cmake.CMAKE_CXX_STANDARD" = "17""#
+    },
     "",
     &[&ABSEIL]
 );
@@ -1332,7 +1370,8 @@ package!(
     "https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4",
     "c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01",
     "cmake",
-    r#""cmake.GLFW_BUILD_WIN32" = "OFF", "cmake.GLFW_BUILD_COCOA" = "OFF", "cmake.GLFW_BUILD_X11" = "OFF", "cmake.GLFW_BUILD_WAYLAND" = "OFF", "cmake.GLFW_BUILD_DOCS" = "OFF", "cmake.GLFW_BUILD_EXAMPLES" = "OFF", "cmake.GLFW_BUILD_TESTS" = "OFF""#,
+    // The Win32 backend avoids a zero-length platform table in MSVC; the consumer still selects Null.
+    r#""cmake.GLFW_BUILD_COCOA" = "OFF", "cmake.GLFW_BUILD_X11" = "OFF", "cmake.GLFW_BUILD_WAYLAND" = "OFF", "cmake.GLFW_BUILD_DOCS" = "OFF", "cmake.GLFW_BUILD_EXAMPLES" = "OFF", "cmake.GLFW_BUILD_TESTS" = "OFF""#,
     "",
     &[]
 );
