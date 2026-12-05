@@ -15,8 +15,8 @@ use boba_lockfile::{LockedDependency, Lockfile};
 use boba_planner::GreedyPlanner;
 use boba_registry::MemoryRegistry;
 use boba_resolver::{
-    BuildVariant, ExactSolver, MissRelaxation, ModelFeatures, Registries, ResolveRequest,
-    ResolveRoot, ResolvoSolver, SelectedVariant, VersionPolicy,
+    BuildVariant, ExactSolver, MissRelaxation, ModelFeatures, PreparedExact, Registries,
+    ResolveRequest, ResolveRoot, ResolvoSolver, SelectedVariant, VersionPolicy,
 };
 
 pub struct Budget {
@@ -178,10 +178,86 @@ pub fn hybrid(
 pub fn search(
     root: &ResolveRoot,
     registries: &Registries,
+    lock: Lockfile,
+    variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
+    abi: Option<&AbiProfile>,
+    budget: Budget,
+) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
+    search_unfrozen(
+        root,
+        registries,
+        lock,
+        variants_for,
+        abi,
+        budget,
+        &BTreeSet::new(),
+    )
+}
+
+pub fn auto_hybrid(
+    request: &ResolveRequest,
+    registries: &Registries,
+    variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
+    abi: Option<&AbiProfile>,
+    budget: Budget,
+    seed: Lockfile,
+    prepared: PreparedExact<'_>,
+) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
+    let [root] = request.roots.as_slice() else {
+        return Err("hybrid requires one root".into());
+    };
+    let mut remaining = budget.seconds as f64 * 0.25;
+    let exact = ExactSolver {
+        abis: abi.map_or(&[], std::slice::from_ref),
+        variants: &|_, id| variants_for(id),
+    };
+    let started = Instant::now();
+    let subset = exact.solve_prepared_subset(prepared, &seed, |releases, edges| {
+        let estimate = 1e-4
+            + 8e-6 * releases as f64
+            + 7e-6 * edges as f64
+            + 0.23 * (releases as f64 / 2000.0).powf(1.5);
+        if estimate > remaining {
+            return false;
+        }
+        remaining -= estimate;
+        true
+    })?;
+    if let Some(subset) = subset {
+        if std::env::var_os("BOBA_BENCH_PROFILE").is_some() {
+            eprintln!(
+                "partial exact {:.6}s frozen {}",
+                started.elapsed().as_secs_f64(),
+                subset.frozen.len()
+            );
+        }
+        if subset.lock.packages.len() == subset.variants.len() + 1 {
+            return Ok((subset.lock, subset.variants));
+        }
+        let (lock, mut variants) = search_unfrozen(
+            root,
+            registries,
+            subset.lock,
+            variants_for,
+            abi,
+            budget,
+            &subset.frozen,
+        )?;
+        variants.retain(|variant| !subset.frozen.contains(&variant.package.key()));
+        variants.extend(subset.variants);
+        return Ok((lock, variants));
+    }
+    search(root, registries, seed, variants_for, abi, budget)
+}
+
+fn search_unfrozen(
+    root: &ResolveRoot,
+    registries: &Registries,
     mut lock: Lockfile,
     variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
     abi: Option<&AbiProfile>,
     budget: Budget,
+    frozen: &BTreeSet<PackageKey>,
 ) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
     let prepare = Instant::now();
     let profile = std::env::var_os("BOBA_BENCH_PROFILE").is_some();
@@ -308,7 +384,13 @@ pub fn search(
                 finish(lock, incumbent)
             };
         }
-        if !seen_requirements.insert((&dep.name, &dep.req)) {
+        if (!frozen.is_empty()
+            && frozen.contains(&PackageKey {
+                name: dep.name.clone(),
+                source: dep.source.clone(),
+            }))
+            || !seen_requirements.insert((&dep.name, &dep.req))
+        {
             continue;
         }
         for s in releases[&dep.name].values() {
@@ -375,7 +457,18 @@ pub fn search(
             (name.clone(), size)
         })
         .collect();
-    let mut order: Vec<_> = incumbent.keys().cloned().collect();
+    let mut order: Vec<_> = incumbent
+        .keys()
+        .filter(|&name| {
+            frozen.is_empty()
+                || !frozen.contains(&PackageKey {
+                    name: name.clone(),
+                    source: (*sources[name]).clone(),
+                })
+        })
+        .cloned()
+        .collect();
+    let frozen_names: BTreeSet<_> = frozen.iter().map(|key| &key.name).collect();
     let mut strategy = budget.strategy;
     let cheapest: BTreeMap<_, _> = if matches!(strategy, Strategy::Core) {
         releases
@@ -406,10 +499,14 @@ pub fn search(
                 budget.seconds,
                 models.len() as u64,
                 root.dependencies.len() as u64,
+                matches!(strategy, Strategy::Core),
             )
         } else {
             budget.seconds.saturating_mul(180_000)
         };
+    if !frozen.is_empty() {
+        work_left = work_left.saturating_mul(order.len() as u64) / incumbent.len().max(1) as u64;
+    }
     let root_dependencies = index_root_dependencies(root);
     if profile {
         eprintln!("neighborhood setup {:.6}s", prepare.elapsed().as_secs_f64());
@@ -529,6 +626,9 @@ pub fn search(
                     if free.is_empty() || !attempted.insert(free.clone()) {
                         continue;
                     }
+                    if free.iter().any(|name| frozen_names.contains(name)) {
+                        continue;
+                    }
                     (free, work)
                 }
             };
@@ -622,7 +722,7 @@ pub fn search(
         }
     }
     if changed {
-        apply(&mut lock, root, &releases, &incumbent)?;
+        apply(&mut lock, root, &releases, &incumbent, frozen)?;
         if lock.graph_for(target)?.packages.len() != lock.packages.len() {
             return Err("hybrid candidate changed the reachable package set".into());
         }
@@ -634,17 +734,27 @@ fn unsupported(dep: &DependencySpec) -> bool {
     dep.optional || dep.cfg.is_some() || !dep.features.is_empty()
 }
 
-fn neighborhood_work_budget(seconds: u64, releases: u64, root_dependencies: u64) -> u64 {
+fn neighborhood_work_budget(
+    seconds: u64,
+    releases: u64,
+    root_dependencies: u64,
+    blocker: bool,
+) -> u64 {
     let setup_and_reserve_ms = 750
         + releases
             .saturating_mul(40)
             .saturating_add(root_dependencies.saturating_mul(50))
             / 1_000;
-    seconds
+    let available_ms = seconds
         .saturating_mul(1_000)
-        .saturating_sub(setup_and_reserve_ms)
-        .saturating_mul(320)
-        .min(seconds.saturating_mul(180_000))
+        .saturating_sub(setup_and_reserve_ms);
+    if blocker {
+        available_ms.saturating_mul(800)
+    } else {
+        available_ms
+            .saturating_mul(320)
+            .min(seconds.saturating_mul(180_000))
+    }
 }
 
 fn index_root_dependencies(root: &ResolveRoot) -> BTreeMap<&PackageName, Vec<usize>> {
@@ -893,8 +1003,17 @@ fn apply(
     root: &ResolveRoot,
     releases: &Releases,
     incumbent: &Choices,
+    frozen: &BTreeSet<PackageKey>,
 ) -> Result<(), Box<dyn Error>> {
     for package in &mut lock.packages {
+        if !frozen.is_empty()
+            && frozen.contains(&PackageKey {
+                name: package.name.clone(),
+                source: package.source.clone(),
+            })
+        {
+            continue;
+        }
         let dependencies = if package.source == root.package.source {
             &root.dependencies
         } else {
@@ -940,12 +1059,15 @@ mod tests {
 
     #[test]
     fn neighborhood_work_reserves_time_for_large_release_catalogs() {
-        assert_eq!(neighborhood_work_budget(5, 0, 0), 900_000);
-        assert_eq!(neighborhood_work_budget(5, 32_000, 1), 900_000);
-        assert_eq!(neighborhood_work_budget(5, 32_000, 3_778), 890_240);
-        assert_eq!(neighborhood_work_budget(1, 32_000, 1), 0);
-        assert_eq!(neighborhood_work_budget(0, 0, 0), 0);
-        assert_eq!(neighborhood_work_budget(5, u64::MAX, u64::MAX), 0);
+        assert_eq!(neighborhood_work_budget(5, 0, 0, false), 900_000);
+        assert_eq!(neighborhood_work_budget(5, 32_000, 1, false), 900_000);
+        assert_eq!(neighborhood_work_budget(5, 32_000, 3_778, false), 890_240);
+        assert_eq!(neighborhood_work_budget(1, 32_000, 1, false), 0);
+        assert_eq!(neighborhood_work_budget(0, 0, 0, false), 0);
+        assert_eq!(neighborhood_work_budget(5, u64::MAX, u64::MAX, false), 0);
+        assert_eq!(neighborhood_work_budget(5, 32_000, 1, true), 2_376_000);
+        assert_eq!(neighborhood_work_budget(5, 32_000, 3_778, true), 2_225_600);
+        assert_eq!(neighborhood_work_budget(5, u64::MAX, u64::MAX, true), 0);
     }
 
     #[test]

@@ -311,6 +311,8 @@ The [short-budget follow-up](results/2026-12-05-linux-x86_64-solver-short-budget
 uses `--solver auto --sizes 4000` with `--cell GRAPH:1 --cell GRAPH:5` for
 each family (vcpkg and Spack use 1,000 packages), five repeats for hubs and
 three for the others. Set `BOBA_BENCH_PROFILE=1` for phase timings.
+The [hybrid decomposition follow-up](results/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md)
+uses the same fixtures and repeat counts at 5 and 30 s.
 
 Use the vcpkg and Spack checkouts pinned in `versions.toml` (override their
 parent with `--tools`). Prepare vcpkg's Git history before running: a shallow

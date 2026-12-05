@@ -391,17 +391,34 @@ fn main() -> Result<(), Box<dyn Error>> {
                         if choice { "exact" } else { "hybrid" }
                     );
                     io::stdout().flush()?;
-                    choice.then_some(model)
+                    Some((choice, model))
                 } else {
                     None
                 };
-                let result = if let Some(model) = prepared {
+                let result = if let Some((true, model)) = prepared {
                     let solve = Instant::now();
                     let result = exact.solve_prepared(model).map_err(Into::into);
                     if profile {
                         eprintln!("prepared exact {:.6}s", solve.elapsed().as_secs_f64());
                     }
                     result
+                } else if let Some((false, model)) =
+                    prepared.filter(|_| mode == "auto" && seed.is_some())
+                {
+                    lns::auto_hybrid(
+                        &request,
+                        &registries,
+                        &variants_for,
+                        Some(&abi),
+                        lns::Budget {
+                            started,
+                            seconds,
+                            strategy: lns::Strategy::Core,
+                            deterministic: true,
+                        },
+                        lock.clone(),
+                        model,
+                    )
                 } else if mode == "lp" {
                     lns::lp_seed(&request, &registries, &variants_for, &abi).and_then(
                         |(seed, lp)| {

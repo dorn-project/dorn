@@ -80,6 +80,12 @@ pub struct PreparedExact<'a> {
     pub features: ModelFeatures,
 }
 
+pub struct ExactSubset {
+    pub lock: Lockfile,
+    pub frozen: BTreeSet<PackageKey>,
+    pub variants: Vec<SelectedVariant>,
+}
+
 impl Solver for ExactSolver<'_> {
     fn name(&self) -> &'static str {
         "exact-milp"
@@ -260,6 +266,97 @@ impl ExactSolver<'_> {
                 .map(Some)
         })?;
         Ok((lock, variants))
+    }
+
+    /// Optimize a statically budgeted subset of independent components over a valid seed.
+    pub fn solve_prepared_subset(
+        &self,
+        prepared: PreparedExact<'_>,
+        seed: &Lockfile,
+        mut take: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Option<ExactSubset>, Error> {
+        let PreparedExact {
+            request,
+            catalog,
+            targets,
+            ..
+        } = prepared;
+        let [model] = targets.as_slice() else {
+            return Ok(None);
+        };
+        let [root] = request.roots.as_slice() else {
+            return Ok(None);
+        };
+        if model.components.len() < 2
+            || !model.graph.unsupported.is_empty()
+            || !model.graph.missing_registries.is_empty()
+        {
+            return Ok(None);
+        }
+        let mut ranked: Vec<_> = model
+            .components
+            .iter()
+            .enumerate()
+            .filter_map(|(index, keys)| {
+                // Components that are unreachable from the root need no solve.
+                if !keys.iter().any(|key| model.graph.required.contains(key)) {
+                    return None;
+                }
+                let mut releases = 0;
+                let mut edges = 0;
+                for summary in keys.iter().flat_map(|key| model.graph.graph[key].values()) {
+                    if model.graph.visited.contains(&summary.id) {
+                        releases += 1;
+                        edges +=
+                            mandatory_dependencies(&summary.dependencies, model.target).count();
+                    }
+                }
+                Some((releases, edges, index))
+            })
+            .collect();
+        ranked.sort_unstable();
+        let chosen: BTreeSet<_> = ranked
+            .into_iter()
+            .filter_map(|(releases, edges, index)| take(releases, edges).then_some(index))
+            .collect();
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        let mut model = targets
+            .into_iter()
+            .next()
+            .ok_or(Error::Request("missing exact target"))?;
+        let components: Vec<_> = model
+            .components
+            .drain(..)
+            .enumerate()
+            .filter_map(|(index, keys)| chosen.contains(&index).then_some(keys))
+            .collect();
+        let frozen: BTreeSet<_> = components.iter().flatten().cloned().collect();
+        let mut chosen_versions: Selection = seed
+            .graph_for(model.target)?
+            .packages
+            .into_iter()
+            .filter_map(|package| {
+                let key = PackageKey {
+                    name: package.name.clone(),
+                    source: package.source.clone(),
+                };
+                (key != root.package.key() && !frozen.contains(&key))
+                    .then(|| (key, package.version.clone()))
+            })
+            .collect();
+        let mut variants = Vec::new();
+        for component in model.graph.split(components) {
+            chosen_versions.extend(self.select(model.target, component, &mut variants, None)?);
+        }
+        let mut selection = Some(chosen_versions);
+        let lock = solve_catalog(request, &catalog, |_| Ok(selection.take()))?;
+        Ok(Some(ExactSubset {
+            lock,
+            frozen,
+            variants,
+        }))
     }
 
     /// Count active edges and release variables after root-domain and variant folding.

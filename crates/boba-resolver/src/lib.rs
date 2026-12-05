@@ -6,7 +6,8 @@ mod resolvo;
 mod tests;
 
 pub use exact::{
-    BuildVariant, ExactSolver, MissRelaxation, ModelFeatures, PreparedExact, SelectedVariant,
+    BuildVariant, ExactSolver, ExactSubset, MissRelaxation, ModelFeatures, PreparedExact,
+    SelectedVariant,
 };
 pub use resolvo::{ResolvoSolver, ResolvoStats};
 

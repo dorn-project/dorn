@@ -276,6 +276,58 @@ fn exact_components_match_the_full_model() {
 }
 
 #[test]
+fn prepared_exact_subset_replaces_only_selected_components() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("partial components");
+    for v in ["1.0.0", "2.0.0"] {
+        add(&mut registry, &source, "small", v, vec![]);
+        add(&mut registry, &source, "large", v, vec![dep("child", v)]);
+        add(&mut registry, &source, "child", v, vec![]);
+    }
+    let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let mut req = request(vec![dep("small", ">=1"), dep("large", ">=1")]);
+    req.roots[0].targets.truncate(1);
+    let target = &req.roots[0].targets[0];
+    let seed = PubGrubSolver.solve(&req, &registries).unwrap();
+    let solver = ExactSolver {
+        abis: &[],
+        variants: &|_, id| vec![from_source(id.version.major as u32)],
+    };
+    let run = |select: fn(usize, usize) -> bool| {
+        solver.solve_prepared_subset(solver.prepare(&req, &registries).unwrap(), &seed, select)
+    };
+    assert!(run(|_, _| false).unwrap().is_none());
+    let subset = run(|releases, _| releases <= 2).unwrap().unwrap();
+    assert_eq!(subset.variants.len(), 1);
+    assert_eq!(subset.frozen.len(), 1);
+    assert_eq!(
+        graph_version(&subset.lock, target, "small"),
+        Some(version("1.0.0"))
+    );
+    for name in ["large", "child"] {
+        assert_eq!(
+            graph_version(&subset.lock, target, name),
+            graph_version(&seed, target, name)
+        );
+    }
+    assert_eq!(
+        run(|_, _| true).unwrap().unwrap().lock,
+        solver.solve_decomposed(&req, &registries).unwrap().0
+    );
+    let mut invalid = seed.clone();
+    invalid.targets.clear();
+    assert!(
+        solver
+            .solve_prepared_subset(
+                solver.prepare(&req, &registries).unwrap(),
+                &invalid,
+                |_, _| true
+            )
+            .is_err()
+    );
+}
+
+#[test]
 fn exact_features_exclude_releases_ruled_out_by_combined_bounds() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("reduced components");

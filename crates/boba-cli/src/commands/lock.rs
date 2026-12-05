@@ -312,31 +312,43 @@ fn optimize(
             (lock, "exact")
         }
         SolverMode::Hybrid => {
-            let strategy = if prepared.is_some() {
-                crate::joint_search::Strategy::Core
-            } else {
-                crate::joint_search::Strategy::CostGuided
-            };
-            drop(prepared);
             let [root] = request.roots.as_slice() else {
                 return Err("hybrid requires one root".into());
             };
             let [target] = root.targets.as_slice() else {
                 return Err("hybrid requires one target".into());
             };
-            let (lock, _) = crate::joint_search::hybrid(
-                request,
-                registries,
-                &|id| variants(target, id),
-                None,
-                crate::joint_search::Budget {
-                    started,
-                    seconds: options.seconds,
-                    strategy,
-                    deterministic: true,
+            let is_auto = prepared.is_some();
+            let budget = crate::joint_search::Budget {
+                started,
+                seconds: options.seconds,
+                strategy: if is_auto {
+                    crate::joint_search::Strategy::Core
+                } else {
+                    crate::joint_search::Strategy::CostGuided
                 },
-                baseline.resolvo.then(|| fallback.clone()),
-            )?;
+                deterministic: true,
+            };
+            let variants_for = |id: &PackageId| variants(target, id);
+            let (lock, _) = match prepared.filter(|_| baseline.resolvo) {
+                Some(model) => crate::joint_search::auto_hybrid(
+                    request,
+                    registries,
+                    &variants_for,
+                    None,
+                    budget,
+                    fallback.clone(),
+                    model,
+                )?,
+                None => crate::joint_search::hybrid(
+                    request,
+                    registries,
+                    &variants_for,
+                    None,
+                    budget,
+                    baseline.resolvo.then(|| fallback.clone()),
+                )?,
+            };
             (lock, "hybrid")
         }
         SolverMode::Pubgrub | SolverMode::Auto => {

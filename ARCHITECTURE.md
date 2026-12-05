@@ -279,9 +279,14 @@ Variable counts and components use the same required-domain reduction as the
 exact solver. The size and density terms are calibrated on the Linux gap
 benchmarks, with leave-one-family-out validation.
 Within 60% of the requested budget it uses exact per independent component;
-otherwise it chooses hybrid with miss-cost blocker neighborhoods. Explicit
-`hybrid` still uses cost-guided neighborhoods. Auto reuses its reduced candidate
-model, component partition and catalog for exact solving and lock assembly.
+otherwise it chooses hybrid with miss-cost blocker neighborhoods. With a
+Resolvo seed and a complete single-target model, hybrid auto first spends up
+to 25% of the requested budget in estimated work solving independent
+components exactly, smallest first. It keeps those results fixed and scales
+blocker work by the fraction of selected packages outside those components.
+Explicit `hybrid` still uses cost-guided neighborhoods. Auto reuses its
+reduced candidate model, component partition and catalog for exact solving
+and lock assembly.
 Required-domain reduction indexes release support and reverse dependencies
 once per target. When every domain in an exact component has at most one
 release, exact takes the required dependency closure without encoding the
@@ -294,10 +299,11 @@ the fallback rather than starting optimization. Guided search visits
 neighborhoods in deterministic order, admits at most 128 release variables and
 768 dependency-edge visits per neighborhood, and charges a deterministic work
 budget based on squared release variables and boundary/constraint work. It
-limits guided and blocker work further by reserving estimated setup time based
-on the release and root dependency counts, plus time for finishing the lock.
-The work allowance does not depend on elapsed time. Search accepts only strict lexicographic
-improvements. Wall time is a safety cap, not an iteration
+reserves estimated setup time based on the release and root dependency
+counts, plus time for finishing the lock. Blocker search uses 800,000 work
+units per estimated available second; explicit cost-guided search retains its
+lower limit. The work allowance does not depend on elapsed time. Search accepts
+only strict lexicographic improvements. Wall time is a safety cap, not an iteration
 selector: crossing it discards the optimizer result and returns the baseline,
 so machines that hit the cap can differ from machines that complete the work.
 Unsupported inputs, errors, and a zero budget also explicitly fall back.
