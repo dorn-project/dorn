@@ -302,7 +302,7 @@ fixtures for comparisons across builds.
 The neighborhood runner reproduces the retained blocker operator but not the
 discarded adaptive prototype. The incremental runner pins selected direct
 dependencies to the prior lock's versions, then compares a cold hybrid seed
-to a PubGrub-revalidated prior lock under the same budget.
+to a PubGrub-revalidated prior lock using the same blocker search and budget.
 The process deadline includes startup and I/O. Budgeted Rust optimizer trials
 let an unfinished baseline finish and report its lock even if it exceeds the
 optimization deadline, like the CLI. The worker skips optimization in that

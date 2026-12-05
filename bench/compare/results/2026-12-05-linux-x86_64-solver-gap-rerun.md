@@ -6,8 +6,10 @@ are unchanged.
 
 The historical `warm` re-lock rows include two PubGrub solves and planner
 selection to prepare a fallback before the warm search. The current benchmark
-tries the same Resolvo fallback as other optimization modes first; the prior-lock
-seed used by the warm search is unchanged.
+tries the same Resolvo fallback as other optimization modes first. Earlier
+warm comparisons also confounded the prior-lock seed with cost-guided search
+versus cold blocker search. Both modes now run blocker search; the prior-lock
+seed is unchanged. The historical rows below were not remeasured.
 
 See the [LP-guided follow-up](2026-12-05-linux-x86_64-solver-lp.md) for the
 1, 5 and 30 s comparison with blocker hybrid, auto, Clingo and RC2.
@@ -74,7 +76,7 @@ For each family, one completed hybrid lock seeded a warm re-lock. Seeded
 edits pinned about 1% or 5% of the manifest's direct dependencies to their
 previously locked versions, leaving the previous assignment feasible. The warm
 path revalidated it with PubGrub's locked-version preference before starting
-the same guided LNS. Every cell finished 3/3 with feasible locks. No proof
+cost-guided LNS. Every cell finished 3/3 with feasible locks. No proof
 was attempted for the changed graphs; the original optima are not treated as
 their optima.
 
@@ -87,7 +89,8 @@ their optima.
 | Diamonds / 1% | 10 | 39,747 → 13,307 | 2.599 → 2.607 | 162.6 → 163.6 |
 | Diamonds / 5% | 50 | 39,506 → 13,930 | 2.550 → 2.590 | 162.5 → 163.7 |
 
-Warm starts improved quality, not median latency or RSS. These edits were
+The warm rows had lower miss costs, but the historical comparison does not
+isolate the effect of the starting lock. These edits were
 deliberately compatible with the old lock; changes that invalidate the
 incumbent need separate evaluation. Retain the warm path as a research mode,
 not as a production policy. See the [raw follow-up trials](2026-12-05-linux-x86_64-solver-bounds.json)

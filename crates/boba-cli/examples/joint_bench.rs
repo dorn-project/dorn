@@ -157,7 +157,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     for dep in &mut dependencies {
         dep.source = source.clone();
     }
-    let mut request = ResolveRequest {
+    let request = ResolveRequest {
         roots: vec![ResolveRoot {
             package: PackageId {
                 source: SourceId::path(".")?,
@@ -451,17 +451,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                 } else if mode == "warm" {
                     (|| {
                         let previous = Lockfile::from_str(&fs::read_to_string("previous.lock")?)?;
-                        request.policy = VersionPolicy::PreferLocked;
-                        request.locked = Some(previous);
-                        let seed = PubGrubSolver.solve(&request, &registries)?;
-                        lns::research::search(
-                            &request.roots[0],
+                        let warm_request = ResolveRequest {
+                            policy: VersionPolicy::PreferLocked,
+                            locked: Some(previous),
+                            ..request.clone()
+                        };
+                        let warm_seed = PubGrubSolver.solve(&warm_request, &registries)?;
+                        lns::hybrid(
+                            &request,
                             &registries,
-                            seed,
                             &variants_for,
                             Some(&abi),
                             lns::Budget { started, seconds },
-                            lns::research::Search::new(lns::research::Strategy::CostGuided, true),
+                            Some(warm_seed),
                         )
                     })()
                 } else if mode == "auto-guided" {
