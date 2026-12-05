@@ -131,7 +131,7 @@ pub(crate) fn run(
     pin_foreign_archives(&mut lock, &registries)?;
     let updated = lock.to_string()?;
     if previous.as_deref() == Some(&updated) {
-        return Ok(());
+        return register_roots(paths, manifest_path, &lock);
     }
     if locked {
         return Err(Error::LockWouldChange(lock_path));
@@ -142,7 +142,19 @@ pub(crate) fn run(
         .map_err(|error| io_error("stage", error))?;
     temp.persist(&lock_path)
         .map_err(|error| io_error("replace", error.error))?;
-    Ok(())
+    register_roots(paths, manifest_path, &lock)
+}
+
+/// Roots the lock's sources so `cache gc` keeps the foreign archives pinned for it.
+fn register_roots(
+    paths: Option<&CachePaths>,
+    manifest: &Path,
+    lock: &Lockfile,
+) -> Result<(), Error> {
+    let Some(paths) = paths else { return Ok(()) };
+    let cas = LocalCas::open(&paths.cas)?;
+    let _gc = cas.lock(false)?;
+    super::cache::register(paths, manifest, lock)
 }
 
 #[derive(Default)]

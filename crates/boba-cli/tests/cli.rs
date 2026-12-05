@@ -665,6 +665,14 @@ overlay = "reviewed"
     );
     assert!(checksum("vcpkg/app").0.starts_with("1.0.0"));
     assert!(!text.contains("vcpkg/broken"));
+    let roots = fs::read_dir(path.join("cache/roots"))
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect::<String>();
+    assert!(
+        roots.contains(&boba_core::Digest::of(upstream).to_string()),
+        "{roots}"
+    );
     boba(&["lock", "--locked"]).assert().success();
     assert_eq!(fs::read_to_string(path.join("boba.lock")).unwrap(), text);
 
