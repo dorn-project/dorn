@@ -50,8 +50,6 @@ fn index(registry: &Path, release: &Release) {
     }
     let upstream = download(release);
     let cmake_patch = match release.name {
-        // Artifact capture requires regular files; keep libpng's aliases using its copy path.
-        name if name == LIBPNG.name => Some(("if(CMAKE_HOST_WIN32 AND NOT CYGWIN)", "if(TRUE)", 2)),
         // The MSVC build of zstd names its static archive zstd_static.lib.
         name if cfg!(windows) && name == LIBARCHIVE.name => Some((
             "FIND_LIBRARY(ZSTD_LIBRARY NAMES zstd libzstd ",
@@ -739,7 +737,7 @@ package!(
     "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
     "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
     "cmake",
-    r#""cmake.ZLIB_BUILD_EXAMPLES" = "OFF", "cmake.CMAKE_PLATFORM_NO_VERSIONED_SONAME" = "ON""#,
+    r#""cmake.ZLIB_BUILD_EXAMPLES" = "OFF""#,
     "",
     &[]
 );
@@ -749,6 +747,14 @@ consumer!(
     "C",
     r#"
 archive(zlib zlibstatic z)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  cmake_path(GET zlib PARENT_PATH libdir)
+  file(READ_SYMLINK "${libdir}/libz.so" soname)
+  file(READ_SYMLINK "${libdir}/${soname}" versioned)
+  if(NOT soname STREQUAL "libz.so.1" OR NOT versioned STREQUAL "libz.so.1.3.1")
+    message(FATAL_ERROR "The upstream zlib symlink chain was not preserved")
+  endif()
+endif()
 target_link_libraries(consumer PRIVATE ${zlib})
 "#,
     r#"
@@ -1314,13 +1320,11 @@ system('nmake.exe', '/NOLOGO', 'install_sw') == 0 or die 'OpenSSL nmake failed';
 [[step]]
 program = "sh"
 args = ["-ec", '''
-src="$PWD"
+cp -R . "$DORN_BUILD_DIR"
 cd "$DORN_BUILD_DIR"
-perl "$src/Configure" --prefix="$DORN_INSTALL_DIR" --libdir=lib no-shared no-module no-apps no-tests no-docs
+perl Configure --prefix="$DORN_INSTALL_DIR" --libdir=lib no-shared no-module no-apps no-tests no-docs
 make -j4
 make install_sw
-# The out-of-tree build creates two symlinks that are not needed after installation.
-rm -f util/opensslwrap.sh apps/openssl.cnf
 ''']
 "#
     },
@@ -1723,12 +1727,6 @@ fi
 "$src/source/configure" --prefix="$DORN_INSTALL_DIR" --enable-static --disable-shared --disable-tests --disable-samples --disable-extras --disable-icuio --with-data-packaging=static
 make -j4
 make install
-# Keep the upstream aliases without installing symlinks.
-cd "$DORN_INSTALL_DIR/lib/icu"
-rm current Makefile.inc pkgdata.inc
-mkdir current
-cp 77.1/Makefile.inc 77.1/pkgdata.inc .
-cp Makefile.inc pkgdata.inc current/
 ''']
 "#
     },
@@ -1741,6 +1739,9 @@ consumer!(
     "CXX",
     r#"
 archive(uc icuuc)
+if(UNIX AND NOT IS_SYMLINK "${CMAKE_PREFIX_PATH}/lib/icu/current")
+  message(FATAL_ERROR "The upstream ICU directory symlink was not preserved")
+endif()
 if(WIN32)
   target_link_libraries(consumer PRIVATE ${uc})
   foreach(dll icuuc77.dll icudt77.dll)

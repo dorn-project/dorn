@@ -10,7 +10,10 @@ use dorn_cas::LocalCas;
 use dorn_core::{Digest, PackageId, PackageKey, SourceId, Version};
 use serde::{Deserialize, Serialize};
 
-use crate::{ArtifactFile, ArtifactManifest, BinaryCache, BuildKey, BuildKeyInput, Error};
+use crate::{
+    ArtifactFile, ArtifactManifest, ArtifactSymlink, BinaryCache, BuildKey, BuildKeyInput, Error,
+    tree::CapturedTree,
+};
 
 const SCHEMA: u32 = 1;
 const INDEX_DIR: &str = "index-v1";
@@ -23,6 +26,10 @@ pub(super) struct Document {
     #[serde(default)]
     relocation_prefixes: Vec<String>,
     pub files: Vec<ArtifactFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    symlinks: Vec<ArtifactSymlink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    directories: Vec<String>,
 }
 
 pub struct LocalBinaryCache<'a> {
@@ -234,13 +241,15 @@ impl BinaryCache for LocalBinaryCache<'_> {
     }
 
     fn store(&self, key: &BuildKey, manifest: &ArtifactManifest) -> Result<(), Error> {
-        let mut files = manifest.files.clone();
-        canonicalize(&mut files)?;
+        let mut manifest = manifest.clone();
+        canonicalize(&mut manifest)?;
         let text = toml::to_string(&Document {
             schema: SCHEMA,
             non_hermetic: manifest.non_hermetic,
-            relocation_prefixes: manifest.relocation_prefixes.clone(),
-            files,
+            relocation_prefixes: manifest.relocation_prefixes,
+            files: manifest.files,
+            symlinks: manifest.symlinks,
+            directories: manifest.directories,
         })?;
         let digest = Digest::of(text.as_bytes());
         self.cas.put_reader_expect(text.as_bytes(), &digest)?;
@@ -255,26 +264,33 @@ pub(super) fn decode(bytes: &[u8]) -> Result<ArtifactManifest, Error> {
         schema,
         non_hermetic,
         relocation_prefixes,
-        mut files,
+        files,
+        symlinks,
+        directories,
     } = toml::from_str(text)?;
     if schema != SCHEMA {
         return Err(Error::Schema(schema));
     }
-    canonicalize(&mut files)?;
-    Ok(ArtifactManifest {
+    let mut manifest = ArtifactManifest {
         non_hermetic,
         relocation_prefixes,
         files,
-    })
+        symlinks,
+        directories,
+    };
+    canonicalize(&mut manifest)?;
+    Ok(manifest)
 }
 
 impl ArtifactManifest {
-    /// Capture regular files and their staging prefix, rejecting symlinks.
+    /// Capture regular files as blobs and in-tree symlinks as metadata.
     pub fn capture(cas: &LocalCas, dir: &Path) -> Result<Self, Error> {
         if !fs::symlink_metadata(dir)?.is_dir() {
             return Err(Error::ArtifactPath(dir.into()));
         }
         let root = dir.canonicalize()?;
+        let tree = CapturedTree::read(&root)?;
+        tree.validate()?;
         let absolute = std::path::absolute(dir)?;
         let mut prefixes = Vec::new();
         for path in [&root, &absolute] {
@@ -294,48 +310,24 @@ impl ArtifactManifest {
         }
         let mut files = Vec::new();
         let mut includes_prefix = false;
-        let mut dirs = vec![(root.clone(), String::new())];
-        while let Some((dir, relative)) = dirs.pop() {
-            let mut entries = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
-            entries.sort_by_key(fs::DirEntry::file_name);
-            for entry in entries {
-                let path = entry.path();
-                let name = entry.file_name();
-                let name = name
-                    .to_str()
-                    .ok_or_else(|| Error::ArtifactPath(path.clone()))?;
-                let relative = if relative.is_empty() {
-                    name.into()
-                } else {
-                    format!("{relative}/{name}")
-                };
-                validate_path(&relative)?;
-                let metadata = fs::symlink_metadata(&path)?;
-                if metadata.is_dir() {
-                    dirs.push((path, relative));
-                    continue;
-                }
-                if !metadata.is_file() {
-                    return Err(Error::ArtifactPath(path));
-                }
-                let digest = cas.put_reader(File::open(&path)?)?;
-                cas.verify(&digest)?;
-                let extension = extension(&path);
-                let has_prefix = matches!(extension.as_deref(), Some("pc" | "cmake"))
-                    && contains_prefix(&cas.path(&digest), &prefixes)?;
-                includes_prefix |= has_prefix;
-                files.push(ArtifactFile {
-                    path: relative,
-                    digest,
-                    executable: executable(&path, &metadata),
-                    needs_relocation: has_prefix || binary(&cas.path(&digest))?,
-                });
-            }
+        for (relative, metadata) in tree.files {
+            let path = root.join(&relative);
+            let digest = cas.put_reader(File::open(&path)?)?;
+            cas.verify(&digest)?;
+            let extension = extension(&path);
+            let has_prefix = matches!(extension.as_deref(), Some("pc" | "cmake"))
+                && contains_prefix(&cas.path(&digest), &prefixes)?;
+            includes_prefix |= has_prefix;
+            files.push(ArtifactFile {
+                path: relative,
+                digest,
+                executable: executable(&path, &metadata),
+                needs_relocation: has_prefix || binary(&cas.path(&digest))?,
+            });
         }
-        canonicalize(&mut files)?;
         prefixes.sort_unstable_by_key(|prefix| (std::cmp::Reverse(prefix.len()), prefix.clone()));
         prefixes.dedup();
-        Ok(Self {
+        let mut manifest = Self {
             non_hermetic: false,
             relocation_prefixes: if includes_prefix {
                 prefixes
@@ -343,28 +335,25 @@ impl ArtifactManifest {
                 Vec::new()
             },
             files,
-        })
+            symlinks: tree.symlinks,
+            directories: tree.directories,
+        };
+        sort_entries(&mut manifest);
+        Ok(manifest)
     }
 }
 
-fn canonicalize(files: &mut [ArtifactFile]) -> Result<(), Error> {
-    files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-    let mut seen = std::collections::BTreeMap::new();
-    for file in files {
-        validate_path(&file.path)?;
-        for (part, directory) in file
-            .path
-            .match_indices('/')
-            .map(|(index, _)| (&file.path[..index], true))
-            .chain([(file.path.as_str(), false)])
-        {
-            let prior = seen.insert(part.to_lowercase(), (part, directory));
-            if prior.is_some_and(|prior| !directory || prior != (part, true)) {
-                return Err(Error::ArtifactPath((&file.path).into()));
-            }
-        }
-    }
-    Ok(())
+fn canonicalize(manifest: &mut ArtifactManifest) -> Result<(), Error> {
+    sort_entries(manifest);
+    manifest.validate()
+}
+
+fn sort_entries(manifest: &mut ArtifactManifest) {
+    manifest.files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    manifest
+        .symlinks
+        .sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    manifest.directories.sort_unstable();
 }
 
 pub fn validate_path(path: &str) -> Result<(), Error> {

@@ -291,8 +291,12 @@ fn materialize_prefix(
         .ok_or_else(|| Error::MissingBinary(package.clone()))?;
     fs::create_dir_all(&root)?;
     let temp = tempfile::tempdir_in(root)?;
-    for file in manifest.files {
-        let destination = temp.path().join(file.path);
+    let layout = manifest.layout(!cfg!(unix))?;
+    for directory in layout.directories {
+        fs::create_dir_all(temp.path().join(directory))?;
+    }
+    for (path, file) in layout.files {
+        let destination = temp.path().join(path);
         if let Some(dir) = destination.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -311,6 +315,14 @@ fn materialize_prefix(
             let mode = copied.metadata()?.permissions().mode();
             copied.set_permissions(fs::Permissions::from_mode(mode | 0o111))?;
         }
+    }
+    #[cfg(unix)]
+    for link in layout.symlinks {
+        let destination = temp.path().join(&link.path);
+        if let Some(dir) = destination.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        std::os::unix::fs::symlink(&link.target, destination)?;
     }
     match fs::rename(temp.path(), &prefix) {
         Ok(()) => Ok(prefix),
@@ -426,6 +438,7 @@ mod tests {
                         executable: false,
                         needs_relocation: false,
                     }],
+                    ..ArtifactManifest::default()
                 },
             )
             .unwrap();

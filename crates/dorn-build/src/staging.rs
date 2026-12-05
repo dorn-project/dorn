@@ -453,12 +453,12 @@ fn set_executable(_: &File, _: u32) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn make_symlink(target: &Path, path: &Path, _: bool) -> io::Result<()> {
+pub(crate) fn make_symlink(target: &Path, path: &Path, _: bool) -> io::Result<()> {
     std::os::unix::fs::symlink(target, path)
 }
 
 #[cfg(windows)]
-fn make_symlink(target: &Path, path: &Path, directory: bool) -> io::Result<()> {
+pub(crate) fn make_symlink(target: &Path, path: &Path, directory: bool) -> io::Result<()> {
     if directory {
         std::os::windows::fs::symlink_dir(target, path)
     } else {
@@ -467,7 +467,7 @@ fn make_symlink(target: &Path, path: &Path, directory: bool) -> io::Result<()> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn make_symlink(_: &Path, _: &Path, _: bool) -> io::Result<()> {
+pub(crate) fn make_symlink(_: &Path, _: &Path, _: bool) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "source symlinks",

@@ -79,8 +79,15 @@ fn linked(metadata: &Metadata) -> bool {
     metadata.is_symlink()
 }
 
-// None means missing; links and incompatible path components are conflicts.
-fn inspect(root: &Path, relative: &Path, directory: bool) -> Result<Option<Metadata>, Error> {
+#[derive(Clone, Copy, PartialEq)]
+enum Leaf {
+    File,
+    Directory,
+    Symlink,
+}
+
+// None means missing; parent links and incompatible path components are conflicts.
+fn inspect(root: &Path, relative: &Path, leaf: Leaf) -> Result<Option<Metadata>, Error> {
     let mut path = root.to_path_buf();
     let mut parts = relative.iter().peekable();
     while let Some(part) = parts.next() {
@@ -91,10 +98,15 @@ fn inspect(root: &Path, relative: &Path, directory: bool) -> Result<Option<Metad
                     if meta.is_dir() {
                         continue;
                     }
-                } else if (directory && meta.is_dir()) || (!directory && meta.is_file()) {
+                } else if (leaf == Leaf::Directory && meta.is_dir())
+                    || (leaf == Leaf::File && meta.is_file())
+                {
                     return Ok(Some(meta));
                 }
                 return Err(Error::Conflict(vec![path]));
+            }
+            Ok(meta) if parts.peek().is_none() && leaf == Leaf::Symlink && meta.is_symlink() => {
+                return Ok(Some(meta));
             }
             Ok(_) => return Err(Error::Conflict(vec![path])),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -107,7 +119,7 @@ fn inspect(root: &Path, relative: &Path, directory: bool) -> Result<Option<Metad
 fn receipts(prefix: &Path) -> Result<BTreeMap<String, InstallReceipt>, Error> {
     let relative = Path::new(RECEIPTS);
     let mut receipts = BTreeMap::new();
-    if inspect(prefix, relative, true)?.is_none() {
+    if inspect(prefix, relative, Leaf::Directory)?.is_none() {
         return Ok(receipts);
     }
     let mut files = BTreeSet::new();
@@ -157,6 +169,14 @@ fn write_receipt(prefix: &Path, mut receipt: InstallReceipt) -> Result<InstallRe
 }
 
 pub fn install(cas: &LocalCas, req: &InstallRequest) -> Result<Vec<InstallReceipt>, Error> {
+    install_with_link_copies(cas, req, !cfg!(unix))
+}
+
+fn install_with_link_copies(
+    cas: &LocalCas,
+    req: &InstallRequest,
+    copy_links: bool,
+) -> Result<Vec<InstallReceipt>, Error> {
     let prefix = validate_prefix(&req.prefix, &req.cache_root)?;
     validate_prefix(&prefix, cas.root())?;
     let cache = resolve(&std::path::absolute(&req.cache_root)?)?;
@@ -177,8 +197,15 @@ pub fn install(cas: &LocalCas, req: &InstallRequest) -> Result<Vec<InstallReceip
     }
     let mut names = BTreeSet::new();
     let mut planned = BTreeMap::new();
+    let mut directories = BTreeSet::new();
     let mut conflicts = BTreeSet::new();
-    for (package, manifest) in &req.packages {
+    let layouts = req
+        .packages
+        .iter()
+        .map(|(_, manifest)| manifest.layout(copy_links))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Box::new)?;
+    for ((package, _), layout) in req.packages.iter().zip(&layouts) {
         let name = receipt_name(package);
         let key = name.to_ascii_lowercase();
         if !names.insert(key.clone())
@@ -188,19 +215,43 @@ pub fn install(cas: &LocalCas, req: &InstallRequest) -> Result<Vec<InstallReceip
         {
             conflicts.insert(prefix.join(RECEIPTS).join(name));
         }
-        for file in &manifest.files {
-            let relative = file_path(&file.path)?;
+        for (link, target) in &layout.link_targets {
+            let target = prefix.join(file_path(target)?);
+            if within(&cache, &target) || within(&cas_root, &target) {
+                conflicts.insert(prefix.join(link));
+            }
+        }
+        for dir in &layout.directories {
+            let relative = file_path(dir)?;
             let path = prefix.join(relative);
-            let key = file.path.to_lowercase();
+            if protected(&path) {
+                conflicts.insert(path);
+            }
+            match inspect(&prefix, relative, Leaf::Directory) {
+                Err(Error::Conflict(paths)) => conflicts.extend(paths),
+                Err(e) => return Err(e),
+                _ => {}
+            }
+            directories.insert(relative);
+        }
+        for (name, leaf) in layout.files.keys().map(|path| (path, Leaf::File)).chain(
+            layout
+                .symlinks
+                .iter()
+                .map(|link| (&link.path, Leaf::Symlink)),
+        ) {
+            let relative = file_path(name)?;
+            let path = prefix.join(relative);
+            let key = name.to_lowercase();
             let owner = owners.get(&key);
             if protected(&path)
-                || owner.is_some_and(|(id, name)| *id != package || *name != file.path)
+                || owner.is_some_and(|(id, old_name)| *id != package || *old_name != name)
                 || planned.insert(key, relative).is_some()
             {
                 conflicts.insert(path);
                 continue;
             }
-            match inspect(&prefix, relative, false) {
+            match inspect(&prefix, relative, leaf) {
                 Ok(Some(_)) if owner.is_none() => {
                     conflicts.insert(path);
                 }
@@ -210,7 +261,13 @@ pub fn install(cas: &LocalCas, req: &InstallRequest) -> Result<Vec<InstallReceip
             }
         }
     }
-    for (path, relative) in &planned {
+    for relative in &directories {
+        if planned.contains_key(&relative.to_string_lossy().to_lowercase()) {
+            conflicts.insert(prefix.join(relative));
+        }
+    }
+    for relative in planned.values().chain(directories.iter()) {
+        let path = relative.to_string_lossy().to_lowercase();
         if path
             .match_indices('/')
             .any(|(index, _)| planned.contains_key(&path[..index]))
@@ -225,7 +282,7 @@ pub fn install(cas: &LocalCas, req: &InstallRequest) -> Result<Vec<InstallReceip
 
     let mut output = Vec::new();
     let mut created_dirs = BTreeSet::new();
-    for (package, manifest) in &req.packages {
+    for ((package, manifest), layout) in req.packages.iter().zip(layouts) {
         let mut receipt = installed
             .remove(&receipt_name(package).to_ascii_lowercase())
             .unwrap_or_else(|| InstallReceipt {
@@ -238,15 +295,42 @@ pub fn install(cas: &LocalCas, req: &InstallRequest) -> Result<Vec<InstallReceip
             .map(|file| (file.path.clone(), file))
             .collect();
         let mut staged = Vec::new();
-        for file in &manifest.files {
-            let path = prefix.join(&file.path);
+        for dir in layout.directories {
+            fs::create_dir_all(prefix.join(dir))?;
+        }
+        for (name, file) in layout.files {
+            let path = prefix.join(&name);
             let parent = path.parent().ok_or_else(|| Error::Path(path.clone()))?;
             if created_dirs.insert(parent.to_path_buf()) {
                 fs::create_dir_all(parent)?;
             }
+            let strategies = if name == file.path {
+                &req.strategies[..]
+            } else {
+                &[LinkStrategy::Copy]
+            };
+            let (temp, mut entry) = stage(cas, manifest, file, &prefix, parent, strategies)?;
+            entry.path = name;
+            staged.push((path, (temp, entry)));
+        }
+        #[cfg(unix)]
+        for link in layout.symlinks {
+            let path = prefix.join(&link.path);
+            let parent = path.parent().ok_or_else(|| Error::Path(path.clone()))?;
+            fs::create_dir_all(parent)?;
+            let temp = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
+            fs::remove_file(&temp)?;
+            std::os::unix::fs::symlink(&link.target, &temp)?;
             staged.push((
-                path.clone(),
-                stage(cas, manifest, file, &prefix, parent, &req.strategies)?,
+                path,
+                (
+                    temp,
+                    InstalledFile {
+                        path: link.path.clone(),
+                        digest: Digest::of(link.target.as_bytes()),
+                        strategy: LinkStrategy::Symlink,
+                    },
+                ),
             ));
         }
         for (path, (temp, file)) in staged {
@@ -464,7 +548,17 @@ fn can_hardlink(metadata: &Metadata, executable: bool) -> bool {
 
 fn matches(prefix: &Path, file: &InstalledFile) -> Result<Option<bool>, Error> {
     let relative = file_path(&file.path)?;
-    match inspect(prefix, relative, false) {
+    let leaf = if file.strategy == LinkStrategy::Symlink {
+        Leaf::Symlink
+    } else {
+        Leaf::File
+    };
+    match inspect(prefix, relative, leaf) {
+        Ok(Some(_)) if leaf == Leaf::Symlink => Ok(Some(
+            fs::read_link(prefix.join(relative))?
+                .to_str()
+                .is_some_and(|target| Digest::of(target.as_bytes()) == file.digest),
+        )),
         Ok(Some(_)) => Ok(Some(
             Digest::copy(File::open(prefix.join(relative))?, io::sink())? == file.digest,
         )),
@@ -550,6 +644,112 @@ mod tests {
             strategies: vec![LinkStrategy::Hardlink],
         };
         (temp, cas, request)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn captures_installs_and_verifies_symlinks_without_following_them_on_uninstall() {
+        use std::os::unix::fs::symlink;
+
+        let (temp, cas, mut req) = setup();
+        let stage = temp.path().join("stage");
+        fs::create_dir_all(stage.join("lib/v1")).unwrap();
+        fs::write(stage.join("lib/v1/file"), b"payload").unwrap();
+        symlink("v1", stage.join("lib/current")).unwrap();
+        symlink("current/file", stage.join("lib/library")).unwrap();
+        symlink("library", stage.join("lib/link")).unwrap();
+
+        let manifest = ArtifactManifest::capture(&cas, &stage).unwrap();
+        assert_eq!(manifest.files.len(), 1);
+        assert_eq!(manifest.symlinks.len(), 3);
+        let digest = manifest.files[0].digest;
+        let package = package("links");
+        req.packages.push((package.clone(), manifest));
+        let first = install(&cas, &req).unwrap();
+        assert_eq!(install(&cas, &req).unwrap(), first);
+        let link = req.prefix.join("lib/link");
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("library"));
+        assert_eq!(fs::read(&link).unwrap(), b"payload");
+        verify(&req.prefix, &req.cache_root).unwrap();
+
+        let cache_file = cas.path(&digest);
+        fs::remove_file(&link).unwrap();
+        symlink(&cache_file, &link).unwrap();
+        assert!(matches!(
+            verify(&req.prefix, &req.cache_root),
+            Err(Error::Drift(_))
+        ));
+        let modified = uninstall(&req.prefix, &req.cache_root, &package.name).unwrap();
+        assert_eq!(
+            modified,
+            [req.prefix.canonicalize().unwrap().join("lib/link")]
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), cache_file);
+        assert!(fs::symlink_metadata(req.prefix.join("lib/current")).is_err());
+        assert!(fs::symlink_metadata(req.prefix.join("lib/library")).is_err());
+        assert_eq!(cas.read(&digest).unwrap(), b"payload");
+    }
+
+    #[test]
+    fn copies_file_and_directory_link_targets_without_symlink_privileges() {
+        use dorn_cache::ArtifactSymlink;
+
+        let (_temp, cas, mut req) = setup();
+        let original = file(
+            &cas,
+            "lib/v1/pkgconfig/demo.pc",
+            b"prefix=/build/demo\n",
+            true,
+        );
+        let digest = original.digest;
+        let package = package("links");
+        req.packages.push((
+            package.clone(),
+            ArtifactManifest {
+                files: vec![original],
+                directories: vec!["lib/v1/empty".into()],
+                relocation_prefixes: vec!["/build/demo".into()],
+                symlinks: vec![
+                    ArtifactSymlink {
+                        path: "lib/current".into(),
+                        target: "v1".into(),
+                    },
+                    ArtifactSymlink {
+                        path: "alias".into(),
+                        target: "lib/current/pkgconfig/demo.pc".into(),
+                    },
+                ],
+                ..ArtifactManifest::default()
+            },
+        ));
+        #[cfg(windows)]
+        let installed = install(&cas, &req).unwrap();
+        #[cfg(not(windows))]
+        let installed = install_with_link_copies(&cas, &req, true).unwrap();
+        assert!(
+            installed[0]
+                .files
+                .iter()
+                .all(|file| file.strategy == LinkStrategy::Copy)
+        );
+        let original = req.prefix.join("lib/v1/pkgconfig/demo.pc");
+        let alias = req.prefix.join("alias");
+        assert_eq!(fs::read(&alias).unwrap(), fs::read(&original).unwrap());
+        assert_ne!(fs::read(&alias).unwrap(), b"prefix=/build/demo\n");
+        assert_eq!(
+            fs::read(req.prefix.join("lib/current/pkgconfig/demo.pc")).unwrap(),
+            fs::read(&original).unwrap()
+        );
+        assert!(req.prefix.join("lib/current/empty").is_dir());
+        assert!(!fs::symlink_metadata(&alias).unwrap().is_symlink());
+        verify(&req.prefix, &req.cache_root).unwrap();
+        assert!(
+            uninstall(&req.prefix, &req.cache_root, &package.name)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!alias.exists());
+        assert_eq!(cas.read(&digest).unwrap(), b"prefix=/build/demo\n");
     }
 
     fn package(name: &str) -> PackageId {
@@ -652,6 +852,7 @@ mod tests {
                 non_hermetic: false,
                 relocation_prefixes: vec!["/build/demo".into()],
                 files: vec![text.clone(), archive.clone()],
+                ..ArtifactManifest::default()
             },
         ));
         let first = install(&cas, &req).unwrap();

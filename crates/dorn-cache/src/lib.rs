@@ -2,6 +2,7 @@
 
 mod local;
 mod remote;
+mod tree;
 
 use std::collections::BTreeMap;
 
@@ -10,6 +11,7 @@ use dorn_core::{Digest, PackageId};
 pub use local::{LocalBinaryCache, validate_path};
 pub use remote::RemoteBinaryCache;
 use serde::{Deserialize, Serialize};
+pub use tree::{ArtifactLayout, validate_outputs};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -29,6 +31,11 @@ pub enum Error {
     Schema(u32),
     #[error("invalid, duplicate, or unsupported artifact path: {0:?}")]
     ArtifactPath(std::path::PathBuf),
+    #[error("invalid artifact symlink {path:?}: {reason}")]
+    ArtifactSymlink {
+        path: std::path::PathBuf,
+        reason: &'static str,
+    },
     #[error("binary cache key {key} already maps to {existing}, not {new}")]
     Conflict {
         key: Digest,
@@ -94,6 +101,18 @@ pub struct ArtifactManifest {
     pub non_hermetic: bool,
     pub relocation_prefixes: Vec<String>,
     pub files: Vec<ArtifactFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symlinks: Vec<ArtifactSymlink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub directories: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactSymlink {
+    pub path: String,
+    /// Relative target using slash separators.
+    pub target: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -331,6 +350,7 @@ mod tests {
                 executable: false,
                 needs_relocation: false,
             }],
+            ..ArtifactManifest::default()
         };
         cache.store(&key, &manifest).unwrap();
         assert_eq!(cache.lookup(&key).unwrap(), None);
@@ -367,15 +387,70 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn capture_rejects_symlinks() {
+    fn capture_rejects_invalid_symlinks() {
         let dir = tempfile::tempdir().unwrap();
         let cas = LocalCas::open(dir.path().join("cas")).unwrap();
         let staging = dir.path().join("stage");
-        fs::create_dir(&staging).unwrap();
-        std::os::unix::fs::symlink("missing", staging.join("link")).unwrap();
+        fs::create_dir_all(staging.join("sub")).unwrap();
+        fs::write(staging.join("file"), b"bytes").unwrap();
+        std::os::unix::fs::symlink("sub", staging.join("alias")).unwrap();
+        for target in [
+            staging.join("file"),
+            "../stage/file".into(),
+            "alias/../../stage/file".into(),
+            "missing/../file".into(),
+            "file/".into(),
+            "link".into(),
+            ".".into(),
+        ] {
+            std::os::unix::fs::symlink(&target, staging.join("link")).unwrap();
+            assert!(
+                matches!(
+                    ArtifactManifest::capture(&cas, &staging),
+                    Err(Error::ArtifactSymlink { .. })
+                ),
+                "{target:?}"
+            );
+            fs::remove_file(staging.join("link")).unwrap();
+        }
+    }
+
+    #[test]
+    fn cache_validates_symlink_targets_and_stores_in_canonical_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+        let cache = LocalBinaryCache {
+            root: dir.path().join("binary"),
+            cas: &cas,
+        };
+        let key = BuildKey::compute(&input());
+        let mut manifest = ArtifactManifest {
+            files: vec![ArtifactFile {
+                path: "dir/file".into(),
+                digest: cas.put_bytes(b"payload").unwrap(),
+                executable: false,
+                needs_relocation: false,
+            }],
+            symlinks: vec![
+                ArtifactSymlink {
+                    path: "alias".into(),
+                    target: "dir".into(),
+                },
+                ArtifactSymlink {
+                    path: "link".into(),
+                    target: "alias/file".into(),
+                },
+            ],
+            ..ArtifactManifest::default()
+        };
+        cache.store(&key, &manifest).unwrap();
+        assert_eq!(cache.lookup(&key).unwrap(), Some(manifest.clone()));
+        manifest.symlinks.reverse();
+        cache.store(&key, &manifest).unwrap();
+        manifest.symlinks[1].target = "../outside".into();
         assert!(matches!(
-            ArtifactManifest::capture(&cas, &staging),
-            Err(Error::ArtifactPath(_))
+            cache.store(&key, &manifest),
+            Err(Error::ArtifactSymlink { .. })
         ));
     }
 }
