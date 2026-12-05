@@ -246,7 +246,10 @@ def host_info(commands, tools_dir, scratch):
     for tool, command in commands.items():
         if command:
             session = Session(tool, command, scratch / "versions" / tool)
-            info[tool] = session.call(["--version"]).strip().splitlines()[0]
+            try:
+                info[tool] = session.call(["--version"]).strip().splitlines()[0]
+            except (Failed, IndexError):
+                commands[tool] = None
     for tool in ("cmake", "ninja", "cc", "c++"):
         if path := shutil.which(tool):
             result = subprocess.run([path, "--version"], capture_output=True, text=True, check=False)
@@ -268,7 +271,7 @@ def summary(entries, suite):
         columns = ["Workload", "Tool", "Wall (s)", "Peak RSS (MiB)", "Packages", "Version distance", "Status"]
     else:
         columns = ["Tool", "Cold (s)", "Binary reuse (s)", "Install/deploy (s)", "Cold RSS (MiB)",
-                   "Cache/work/store (MiB)", "Prefix (MiB)", "Status"]
+                   "Cache/work/store (MiB)", "Prefix (MiB)", "Consumer compile (s)", "Status"]
     rows = ["| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)]
     for item in entries:
         samples = item.get("samples", [])
@@ -279,7 +282,8 @@ def summary(entries, suite):
         else:
             row = [item["tool"], stats(samples, "cold_seconds"), stats(samples, "reuse_seconds"),
                    stats(samples, "install_seconds"), stats(samples, "cold_rss_bytes", 2**20),
-                   stats(samples, "storage_bytes", 2**20), stats(samples, "prefix_bytes", 2**20), status]
+                   stats(samples, "storage_bytes", 2**20), stats(samples, "prefix_bytes", 2**20),
+                   stats(samples, "consumer_seconds"), status]
         rows.append("| " + " | ".join(row) + " |")
     return "\n".join(rows)
 
@@ -288,7 +292,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=["resolve", "build"], required=True)
     parser.add_argument("--repeat", type=int, default=5)
-    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--jobs", type=int,
+                        default=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
     parser.add_argument("--tools", nargs="+", choices=TOOLS, default=list(TOOLS))
     parser.add_argument("--sizes", nargs="+", choices=universe.SIZES, default=list(universe.SIZES))
     parser.add_argument("--tools-dir", type=Path, default=Path.home() / "boba-compare-tools")

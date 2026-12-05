@@ -14,16 +14,21 @@ from urllib.request import urlopen
 import universe
 
 
-def bytes_in(root):
+def bytes_in(root, *, prefix=False):
     total = 0
     seen = set()
     for here, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if not (Path(here) / d).is_symlink()]
         for name in files:
             path = Path(here) / name
-            info = path.lstat()
+            try:
+                info = path.stat() if prefix else path.lstat()
+            except FileNotFoundError:
+                if prefix and path.is_symlink():
+                    continue
+                raise
             key = (info.st_dev, info.st_ino)
-            if not path.is_symlink() and (not info.st_ino or key not in seen):
+            if (prefix or not path.is_symlink()) and (not info.st_ino or key not in seen):
                 seen.add(key)
                 total += info.st_size
     return total
@@ -127,7 +132,6 @@ def run_vcpkg(session, libraries, pins, jobs, failed):
     binaries = work / "vcpkg-binaries"
     binaries.mkdir()
     cache = ["--binarysource=clear", f"--binarysource=files,{binaries},readwrite"]
-    session.call(session.vcpkg(*cache, "--dry-run"))
     cold = measured(session, session.vcpkg(*cache))
     restored = work / "restored"
     warm = measured(session, session.vcpkg("--binarysource=clear", f"--binarysource=files,{binaries},read",
@@ -150,7 +154,7 @@ def run_spack(session, libraries, jobs, failed):
     mirror = work / "spack-binaries"
     mirror.mkdir()
     session.call(["-e", env, "buildcache", "push", "--unsigned", "--update-index", "--fail-fast",
-                  f"file://{mirror.as_posix()}", *specs])
+                  mirror.as_uri(), *specs])
     session.call(["mirror", "add", "--unsigned", "bench-local", mirror.as_uri()])
     config = Path(session.env["SPACK_USER_CONFIG_PATH"]) / "config.yaml"
     original = config.read_text()
@@ -170,7 +174,9 @@ def consumer(session, prefixes, windows):
     _, configure = session.call(["-S", directory, "-B", build_dir, "-DCMAKE_BUILD_TYPE=Release",
                                  f"-DBENCH_PREFIXES={roots}"], external=[cmake], measured=True)
     _, compile_ = session.call(["--build", build_dir, "--config", "Release"], external=[cmake], measured=True)
-    executable = build_dir / ("Release/bench-consumer.exe" if windows else "bench-consumer")
+    executable = build_dir / ("bench-consumer.exe" if windows else "bench-consumer")
+    if windows and not executable.is_file():
+        executable = build_dir / "Release/bench-consumer.exe"
     session.call([], external=[str(executable)])
     return configure["seconds"] + compile_["seconds"]
 
@@ -222,7 +228,7 @@ def build_suite(session_factory, failed, pins, commands, scratch, tools, repeat,
                     "install_seconds": install["seconds"] if install else None,
                     "install_rss_bytes": install["peak_rss_bytes"] if install else None,
                     "storage_bytes": sum(breakdown.values()), "storage_breakdown": breakdown,
-                    "prefix_bytes": sum(bytes_in(p) for p in prefixes), "consumer_passed": True,
+                    "prefix_bytes": sum(bytes_in(p, prefix=True) for p in prefixes), "consumer_passed": True,
                     "consumer_seconds": consumer_seconds,
                 })
         except (failed, OSError, ValueError, ImportError) as exc:
