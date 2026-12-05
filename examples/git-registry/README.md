@@ -59,12 +59,34 @@ dorn --cache-dir "$PWD/.dorn/cache" lock --offline --locked
 dorn --cache-dir "$PWD/.dorn/cache" sbom --offline --target x86_64-linux-gnu
 ```
 
-When using the public default registry directly (instead of a local registry),
-omit `url`, `index`, and `trusted-keys`:
+## Live `dorn-project/registry` quickstart (network + C/C++ toolchain + CMake)
 
-```toml
+To lock, build, install, and replay offline directly from the public
+`https://github.com/dorn-project/registry.git` registry (omitting `url`,
+`index`, and `trusted-keys` so Dorn uses the compiled-in trust root):
+
+```sh
+mkdir -p /tmp/dorn-live-example && cd /tmp/dorn-live-example
+cat > dorn.toml <<'EOF'
+[package]
+name = "live-git-registry-example"
+version = "0.1.0"
+targets = ["x86_64-linux-gnu", "aarch64-linux-gnu", "aarch64-macos", "x86_64-windows-msvc"]
+
 [registries.default]
 protocol = "git"
+
+[dependencies]
+miniz = "^3.1"
+EOF
+
+dorn lock
+dorn build
+dorn install
+dorn install --verify
+dorn lock --offline --locked
+dorn build --offline
+dorn sbom --offline --target x86_64-linux-gnu
 ```
 
 That selects `https://github.com/dorn-project/registry`
@@ -72,6 +94,6 @@ That selects `https://github.com/dorn-project/registry`
 `ref = "refs/heads/main"`) and verifies snapshots against Dorn's compiled-in
 trust root.
 
-This example demonstrates signed Git registry resolution, snapshot pinning
-(`[[registry]]` in `dorn.lock`), offline replay, and SBOM export only; no
-source archive is fetched or compiled.
+The local walkthrough above demonstrates signed Git registry resolution,
+snapshot pinning (`[[registry]]` in `dorn.lock`), offline replay, and SBOM
+export without network access or a C/C++ compiler.

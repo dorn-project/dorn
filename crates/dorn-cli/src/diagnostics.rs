@@ -128,14 +128,22 @@ pub fn hint_for(error: &Error) -> Option<String> {
                 None
             }
         }
-        Error::Build(err) => {
-            let msg = err.to_string();
-            if msg.contains("bubblewrap") || msg.contains("sandbox") {
-                Some(sandbox_hint(std::env::consts::OS).into())
-            } else {
-                Some("re-run with `-v` or inspect `dorn-*.log` in the build directory for compiler output".into())
+        Error::Build(err) => match err.as_ref() {
+            dorn_build::Error::ProgramNotFound(tool) => {
+                Some(format!("install `{tool}` and ensure it is on PATH"))
             }
-        }
+            _ => {
+                let msg = err.to_string();
+                if msg.contains("bubblewrap") || msg.contains("sandbox") {
+                    Some(sandbox_hint(std::env::consts::OS).into())
+                } else {
+                    Some(
+                        "re-run with `-v` or inspect `dorn-*.log` in the build directory for compiler output"
+                            .into(),
+                    )
+                }
+            }
+        },
         Error::Manifest(_) => Some("check `dorn.toml` syntax and field names".into()),
         Error::PackageName(_)
         | Error::Toolchain(_)
@@ -200,5 +208,12 @@ mod tests {
         assert!(!sandbox_hint("macos").contains("bubblewrap"));
         assert!(sandbox_hint("windows").contains("--allow-unsandboxed"));
         assert!(!sandbox_hint("windows").contains("bubblewrap"));
+    }
+
+    #[test]
+    fn missing_build_tool_hint_mentions_path() {
+        let err = Error::Build(Box::new(dorn_build::Error::ProgramNotFound("cmake")));
+        let rendered = render_error(&err, false);
+        assert!(rendered.contains("install `cmake` and ensure it is on PATH"));
     }
 }
