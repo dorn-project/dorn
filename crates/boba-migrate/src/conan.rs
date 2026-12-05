@@ -371,7 +371,15 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
                 if op.is_empty() {
                     return None;
                 }
-                Some(format!("{op}{}", crate::numeric_semver(number)?))
+                let version = crate::numeric_semver(number)?;
+                if op == "~" && number.bytes().all(|byte| byte.is_ascii_digit()) {
+                    Some(format!(
+                        ">={version}, <{}.0.0",
+                        version.major.checked_add(1)?
+                    ))
+                } else {
+                    Some(format!("{op}{version}"))
+                }
             })
             .collect::<Option<Vec<_>>>()?;
         parts.join(", ").parse().ok()
@@ -384,6 +392,18 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_component_tilde_allows_new_minor_versions() {
+        let req = requirement("[~1]").unwrap();
+        assert!(req.matches(&"1.5.0".parse().unwrap()));
+        assert!(!req.matches(&"2.0.0".parse().unwrap()));
+        assert!(
+            !requirement("[~1.2]")
+                .unwrap()
+                .matches(&"1.5.0".parse().unwrap())
+        );
+    }
 
     #[test]
     fn helper_class_requires_are_not_imported() {
