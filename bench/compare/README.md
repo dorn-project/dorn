@@ -189,6 +189,31 @@ This is a benchmark-only path for these single-target fixtures, with the
 same mandatory package set in every solution; it is not a new production
 CLI resolver or a proof of global optimality.
 
+### Cost-guided LNS
+
+Build the release example and run the serial comparison on an otherwise idle
+Linux machine with GNU `time` and the pinned solver venv described below:
+
+```sh
+cargo build -p boba-cli --release --locked --example joint_bench
+"$HOME/boba-solver-baselines-venv/bin/python" -B bench/compare/guided_lns.py
+```
+
+The example's `guided-lns` mode takes the newest-first Resolvo lock and
+chooses the best ABI/cache variant for each release in that lock. It visits
+centers in descending incumbent miss cost, with package-name ties. It frees
+the center and its one-hop dependency and dependent neighbors across
+releases, capped at 16 packages in deterministic name order, and does not
+retry the same free set. Projection, acceptance, and deadline are shared with
+the original LNS. The deadline includes obtaining the seed.
+
+The runner uses five repeats on each 250-, 1000-, and 4000-package workload,
+interleaving both LNS methods at each budget with Clingo and RC2. All trials
+run in separate processes. Compare the `guided-lns` and `-serial` rows in the
+dated solver-baselines report; the earlier rows were kept for comparison.
+The experiment changes the seed and the neighborhood together and does not
+isolate the effect of either.
+
 ## Independent exact-solver baselines
 
 On Linux with GNU `time`, run `joint.py --scaling --lns --repeat 5` as above,

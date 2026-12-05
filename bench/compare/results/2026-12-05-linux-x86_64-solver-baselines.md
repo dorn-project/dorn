@@ -9,6 +9,9 @@ The 60 s watchdog requests termination; maximum measured wall including scheduli
 Resolvo ran serially, newest-first, and did not optimize the joint objective. Its encoding counts candidate releases and requirements.
 Spack ran serially and used its native objective with metadata-only cache markers; the shared objective and gap are scored afterward. See also the Spack breakdown.
 Spack process errors are counted separately from timeouts below; the raw JSON records their diagnostics.
+Cost-guided LNS experiment: guided-lns rows and rows suffixed -serial are new isolated runs, interleaved in a fixed solver order with five repeats per workload and no parallel solver jobs. The original rows are unchanged.
+The guided version starts from the newest-first Resolvo lock and picks the least-cost variant for every selected release. It frees high miss-cost centers and their one-hop dependency and dependent neighbors (up to 16 packages), never retries the same free set, and uses the same exact subproblems, fixed boundary, lexicographic acceptance, and budget as existing LNS.
+Equal-budget result across 12 workload/budget pairs (lexicographic median-low): 6 wins, 6 losses, 0 ties; kept as a benchmark-only strategy. The seed and neighborhood changed together, so the measurements do not isolate their effects.
 
 | Workload | Solver | Encode s | Variables / rows | Solve s | Wall s | RSS MiB | First s | Objective | Proved / timeout | Timeout bound | Gap |
 |---|---|---:|---:|---:|---:|---:|---:|---|---:|---|---|
@@ -82,6 +85,12 @@ Spack process errors are counted separately from timeouts below; the raw JSON re
 | 250 / lower-only | cp-sat | 0.550 | 2000 / 4229 | 58.715 | 59.525 | 133.465 | 0.135 | (979, 19, 640) | 0 / 5 | 34735180 weighted | (706, -7, -99) |
 | 250 / lower-only | resolvo | 0.001 | 2000 / 3979 | 0.004 | 0.033 | 10.273 | 0.004 | (5246, 27, 0) | 0 / 0 | — | (4973, 1, -739) |
 | 250 / lower-only | spack | 15.593 | — | 13.251 | 58.524 | 1493.699 | — | (9221, 14, 0) | 0 / 1 | — | (8948, -12, -739) |
+| 250 / lower-only | lns-1s-serial | — | — | 0.902 | 0.910 | 13.953 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
+| 250 / lower-only | guided-lns-1s | — | — | 0.499 | 0.508 | 11.621 | — | (357, 24, 572) | 0 / 0 | — | (84, -2, -167) |
+| 250 / lower-only | lns-5s-serial | — | — | 1.656 | 1.664 | 13.953 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
+| 250 / lower-only | guided-lns-5s | — | — | 0.501 | 0.510 | 11.777 | — | (357, 24, 572) | 0 / 0 | — | (84, -2, -167) |
+| 250 / lower-only | clingo-serial | 0.303 | 2000 / 4232 | 2.092 | 2.505 | 91.648 | 0.422 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
+| 250 / lower-only | rc2-serial | 0.105 | 2000 / 13169 | 0.291 | 0.504 | 58.395 | 0.268 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / bounded | pubgrub | — | — | 0.060 | 0.067 | 12.461 | — | (8333, 21, 156) | 0 / 0 | — | (8060, -5, -583) |
 | 250 / bounded | exact | — | — | 0.328 | 0.336 | 26.508 | — | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 250 / bounded | lns-5s | — | — | 1.109 | 1.117 | 13.211 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
@@ -92,6 +101,12 @@ Spack process errors are counted separately from timeouts below; the raw JSON re
 | 250 / bounded | cp-sat | 0.626 | 2000 / 4229 | 58.639 | 59.493 | 134.176 | 0.153 | (891, 22, 508) | 0 / 5 | 34735189 weighted | (618, -4, -231) |
 | 250 / bounded | resolvo | 0.001 | 2000 / 3979 | 0.004 | 0.034 | 10.648 | 0.004 | (5157, 28, 6) | 0 / 0 | — | (4884, 2, -733) |
 | 250 / bounded | spack | — | — | — | 60.091 | 1507.535 | — | — | 0 / 5 | — | — |
+| 250 / bounded | lns-1s-serial | — | — | 0.902 | 0.911 | 13.848 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
+| 250 / bounded | guided-lns-1s | — | — | 0.498 | 0.507 | 11.777 | — | (339, 24, 571) | 0 / 0 | — | (66, -2, -168) |
+| 250 / bounded | lns-5s-serial | — | — | 1.659 | 1.667 | 13.852 | — | (311, 27, 588) | 0 / 0 | — | (38, 1, -151) |
+| 250 / bounded | guided-lns-5s | — | — | 0.497 | 0.506 | 11.898 | — | (339, 24, 571) | 0 / 0 | — | (66, -2, -168) |
+| 250 / bounded | clingo-serial | 0.304 | 2000 / 4232 | 1.496 | 1.911 | 91.645 | 0.357 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
+| 250 / bounded | rc2-serial | 0.105 | 2000 / 13169 | 0.284 | 0.498 | 57.520 | 0.261 | (273, 26, 739) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / lower-only | pubgrub | — | — | 0.273 | 0.296 | 35.922 | — | (36738, 83, 678) | 0 / 0 | — | (35585, -43, -2265) |
 | 1000 / lower-only | exact | — | — | 7.151 | 7.177 | 61.734 | — | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / lower-only | lns-5s | — | — | 4.763 | 4.789 | 37.297 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
@@ -102,6 +117,12 @@ Spack process errors are counted separately from timeouts below; the raw JSON re
 | 1000 / lower-only | cp-sat | 2.106 | 8000 / 16979 | 57.176 | 59.792 | 233.941 | 0.937 | (7280, 90, 3034) | 0 / 5 | 3518473262 weighted | (6127, -36, 91) |
 | 1000 / lower-only | resolvo | 0.005 | 8000 / 15979 | 0.017 | 0.135 | 28.500 | 0.017 | (23247, 97, 0) | 0 / 0 | — | (22094, -29, -2943) |
 | 1000 / lower-only | spack | — | — | — | 13.091 | 277.375 | — | — | 0 / 0 | — | — |
+| 1000 / lower-only | lns-1s-serial | — | — | 0.913 | 0.939 | 37.191 | — | (3623, 120, 1870) | 0 / 0 | — | (2470, -6, -1073) |
+| 1000 / lower-only | guided-lns-1s | — | — | 0.907 | 0.933 | 29.746 | — | (2961, 118, 1871) | 0 / 0 | — | (1808, -8, -1072) |
+| 1000 / lower-only | lns-5s-serial | — | — | 4.762 | 4.789 | 37.691 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
+| 1000 / lower-only | guided-lns-5s | — | — | 2.070 | 2.097 | 29.746 | — | (1951, 113, 2336) | 0 / 0 | — | (798, -13, -607) |
+| 1000 / lower-only | clingo-serial | 1.697 | 8000 / 16982 | 0.354 | 2.173 | 209.055 | 0.188 | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
+| 1000 / lower-only | rc2-serial | 0.404 | 8000 / 52744 | 2.073 | 2.593 | 106.492 | 1.994 | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / bounded | pubgrub | — | — | 0.266 | 0.289 | 35.957 | — | (36738, 83, 678) | 0 / 0 | — | (35585, -43, -2265) |
 | 1000 / bounded | exact | — | — | 7.533 | 7.562 | 61.109 | — | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 1000 / bounded | lns-5s | — | — | 4.594 | 4.619 | 36.707 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
@@ -112,6 +133,12 @@ Spack process errors are counted separately from timeouts below; the raw JSON re
 | 1000 / bounded | cp-sat | 1.548 | 8000 / 16979 | 57.754 | 59.601 | 266.719 | 1.013 | (7790, 116, 5515) | 0 / 5 | 3518473262 weighted | (6637, -10, 2572) |
 | 1000 / bounded | resolvo | 0.005 | 8000 / 15979 | 0.017 | 0.134 | 28.500 | 0.017 | (23290, 97, 5) | 0 / 0 | — | (22137, -29, -2938) |
 | 1000 / bounded | spack | — | — | — | 13.255 | 277.375 | — | — | 0 / 0 | — | — |
+| 1000 / bounded | lns-1s-serial | — | — | 0.913 | 0.939 | 37.219 | — | (3567, 119, 1880) | 0 / 0 | — | (2414, -7, -1063) |
+| 1000 / bounded | guided-lns-1s | — | — | 0.908 | 0.935 | 29.625 | — | (2922, 117, 1883) | 0 / 0 | — | (1769, -9, -1060) |
+| 1000 / bounded | lns-5s-serial | — | — | 4.763 | 4.789 | 37.719 | — | (1612, 123, 2385) | 0 / 0 | — | (459, -3, -558) |
+| 1000 / bounded | guided-lns-5s | — | — | 2.089 | 2.116 | 29.750 | — | (1951, 113, 2336) | 0 / 0 | — | (798, -13, -607) |
+| 1000 / bounded | clingo-serial | 1.713 | 8000 / 16982 | 0.369 | 2.189 | 209.055 | 0.197 | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
+| 1000 / bounded | rc2-serial | 0.400 | 8000 / 52744 | 2.042 | 2.561 | 106.570 | 1.967 | (1153, 126, 2943) | 5 / 0 | — | (0, 0, 0) |
 | 4000 / lower-only | pubgrub | — | — | 1.354 | 1.447 | 128.336 | — | (140904, 340, 2507) | 0 / 0 | — | (136445, -124, -8604) |
 | 4000 / lower-only | exact | — | — | — | 60.000 | — | — | — | 0 / 5 | — | — |
 | 4000 / lower-only | lns-5s | — | — | 4.818 | 4.912 | 129.465 | — | (10747, 410, 7750) | 0 / 0 | — | (6288, -54, -3361) |
@@ -122,6 +149,12 @@ Spack process errors are counted separately from timeouts below; the raw JSON re
 | 4000 / lower-only | cp-sat | 4.469 | 32000 / 67979 | 54.897 | 59.742 | 395.516 | — | — | 0 / 5 | 203455944009 weighted | — |
 | 4000 / lower-only | resolvo | 0.026 | 32000 / 63979 | 0.081 | 0.579 | 99.879 | 0.081 | (92852, 335, 0) | 0 / 0 | — | (88393, -129, -11111) |
 | 4000 / lower-only | spack | — | — | — | 18.174 | 346.699 | — | — | 0 / 0 | — | — |
+| 4000 / lower-only | lns-1s-serial | — | — | 1.223 | 1.319 | 128.852 | — | (140904, 340, 2507) | 0 / 0 | — | (136445, -124, -8604) |
+| 4000 / lower-only | guided-lns-1s | — | — | 0.930 | 1.046 | 100.883 | — | (71827, 339, 1123) | 0 / 0 | — | (67368, -125, -9988) |
+| 4000 / lower-only | lns-5s-serial | — | — | 4.833 | 4.941 | 130.102 | — | (14757, 389, 7046) | 0 / 0 | — | (10298, -75, -4065) |
+| 4000 / lower-only | guided-lns-5s | — | — | 4.786 | 4.909 | 101.508 | — | (12554, 389, 6873) | 0 / 0 | — | (8095, -75, -4238) |
+| 4000 / lower-only | clingo-serial | 17.138 | 32000 / 67982 | 4.410 | 21.709 | 758.684 | 2.906 | (4459, 464, 11111) | 5 / 0 | — | (0, 0, 0) |
+| 4000 / lower-only | rc2-serial | 1.685 | 32000 / 211032 | 31.173 | 33.077 | 329.605 | 30.822 | (4459, 464, 11111) | 5 / 0 | — | (0, 0, 0) |
 | 4000 / bounded | pubgrub | — | — | 1.236 | 1.332 | 128.477 | — | (140751, 337, 2545) | 0 / 0 | — | (136277, -128, -8572) |
 | 4000 / bounded | exact | — | — | — | 60.000 | — | — | — | 0 / 5 | — | — |
 | 4000 / bounded | lns-5s | — | — | 4.825 | 4.928 | 129.352 | — | (10896, 408, 7707) | 0 / 0 | — | (6422, -57, -3410) |
@@ -132,6 +165,12 @@ Spack process errors are counted separately from timeouts below; the raw JSON re
 | 4000 / bounded | cp-sat | 5.703 | 32000 / 67979 | 53.670 | 59.728 | 394.637 | — | — | 0 / 5 | 203455944011 weighted | — |
 | 4000 / bounded | resolvo | 0.026 | 32000 / 63979 | 0.083 | 0.588 | 99.883 | 0.083 | (92854, 335, 5) | 0 / 0 | — | (88380, -130, -11112) |
 | 4000 / bounded | spack | — | — | — | 17.480 | 346.820 | — | — | 0 / 0 | — | — |
+| 4000 / bounded | lns-1s-serial | — | — | 1.251 | 1.356 | 129.000 | — | (140751, 337, 2545) | 0 / 0 | — | (136277, -128, -8572) |
+| 4000 / bounded | guided-lns-1s | — | — | 0.933 | 1.044 | 100.883 | — | (71967, 339, 1124) | 0 / 0 | — | (67493, -126, -9993) |
+| 4000 / bounded | lns-5s-serial | — | — | 4.834 | 4.938 | 129.754 | — | (14297, 388, 7128) | 0 / 0 | — | (9823, -77, -3989) |
+| 4000 / bounded | guided-lns-5s | — | — | 4.787 | 4.914 | 101.383 | — | (11729, 398, 7150) | 0 / 0 | — | (7255, -67, -3967) |
+| 4000 / bounded | clingo-serial | 16.866 | 32000 / 67982 | 4.813 | 21.850 | 761.066 | 2.969 | (4474, 465, 11117) | 5 / 0 | — | (0, 0, 0) |
+| 4000 / bounded | rc2-serial | 1.693 | 32000 / 211032 | 34.571 | 36.384 | 331.410 | 34.223 | (4474, 465, 11117) | 5 / 0 | — | (0, 0, 0) |
 
 ## Spack breakdown
 

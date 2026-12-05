@@ -1,4 +1,5 @@
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::mpsc,
     thread,
@@ -15,7 +16,12 @@ use super::*;
 pub(super) struct Budget {
     pub started: Instant,
     pub seconds: u64,
-    pub seed: u64,
+    pub strategy: Strategy,
+}
+
+pub(super) enum Strategy {
+    Random(u64),
+    CostGuided,
 }
 
 type Choice = (Version, String);
@@ -42,8 +48,24 @@ pub(super) fn search(
         .packages
         .iter()
         .filter(|p| p.source != root.package.source)
-        .map(|p| (p.name.clone(), (p.version.clone(), "default".into())))
-        .collect();
+        .map(|p| {
+            let variant = match budget.strategy {
+                Strategy::Random(_) => "default".into(),
+                Strategy::CostGuided => model
+                    .best_entry(
+                        &PackageId {
+                            name: p.name.clone(),
+                            version: p.version.clone(),
+                            source: p.source.clone(),
+                        },
+                        abi,
+                    )?
+                    .name
+                    .clone(),
+            };
+            Ok((p.name.clone(), (p.version.clone(), variant)))
+        })
+        .collect::<Result<_, Box<dyn Error>>>()?;
     let mut releases = Releases::new();
     let mut parents = BTreeMap::<_, BTreeSet<_>>::new();
     let mut neighbors = BTreeMap::<_, BTreeSet<_>>::new();
@@ -92,30 +114,62 @@ pub(super) fn search(
     }
 
     let mut order: Vec<_> = incumbent.keys().cloned().collect();
-    let mut random = budget.seed;
+    let mut strategy = budget.strategy;
+    let mut attempted = BTreeSet::new();
     let mut changed = false;
     'search: loop {
-        for i in (1..order.len()).rev() {
-            random = random
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            order.swap(i, ((random >> 32) as usize) % (i + 1));
+        if Instant::now() >= deadline {
+            break;
+        }
+        match &mut strategy {
+            Strategy::Random(random) => {
+                for i in (1..order.len()).rev() {
+                    *random = random
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    order.swap(i, ((*random >> 32) as usize) % (i + 1));
+                }
+            }
+            Strategy::CostGuided => {
+                let costs = order
+                    .iter()
+                    .map(|name| {
+                        Ok((
+                            name.clone(),
+                            score(std::iter::once((name, &incumbent[name])), model, abi)?.0,
+                        ))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?;
+                rank_centers(&mut order, &costs);
+            }
         }
         let mut improved = false;
         for center in &order {
             if Instant::now() >= deadline {
                 break 'search;
             }
-            let mut free = BTreeSet::new();
-            let mut pending = VecDeque::from([center]);
-            while let Some(name) = pending.pop_front() {
-                if free.insert(name.clone()) {
-                    if free.len() == 16 {
-                        break;
+            let free = match strategy {
+                Strategy::Random(_) => {
+                    let mut free = BTreeSet::new();
+                    let mut pending = VecDeque::from([center]);
+                    while let Some(name) = pending.pop_front() {
+                        if free.insert(name.clone()) {
+                            if free.len() == 16 {
+                                break;
+                            }
+                            pending.extend(neighbors.get(name).into_iter().flatten());
+                        }
                     }
-                    pending.extend(neighbors.get(name).into_iter().flatten());
+                    free
                 }
-            }
+                Strategy::CostGuided => {
+                    let free = direct_neighborhood(center, &neighbors);
+                    if !attempted.insert(free.clone()) {
+                        continue;
+                    }
+                    free
+                }
+            };
             let (request, registry) = project(root, &releases, &parents, &incumbent, &free)?;
             let entries = Model(
                 free.iter()
@@ -170,6 +224,27 @@ pub(super) fn search(
         apply(&mut lock, root, &releases, &incumbent)?;
     }
     Ok((lock, variant_names(incumbent)))
+}
+
+fn rank_centers(order: &mut [PackageName], costs: &BTreeMap<PackageName, u64>) {
+    order.sort_by(|a, b| (Reverse(costs[a]), a).cmp(&(Reverse(costs[b]), b)));
+}
+
+fn direct_neighborhood(
+    center: &PackageName,
+    neighbors: &BTreeMap<PackageName, BTreeSet<PackageName>>,
+) -> BTreeSet<PackageName> {
+    std::iter::once(center)
+        .chain(
+            neighbors
+                .get(center)
+                .into_iter()
+                .flatten()
+                .filter(|name| *name != center),
+        )
+        .take(16)
+        .cloned()
+        .collect()
 }
 
 fn project(
@@ -331,6 +406,37 @@ mod tests {
     use boba_core::Target;
 
     use super::*;
+
+    #[test]
+    fn guided_neighborhood_ranks_misses_and_stays_one_hop() {
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| name.parse::<PackageName>().unwrap());
+        let mut order = vec![d.clone(), c.clone(), b.clone(), a.clone()];
+        let costs = BTreeMap::from([
+            (a.clone(), 1),
+            (b.clone(), 7),
+            (c.clone(), 7),
+            (d.clone(), 0),
+        ]);
+        rank_centers(&mut order, &costs);
+        assert_eq!(order, [b.clone(), c.clone(), a.clone(), d.clone()]);
+        let neighbors = BTreeMap::from([
+            (b.clone(), BTreeSet::from([a.clone(), c.clone()])),
+            (c.clone(), BTreeSet::from([b.clone(), d.clone()])),
+        ]);
+        assert_eq!(
+            direct_neighborhood(&b, &neighbors),
+            BTreeSet::from([a, b.clone(), c])
+        );
+        assert_eq!(direct_neighborhood(&d, &neighbors), BTreeSet::from([d]));
+        let mut names = (0..25)
+            .map(|i| format!("lib{i}").parse().unwrap())
+            .collect::<BTreeSet<_>>();
+        names.insert(b.clone());
+        let capped = direct_neighborhood(&b, &BTreeMap::from([(b.clone(), names)]));
+        assert_eq!(capped.len(), 16);
+        assert!(capped.contains(&b));
+        rank_centers(&mut [], &costs);
+    }
 
     #[test]
     fn projection_keeps_both_boundary_directions_and_version_ranks() {

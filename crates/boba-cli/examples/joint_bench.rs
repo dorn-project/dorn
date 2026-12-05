@@ -76,6 +76,19 @@ impl Model {
             .and_then(|versions| versions.get(&package.version))
             .map_or(&[], Vec::as_slice)
     }
+
+    fn best_entry(&self, package: &PackageId, abi: &AbiProfile) -> Result<&Entry, Box<dyn Error>> {
+        self.entries(package)
+            .iter()
+            .min_by_key(|entry| {
+                let variant = entry.variant(abi);
+                match variant.cached_abi(abi) {
+                    Some(producer) => (0, producer != abi, variant.options),
+                    None => (entry.cost, false, variant.options),
+                }
+            })
+            .ok_or_else(|| "no build variant".into())
+    }
 }
 
 impl BinaryCache for Model {
@@ -127,10 +140,9 @@ impl CostModel for Model {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, or resolvo";
     let mut args = env::args().skip(1);
-    let mode = args
-        .next()
-        .ok_or("expected pubgrub, exact, lns, or resolvo")?;
+    let mode = args.next().ok_or(MODES)?;
     let manifest = Manifest::from_path("boba.toml")?;
     let registry = LocalRegistry::open("registry")?;
     let source = registry.source().clone();
@@ -181,17 +193,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 version: package.version.clone(),
                 source: package.source.clone(),
             };
-            let entry = model
-                .entries(&id)
-                .iter()
-                .min_by_key(|entry| {
-                    let variant = entry.variant(&abi);
-                    match variant.cached_abi(&abi) {
-                        Some(producer) => (0, producer != &abi, variant.options),
-                        None => (entry.cost, false, variant.options),
-                    }
-                })
-                .ok_or("no build variant")?;
+            let entry = model.best_entry(&id, &abi)?;
             configs.insert(
                 id.key(),
                 vec![BuildConfig {
@@ -225,8 +227,28 @@ fn main() -> Result<(), Box<dyn Error>> {
         print!("{}", lock.to_string()?);
         return Ok(());
     }
+    let guided_seed = if mode == "guided-lns" {
+        Some(resolvo::lock(&request.roots[0], &registry)?.lock)
+    } else {
+        None
+    };
     let registries: Registries = BTreeMap::from([(source.clone(), Box::new(registry) as _)]);
     let (lock, variants) = match mode.as_str() {
+        "guided-lns" => lns::search(
+            &request.roots[0],
+            &registries,
+            guided_seed.ok_or("missing Resolvo seed")?,
+            &model,
+            &abi,
+            lns::Budget {
+                started,
+                seconds: args
+                    .next()
+                    .ok_or("expected LNS budget in seconds")?
+                    .parse()?,
+                strategy: lns::Strategy::CostGuided,
+            },
+        )?,
         "pubgrub" | "lns" => {
             let newest = PubGrubSolver.solve(&request, &registries)?;
             let mut preferences = BTreeMap::new();
@@ -295,7 +317,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     lns::Budget {
                         started,
                         seconds,
-                        seed,
+                        strategy: lns::Strategy::Random(seed),
                     },
                 )?
             } else {
@@ -331,7 +353,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .collect::<Result<_, Box<dyn Error>>>()?,
             )
         }
-        _ => return Err("expected pubgrub, exact, lns, or resolvo".into()),
+        _ => return Err(MODES.into()),
     };
     println!("{}", started.elapsed().as_nanos());
     println!("{}", serde_json::to_string(&variants)?);
