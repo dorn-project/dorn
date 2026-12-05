@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -187,6 +188,27 @@ def normalize(tool, text, model, work):
     return chosen, implicit
 
 
+def conan_python(executable):
+    entry = Path(executable)
+    if SYSTEM != "windows":
+        with entry.open("rb") as script:
+            header = script.readline(4096)
+        if header.startswith(b"#!"):
+            try:
+                args = shlex.split(header[2:].decode().strip())
+            except ValueError:
+                args = []
+            if args and Path(args[0]).name == "env":
+                args = args[1:]
+                if args and args[0] == "-S":
+                    args = args[1:]
+            if args and re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", Path(args[0]).name):
+                if python := shutil.which(args[0]):
+                    return [os.path.abspath(python), *args[1:]]
+    adjacent = entry.parent / ("python.exe" if SYSTEM == "windows" else "python")
+    return [str(adjacent) if adjacent.is_file() else sys.executable]
+
+
 def resolve(session, model, repeat):
     tool, work = session.tool, session.work
     universe.save(work / "universe.json", model)
@@ -196,10 +218,8 @@ def resolve(session, model, repeat):
     elif tool == "conan":
         universe.conan(work, model)
         session.conan_profile()
-        python = Path(session.command[0]).parent / ("python.exe" if SYSTEM == "windows" else "python")
-        if not python.is_file():
-            python = sys.executable
-        session.call([HERE / "export_conan.py", work / "recipes"], external=[str(python)])
+        session.call([HERE / "export_conan.py", work / "recipes"],
+                     external=conan_python(session.command[0]))
         args = ["graph", "info", ".", "--no-remote", "--format=json"]
     elif tool == "vcpkg":
         universe.vcpkg(work, model)
