@@ -62,6 +62,9 @@ pub(crate) fn run(
     let Project {
         registries, roots, ..
     } = load_project(manifest_path, paths, offline, true)?;
+    // Held until the roots are registered, so GC can't remove a pinned archive in between.
+    let cas = paths.map(|paths| LocalCas::open(&paths.cas)).transpose()?;
+    let _gc = cas.as_ref().map(|cas| cas.lock(false)).transpose()?;
     if profile {
         eprintln!("project inputs {:.6}s", started.elapsed().as_secs_f64());
     }
@@ -151,10 +154,9 @@ fn register_roots(
     manifest: &Path,
     lock: &Lockfile,
 ) -> Result<(), Error> {
-    let Some(paths) = paths else { return Ok(()) };
-    let cas = LocalCas::open(&paths.cas)?;
-    let _gc = cas.lock(false)?;
-    super::cache::register(paths, manifest, lock)
+    paths.map_or(Ok(()), |paths| {
+        super::cache::register(paths, manifest, lock)
+    })
 }
 
 #[derive(Default)]
