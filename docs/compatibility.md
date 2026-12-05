@@ -28,23 +28,23 @@ every build variant.
 | `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Untested | Pass (CMake policy minimum 3.5) |
 | `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Untested | Pass |
 | `libogg` | libogg 1.3.5 | Autotools; static | Local Dorn v1 | Pass | Not applicable (Autotools backend) | Pass |
-| `zstd` | zstd 1.5.7 | CMake; static, upstream CMake subdirectory | Local Dorn v1 | Pass | Untested | Untested |
-| `openssl` | OpenSSL 3.5.1 | Configure/Make via recipe; static, no apps or modules | Local Dorn v1 | Pass | Untested | Untested |
-| `libjpeg_turbo` | libjpeg-turbo 3.1.1 | CMake; static, no SIMD | Local Dorn v1 | Pass | Untested | Untested |
-| `boost` | Boost 1.88.0 | CMake; static Program_options and header-only Optional | Local Dorn v1 | Pass | Untested | Untested |
-| `abseil` | Abseil 20240722.0 | CMake; static, C++17 | Local Dorn v1 | Pass | Untested | Untested |
-| `protobuf` | Protobuf 28.3 | CMake; static, external Abseil, no protoc | Local Dorn v1 | Pass | Untested | Untested |
-| `curl` | curl 8.14.1 | CMake; static HTTP(S), OpenSSL and zlib | Local Dorn v1 | Pass | Untested | Untested |
-| `libxml2` | libxml2 2.14.4 | CMake; static, no iconv, Python, or modules | Local Dorn v1 | Pass | Untested | Untested |
-| `freetype` | FreeType 2.13.3 | CMake; static, requires libpng and zlib | Local Dorn v1 | Pass | Untested | Untested |
-| `harfbuzz` | HarfBuzz 11.2.1 | CMake; static, FreeType integration | Local Dorn v1 | Pass | Untested | Untested |
-| `glfw` | GLFW 3.4 | CMake; static, null platform, no graphics context | Local Dorn v1 | Pass | Untested | Untested |
-| `icu` | ICU 77.1 | Configure/Make via recipe; static libraries and Unicode data | Local Dorn v1 | Pass | Untested | Untested |
-| `json_records_cli` | JSON records CLI | CMake app; nlohmann/json, SQLite, fmt | Local Dorn v1 | Pass | Untested | Untested |
-| `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Untested | Untested |
-| `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Untested | Untested |
-| `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Untested | Untested |
-| `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Untested | Untested |
+| `zstd` | zstd 1.5.7 | CMake; static, upstream CMake subdirectory | Local Dorn v1 | Pass | Untested | Pass |
+| `openssl` | OpenSSL 3.5.1 | Configure/Make via recipe; static, no apps or modules | Local Dorn v1 | Pass | Untested | Pass |
+| `libjpeg_turbo` | libjpeg-turbo 3.1.1 | CMake; static, no SIMD | Local Dorn v1 | Pass | Untested | Pass |
+| `boost` | Boost 1.88.0 | CMake; static Program_options and header-only Optional | Local Dorn v1 | Pass | Untested | Pass |
+| `abseil` | Abseil 20240722.0 | CMake; static, C++17 | Local Dorn v1 | Pass | Untested | Pass |
+| `protobuf` | Protobuf 28.3 | CMake; static, external Abseil, no protoc | Local Dorn v1 | Pass | Untested | Pass |
+| `curl` | curl 8.14.1 | CMake; static HTTP(S), OpenSSL and zlib | Local Dorn v1 | Pass | Untested | Pass |
+| `libxml2` | libxml2 2.14.4 | CMake; static, no iconv, Python, or modules | Local Dorn v1 | Pass | Untested | Pass |
+| `freetype` | FreeType 2.13.3 | CMake; static, requires libpng and zlib | Local Dorn v1 | Pass | Untested | Pass |
+| `harfbuzz` | HarfBuzz 11.2.1 | CMake; static, FreeType integration | Local Dorn v1 | Pass | Untested | Pass (Apple frameworks linked) |
+| `glfw` | GLFW 3.4 | CMake; static, null platform, no graphics context | Local Dorn v1 | Pass | Untested | Pass |
+| `icu` | ICU 77.1 | Configure/Make via recipe; static libraries and Unicode data | Local Dorn v1 | Pass | Untested | Pass (bundled data, no Python) |
+| `json_records_cli` | JSON records CLI | CMake app; nlohmann/json, SQLite, fmt | Local Dorn v1 | Pass | Untested | Pass |
+| `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Untested | Pass |
+| `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Untested | Pass |
+| `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Untested | Pass |
+| `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Untested | Pass |
 
 The two consumer CLIs declare their dependencies in `dorn.toml` and are
 published to the temporary registry. Dorn's build command builds dependencies

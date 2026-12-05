@@ -1242,6 +1242,12 @@ archive(png png16_static libpng16_static png16)
 archive(zlib zlibstatic z)
 target_include_directories(consumer PRIVATE "${CMAKE_PREFIX_PATH}/include/freetype2")
 target_link_libraries(consumer PRIVATE ${hb} ${ft} ${png} ${zlib})
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  find_library(core_foundation CoreFoundation REQUIRED)
+  find_library(core_graphics CoreGraphics REQUIRED)
+  find_library(core_text CoreText REQUIRED)
+  target_link_libraries(consumer PRIVATE ${core_foundation} ${core_graphics} ${core_text})
+endif()
 if(UNIX)
   target_link_libraries(consumer PRIVATE m)
 endif()
@@ -1313,6 +1319,10 @@ program = "sh"
 args = ["-ec", '''
 src="$PWD"
 cd "$DORN_BUILD_DIR"
+# This release ships data/in; don't run a sandbox-incompatible Python to regenerate test rules.
+if [ "$(uname -s)" = Darwin ]; then
+    export ac_cv_prog_PYTHON=
+fi
 "$src/source/configure" --prefix="$DORN_INSTALL_DIR" --enable-static --disable-shared --disable-tests --disable-samples --disable-extras --disable-icuio --with-data-packaging=static
 make -j4
 make install
