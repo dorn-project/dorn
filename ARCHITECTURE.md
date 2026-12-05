@@ -323,8 +323,10 @@ the install prefix, so a compiler invocation alone cannot satisfy the backend co
 ### ADR-18 — Accepted: set ELF RUNPATH at build time
 
 On Linux, CMake defaults `CMAKE_INSTALL_RPATH` to `$ORIGIN/../lib`; Meson adds the same
-linker option through `LDFLAGS`, since Meson has no global `install_rpath` option. A
-project can still set per-target paths or override build options. Artifact capture
+linker option through `LDFLAGS`, since Meson has no global `install_rpath` option.
+The recipe backend links shared libraries with basename SONAMEs and `$ORIGIN` RUNPATH,
+and executables with `$ORIGIN/../lib` RUNPATH. A project using CMake or Meson can
+still set per-target paths or override build options. Artifact capture
 parses ELF dynamic metadata and clears the relocation flag only for a RUNPATH made
 entirely of origin-relative entries and no absolute or relative path in DT_NEEDED.
 Using the build system instead of `patchelf` keeps published bytes immutable. Boba

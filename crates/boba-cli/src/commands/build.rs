@@ -267,7 +267,7 @@ fn record_backend_options(
     target: &Target,
 ) {
     match (&target.os, backend) {
-        (Os::Linux, "cmake" | "meson") => {
+        (Os::Linux, "cmake" | "meson" | "recipe") => {
             options.insert("boba.elf-rpath".into(), "origin-v1".into());
             if backend == "meson" && host != target {
                 options.insert("boba.meson-cross-pkg-config".into(), "1".into());
@@ -348,6 +348,26 @@ mod tests {
     use boba_core::{Digest, PackageId, SourceId, Version};
 
     use super::*;
+
+    #[test]
+    fn elf_recipe_revision_invalidates_old_cache_keys() {
+        let mut input = BuildKeyInput {
+            package: PackageId {
+                name: "test".parse().unwrap(),
+                version: "1.0.0".parse().unwrap(),
+                source: SourceId::default_registry(),
+            },
+            source_checksum: Digest::of(b"same source"),
+            abi_fingerprint: Digest::of(b"same ABI"),
+            options: BTreeMap::from([("boba.backend".into(), "recipe".into())]),
+            dependency_keys: Vec::new(),
+        };
+        let stale_key = BuildKey::compute(&input);
+        let target = "x86_64-linux-gnu".parse().unwrap();
+        record_backend_options(&mut input.options, "recipe", &target, &target);
+        assert_eq!(input.options["boba.elf-rpath"], "origin-v1");
+        assert_ne!(BuildKey::compute(&input), stale_key);
+    }
 
     #[test]
     fn darwin_backend_revision_invalidates_old_cache_keys() {

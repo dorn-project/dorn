@@ -595,23 +595,38 @@ impl Driver<'_> {
         if self.msvc {
             args.extend(msvc_output_args(output, import_lib));
         } else {
-            let darwin = self.ctx.toolchain.target.os == Os::Macos;
+            let os = &self.ctx.toolchain.target.os;
+            let darwin = *os == Os::Macos;
+            let elf = *os == Os::Linux;
             if shared {
                 args.push(if darwin { "-dynamiclib" } else { "-shared" }.into());
-                if darwin {
+                if darwin || elf {
                     let filename = output
                         .file_name()
                         .ok_or_else(|| invalid("missing library filename"))?;
-                    args.extend([
-                        "-Xlinker".into(),
-                        "-install_name".into(),
-                        "-Xlinker".into(),
-                        prefixed("@rpath/", filename),
-                    ]);
+                    if darwin {
+                        args.extend([
+                            "-Xlinker".into(),
+                            "-install_name".into(),
+                            "-Xlinker".into(),
+                            prefixed("@rpath/", filename),
+                        ]);
+                    } else {
+                        args.push(prefixed("-Wl,-soname,", filename));
+                    }
                 }
             }
             if darwin {
                 args.push("-Wl,-rpath,@loader_path/../lib".into());
+            } else if elf {
+                args.push(
+                    if shared {
+                        "-Wl,--enable-new-dtags,-rpath,$ORIGIN"
+                    } else {
+                        "-Wl,--enable-new-dtags,-rpath,$ORIGIN/../lib"
+                    }
+                    .into(),
+                );
             }
             args.extend(darwin_args(
                 self.ctx.darwin_target(),
@@ -846,6 +861,85 @@ mod tests {
             ]
         );
         assert_eq!(darwin_args(None, None).count(), 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn elf_recipe_driver_flags_for_gcc_and_clang() {
+        let noop = boba_toolchain::ProbeEnv::from_process()
+            .find_program(Path::new("true"))
+            .unwrap();
+        for (family, cc, cxx) in [
+            (CompilerFamily::Gcc, "gcc", "g++"),
+            (CompilerFamily::Clang, "clang", "clang++"),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut ctx = crate::cmake::tests::context(temp.path());
+            ctx.toolchain.compiler.family = family;
+            ctx.toolchain.cc = temp.path().join(cc);
+            ctx.toolchain.cxx = Some(temp.path().join(cxx));
+            for tool in [&ctx.toolchain.cc, ctx.toolchain.cxx.as_ref().unwrap()] {
+                std::os::unix::fs::symlink(&noop, tool).unwrap();
+            }
+            fs::create_dir(&ctx.source_dir).unwrap();
+            let recipe_text = r#"
+recipe = 1
+[package]
+name = "test"
+version = "1.0.0"
+[source]
+url = "https://recipe.invalid/source.tar.gz"
+checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+[[library]]
+name = "mixed"
+kind = "shared"
+sources = ["mixed.c", "mixed.cpp"]
+c-standard = "c11"
+cxx-standard = "c++17"
+[[executable]]
+name = "consumer"
+sources = ["main.c"]
+link = ["mixed"]
+"#;
+            fs::write(ctx.source_dir.join("recipe.toml"), recipe_text).unwrap();
+            for source in ["mixed.c", "mixed.cpp", "main.c"] {
+                fs::write(ctx.source_dir.join(source), "").unwrap();
+            }
+            RecipeBackend.configure(&ctx).unwrap();
+            RecipeBackend.build(&ctx).unwrap();
+            let db: Vec<serde_json::Value> = serde_json::from_slice(
+                &fs::read(ctx.build_dir.join("compile_commands.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(db.len(), 3);
+            for (entry, (tool, standard)) in db.iter().zip([
+                (&ctx.toolchain.cc, Some("-std=c11")),
+                (ctx.toolchain.cxx.as_ref().unwrap(), Some("-std=c++17")),
+                (&ctx.toolchain.cc, None),
+            ]) {
+                let args = entry["arguments"].as_array().unwrap();
+                assert_eq!(args[0].as_str(), tool.to_str());
+                assert!(args.iter().any(|arg| arg == "-fPIC"), "{args:?}");
+                assert_eq!(
+                    args.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .find(|arg| arg.starts_with("-std=")),
+                    standard
+                );
+            }
+            let log = fs::read_to_string(ctx.build_dir.join("boba-recipe.log")).unwrap();
+            let lines: Vec<_> = log.lines().collect();
+            let cxx = format!("{:?}", ctx.toolchain.cxx.unwrap());
+            assert_eq!(lines.len(), 5, "{log}");
+            assert!(lines[2].starts_with(&cxx), "{log}");
+            assert!(lines[2].contains(r#""-shared", "-Wl,-soname,libmixed.so", "-Wl,--enable-new-dtags,-rpath,$ORIGIN""#), "{log}");
+            assert!(lines[4].starts_with(&cxx), "{log}");
+            assert!(
+                lines[4].contains(r#""-Wl,--enable-new-dtags,-rpath,$ORIGIN/../lib""#),
+                "{log}"
+            );
+            assert!(!lines[4].contains("-soname"), "{log}");
+        }
     }
 
     #[cfg(not(target_os = "macos"))]
