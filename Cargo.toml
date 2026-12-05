@@ -9,7 +9,6 @@ rust-version = "1.85"
 publish = false
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/dorn-project/dorn"
-homepage = "https://github.com/dorn-project/dorn"
 documentation = "https://github.com/dorn-project/dorn/tree/main/docs"
 keywords = ["package-manager", "cpp", "c", "build", "cmake"]
 categories = ["development-tools::build-utils", "command-line-utilities"]
@@ -30,7 +29,6 @@ dorn-cache = { path = "crates/dorn-cache", version = "0.1.0" }
 dorn-build = { path = "crates/dorn-build", version = "0.1.0" }
 dorn-install = { path = "crates/dorn-install", version = "0.1.0" }
 dorn-migrate = { path = "crates/dorn-migrate", version = "0.1.0" }
-dorn-import = { path = "crates/dorn-import", version = "0.1.0" }
 assert_cmd = "2"
 base64 = "0.22"
 blake3 = "1"
