@@ -213,3 +213,58 @@ Times to proof are medians over proved runs, measured from the same in-process s
 | 1000 / bounded | (3002, 116, 1863) | (2922, 117, 1883) | (3002, 116, 1863) | (1951, 113, 2336) | (3002, 116, 1863) | (1849, -10, -1080) | 0/5 | — |
 | 4000 / lower-only | (74892, 337, 955) | (71827, 339, 1123) | (74892, 337, 955) | (12554, 389, 6873) | (74892, 337, 955) | (70433, -127, -10156) | 0/5 | — |
 | 4000 / bounded | (78767, 340, 731) | (71967, 339, 1124) | (78767, 340, 731) | (11729, 398, 7150) | (78767, 340, 731) | (74293, -125, -10386) | 0/5 | — |
+
+## Dominance presolve comparison
+
+Five fresh serial repeats per cell; order reversed on alternating repeats. All 40 completed ExactSolver proofs (20 per mode) and 30 Clingo proofs matched the prior serial Clingo/RC2 proofs. Both exact modes timed out in all ten 4000-package runs per mode.
+
+The prototype was dropped. It removed only 0.09–1.00% of the full exact MILP variables and did not consistently improve wall time or RSS (no pair of modes improved either by at least 5% in the median and in the same direction in at least four of five repeats). Under equal LNS budgets, it won one median-objective comparison, lost four, and tied seven. The single win was at 4000 lower-only/1 s: 13.0% lower median miss cost, but only three of five paired trials improved; one pair returned the unmodified seed in both modes.
+
+The prototype used the existing effective ABI/cache option for each variant, then the existing lexicographically best variant per release. It did not enumerate cache artifacts and source builds as separate choices. A release could replace another release of the same package only if it met the root constraints, did no worse on any objective component, satisfied every incoming dependency that accepted the removed release, and required only packages and version sets implied by the removed release's dependencies. The prototype fixed singletons only for mandatory packages and propagated their version constraints and the loss of dependency support.
+
+Counts are medians per trial. Before counts include one effective cache/build option per input variant on each reachable release; ExactSolver already folds variants to one objective-minimizing representative per release. Consequently the variables-before count, not the raw candidate count, is the unpresolved MILP size. After candidate counts include fixed choices, whereas after variable counts do not. LNS totals sum completed neighborhoods only, so totals across budgets need not cover the same number of subproblems. Exact timeout wall includes watchdog teardown.
+
+| Workload | Solver | Wall s | RSS MiB | Objective | Gap | Proved / timeout | Candidates before → after | Variables before → after |
+|---|---|---:|---:|---|---|---:|---|---|
+| 250 / lower-only | exact | 0.376 | 27.527 | (273, 26, 739) | (0, 0, 0) | 5 / 0 | — | — |
+| 250 / lower-only | exact-presolve | 0.364 | 30.398 | (273, 26, 739) | (0, 0, 0) | 5 / 0 | 4000 → 1985 | 2000 → 1985 |
+| 250 / lower-only | guided-lns-1s | 0.538 | 11.996 | (357, 24, 572) | (84, -2, -167) | 0 / 0 | — | — |
+| 250 / lower-only | guided-lns-presolve-1s | 0.548 | 11.621 | (357, 24, 572) | (84, -2, -167) | 0 / 0 | 38652 → 8988 | 19326 → 7840 |
+| 250 / lower-only | guided-lns-5s | 0.542 | 12.246 | (357, 24, 572) | (84, -2, -167) | 0 / 0 | — | — |
+| 250 / lower-only | guided-lns-presolve-5s | 0.542 | 11.871 | (357, 24, 572) | (84, -2, -167) | 0 / 0 | 38652 → 8988 | 19326 → 7840 |
+| 250 / lower-only | clingo | 2.687 | 91.656 | (273, 26, 739) | (0, 0, 0) | 5 / 0 | — | — |
+| 250 / bounded | exact | 0.358 | 27.648 | (273, 26, 739) | (0, 0, 0) | 5 / 0 | — | — |
+| 250 / bounded | exact-presolve | 0.355 | 28.523 | (273, 26, 739) | (0, 0, 0) | 5 / 0 | 3998 → 1979 | 1999 → 1979 |
+| 250 / bounded | guided-lns-1s | 0.546 | 11.629 | (339, 24, 571) | (66, -2, -168) | 0 / 0 | — | — |
+| 250 / bounded | guided-lns-presolve-1s | 0.574 | 11.625 | (339, 24, 571) | (66, -2, -168) | 0 / 0 | 38810 → 8987 | 19405 → 7836 |
+| 250 / bounded | guided-lns-5s | 0.544 | 12.027 | (339, 24, 571) | (66, -2, -168) | 0 / 0 | — | — |
+| 250 / bounded | guided-lns-presolve-5s | 0.535 | 12.125 | (339, 24, 571) | (66, -2, -168) | 0 / 0 | 38810 → 8987 | 19405 → 7836 |
+| 250 / bounded | clingo | 2.012 | 91.535 | (273, 26, 739) | (0, 0, 0) | 5 / 0 | — | — |
+| 1000 / lower-only | exact | 7.521 | 64.504 | (1153, 126, 2943) | (0, 0, 0) | 5 / 0 | — | — |
+| 1000 / lower-only | exact-presolve | 7.464 | 66.875 | (1153, 126, 2943) | (0, 0, 0) | 5 / 0 | 16000 → 7976 | 8000 → 7976 |
+| 1000 / lower-only | guided-lns-1s | 0.938 | 29.629 | (3051, 119, 1842) | (1898, -7, -1101) | 0 / 0 | — | — |
+| 1000 / lower-only | guided-lns-presolve-1s | 0.939 | 29.754 | (3051, 119, 1842) | (1898, -7, -1101) | 0 / 0 | 52562 → 12656 | 26281 → 10827 |
+| 1000 / lower-only | guided-lns-5s | 2.268 | 30.000 | (1951, 113, 2336) | (798, -13, -607) | 0 / 0 | — | — |
+| 1000 / lower-only | guided-lns-presolve-5s | 2.223 | 30.125 | (1951, 113, 2336) | (798, -13, -607) | 0 / 0 | 153022 → 35118 | 76511 → 30498 |
+| 1000 / lower-only | clingo | 2.395 | 209.004 | (1153, 126, 2943) | (0, 0, 0) | 5 / 0 | — | — |
+| 1000 / bounded | exact | 7.253 | 64.375 | (1153, 126, 2943) | (0, 0, 0) | 5 / 0 | — | — |
+| 1000 / bounded | exact-presolve | 7.228 | 66.875 | (1153, 126, 2943) | (0, 0, 0) | 5 / 0 | 15998 → 7971 | 7999 → 7970 |
+| 1000 / bounded | guided-lns-1s | 0.936 | 29.625 | (2925, 117, 1882) | (1772, -9, -1061) | 0 / 0 | — | — |
+| 1000 / bounded | guided-lns-presolve-1s | 0.937 | 29.750 | (3002, 116, 1863) | (1849, -10, -1080) | 0 / 0 | 54770 → 13167 | 27385 → 11253 |
+| 1000 / bounded | guided-lns-5s | 2.144 | 30.004 | (1951, 113, 2336) | (798, -13, -607) | 0 / 0 | — | — |
+| 1000 / bounded | guided-lns-presolve-5s | 2.287 | 30.129 | (1951, 113, 2336) | (798, -13, -607) | 0 / 0 | 152928 → 35055 | 76464 → 30406 |
+| 1000 / bounded | clingo | 2.189 | 209.000 | (1153, 126, 2943) | (0, 0, 0) | 5 / 0 | — | — |
+| 4000 / lower-only | exact | 60.018 | 211.758 | — | — | 0 / 5 | — | — |
+| 4000 / lower-only | exact-presolve | 60.019 | 222.504 | — | — | 0 / 5 | 64000 → 31972 | 32000 → 31972 |
+| 4000 / lower-only | guided-lns-1s | 1.041 | 101.004 | (91491, 336, 61) | (87032, -128, -11050) | 0 / 0 | — | — |
+| 4000 / lower-only | guided-lns-presolve-1s | 1.069 | 101.008 | (79623, 338, 690) | (75164, -126, -10421) | 0 / 0 | 5590 → 1517 | 2795 → 1242 |
+| 4000 / lower-only | guided-lns-5s | 4.913 | 101.383 | (11746, 397, 7116) | (7287, -67, -3995) | 0 / 0 | — | — |
+| 4000 / lower-only | guided-lns-presolve-5s | 4.909 | 101.258 | (11794, 397, 7096) | (7335, -67, -4015) | 0 / 0 | 254394 → 61643 | 127197 → 51656 |
+| 4000 / lower-only | clingo | 21.873 | 759.703 | (4459, 464, 11111) | (0, 0, 0) | 5 / 0 | — | — |
+| 4000 / bounded | exact | 60.017 | 211.754 | — | — | 0 / 5 | — | — |
+| 4000 / bounded | exact-presolve | 60.018 | 222.254 | — | — | 0 / 5 | 63998 → 31969 | 31999 → 31969 |
+| 4000 / bounded | guided-lns-1s | 1.048 | 101.008 | (77791, 338, 777) | (73317, -127, -10340) | 0 / 0 | — | — |
+| 4000 / bounded | guided-lns-presolve-1s | 1.057 | 101.012 | (78454, 339, 746) | (73980, -126, -10371) | 0 / 0 | 6090 → 1644 | 3045 → 1341 |
+| 4000 / bounded | guided-lns-5s | 4.904 | 101.258 | (11771, 397, 7123) | (7297, -68, -3994) | 0 / 0 | — | — |
+| 4000 / bounded | guided-lns-presolve-5s | 4.910 | 101.262 | (11846, 396, 7106) | (7372, -69, -4011) | 0 / 0 | 255418 → 61888 | 127709 → 51864 |
+| 4000 / bounded | clingo | 21.766 | 761.055 | (4474, 465, 11117) | (0, 0, 0) | 5 / 0 | — | — |
