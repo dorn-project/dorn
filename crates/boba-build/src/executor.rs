@@ -28,7 +28,6 @@ pub struct ExecutionContext<'a> {
 
 pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
     let host = Target::host();
-    crate::cross_arch(&host, &ctx.toolchain.target)?;
     let build_root = std::path::absolute(ctx.build_root)?;
     let staging = std::path::absolute(ctx.staging_root)?;
     fs::create_dir_all(&staging)?;
@@ -36,6 +35,11 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
         if matches!(unit.action, Action::FetchBinary { .. }) {
             continue;
         }
+        let backend = ctx
+            .backends
+            .get(&unit.package)
+            .ok_or_else(|| Error::Recipe(format!("missing backend for {:?}", unit.package)))?;
+        backend.validate_target(&host, &ctx.toolchain.target)?;
         let mut visited = BTreeSet::new();
         let mut deps = unit.deps.clone();
         let mut prefixes = Vec::new();
@@ -92,10 +96,6 @@ pub fn execute(plan: &Plan, ctx: &ExecutionContext<'_>) -> Result<(), Error> {
             jobs: ctx.jobs,
             allow_unsandboxed: ctx.allow_unsandboxed,
         };
-        let backend = ctx
-            .backends
-            .get(&unit.package)
-            .ok_or_else(|| Error::Recipe(format!("missing backend for {:?}", unit.package)))?;
         let non_hermetic = backend.non_hermetic(&context)?;
         backend.configure(&context)?;
         backend.build(&context)?;

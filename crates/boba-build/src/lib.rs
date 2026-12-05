@@ -198,6 +198,9 @@ impl BuildContext {
 
 pub trait BuildBackend {
     fn name(&self) -> &'static str;
+    fn validate_target(&self, host: &Target, target: &Target) -> Result<(), Error> {
+        cross_arch(host, target).map(|_| ())
+    }
     fn configure(&self, context: &BuildContext) -> Result<(), Error>;
     fn build(&self, context: &BuildContext) -> Result<(), Error>;
     fn install(&self, context: &BuildContext) -> Result<(), Error>;

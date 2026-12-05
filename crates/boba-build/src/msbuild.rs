@@ -12,9 +12,23 @@ use crate::{BuildBackend, BuildContext, Error, cmake::run_program};
 
 pub struct MsBuildBackend;
 
+impl MsBuildBackend {
+    pub fn supports_target(target: &Target) -> bool {
+        target_platform(target).is_some()
+    }
+}
+
 impl BuildBackend for MsBuildBackend {
     fn name(&self) -> &'static str {
         "msbuild"
+    }
+
+    fn validate_target(&self, host: &Target, target: &Target) -> Result<(), Error> {
+        if host.os == Os::Windows && Self::supports_target(target) {
+            Ok(())
+        } else {
+            Err(Error::UnsupportedPlatform("MSBuild"))
+        }
     }
 
     fn configure(&self, ctx: &BuildContext) -> Result<(), Error> {
@@ -238,6 +252,17 @@ mod tests {
         ] {
             assert_eq!(target_platform(&triple.parse().unwrap()), platform);
         }
+    }
+
+    #[test]
+    fn executor_target_validation_allows_msbuild_cross_architecture() {
+        let host = "x86_64-windows-msvc".parse().unwrap();
+        let target = "aarch64-windows-msvc".parse().unwrap();
+        assert!(MsBuildBackend.validate_target(&host, &target).is_ok());
+        assert!(crate::CMakeBackend.validate_target(&host, &target).is_err());
+        let linux = "x86_64-linux-gnu".parse().unwrap();
+        assert!(MsBuildBackend.validate_target(&linux, &target).is_err());
+        assert!(MsBuildBackend.validate_target(&host, &linux).is_err());
     }
 
     #[test]

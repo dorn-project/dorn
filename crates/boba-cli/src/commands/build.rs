@@ -252,9 +252,7 @@ pub(crate) fn build_backend(
         "meson" => Ok(&MesonBackend),
         "recipe" => Ok(&RecipeBackend),
         "autotools" if AutotoolsBackend::supports_target(target) => Ok(&AutotoolsBackend),
-        "msbuild"
-            if cfg!(windows) && target.os == Os::Windows && target.env == boba_core::Env::Msvc =>
-        {
+        "msbuild" if cfg!(windows) && MsBuildBackend::supports_target(target) => {
             Ok(&MsBuildBackend)
         }
         _ => Err(Error::UnsupportedBackend {
