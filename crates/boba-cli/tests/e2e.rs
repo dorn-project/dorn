@@ -1482,7 +1482,14 @@ fn lz4_recipe_builds_and_links_without_cmake() {
 fn elf_recipe_shared_libraries_load_from_a_relocated_prefix() {
     use boba_cache::BinaryCache;
 
+    let env = boba_toolchain::ProbeEnv::from_process();
+    let compiler_path = |name: &str| {
+        env.find_program(Path::new(name)).unwrap_or_else(|| {
+            panic!("{name} is required for the ELF recipe test but was not found on PATH")
+        })
+    };
     for (cc, cxx) in [("gcc", "g++"), ("clang", "clang++")] {
+        let (cc_path, cxx_path) = (compiler_path(cc), compiler_path(cxx));
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let registry = root.join("registry");
@@ -1581,8 +1588,8 @@ fixture = { url = "registry" }
             command_output(
                 Command::new(env!("CARGO_BIN_EXE_boba"))
                     .current_dir(root)
-                    .env("CC", cc)
-                    .env("CXX", cxx)
+                    .env("CC", &cc_path)
+                    .env("CXX", &cxx_path)
                     .env_remove("CXXFLAGS")
                     .env_remove("LD_LIBRARY_PATH")
                     .env_remove("LD_PRELOAD")
@@ -1596,15 +1603,16 @@ fixture = { url = "registry" }
             serde_json::from_slice(&fs::read(root.join(".boba/compile_commands.json")).unwrap())
                 .unwrap();
         assert_eq!(db.len(), 3);
-        for (entry, (source, compiler)) in
-            db.iter()
-                .zip([("main.c", cc), ("probe.c", cc), ("value.cpp", cxx)])
-        {
+        for (entry, (source, compiler)) in db.iter().zip([
+            ("main.c", &cc_path),
+            ("probe.c", &cc_path),
+            ("value.cpp", &cxx_path),
+        ]) {
             assert!(Path::new(entry["file"].as_str().unwrap()).ends_with(source));
             let args = entry["arguments"].as_array().unwrap();
-            assert!(Path::new(args[0].as_str().unwrap()).ends_with(compiler));
+            assert_eq!(Path::new(args[0].as_str().unwrap()), compiler);
             assert!(args.iter().any(|arg| arg == "-fPIC"), "{args:?}");
-            if compiler == cxx {
+            if compiler == &cxx_path {
                 assert!(args.iter().any(|arg| arg == "-std=c++17"), "{args:?}");
             }
         }
