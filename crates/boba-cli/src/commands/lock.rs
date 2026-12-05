@@ -322,8 +322,8 @@ fn optimize(
                     continue;
                 }
                 if increases_plan_cost(
-                    &plan_request(lock, registries, target)?,
-                    &plan_request(fallback, registries, target)?,
+                    &plan_request(&pinned(lock, registries)?, registries, target)?,
+                    &plan_request(&pinned(fallback, registries)?, registries, target)?,
                     &cache,
                 )? {
                     return Err(format!(
@@ -473,6 +473,8 @@ fn prefer_cached_lock(
     if &cached == baseline {
         return Ok(None);
     }
+    let baseline = &pinned(baseline, registries)?;
+    let cached = pinned(&cached, registries)?;
     let candidates = [baseline, &cached]
         .into_iter()
         .map(|lock| plan_request(lock, registries, target))
@@ -736,6 +738,12 @@ pub(super) fn load_project(
         roots,
         cache: cache_config(&doc)?,
     })
+}
+
+fn pinned(lock: &Lockfile, registries: &Registries) -> Result<Lockfile, Error> {
+    let mut lock = lock.clone();
+    pin_foreign_archives(&mut lock, registries)?;
+    Ok(lock)
 }
 
 /// Conan/vcpkg listings carry stand-in checksums; download and verify only the selected
