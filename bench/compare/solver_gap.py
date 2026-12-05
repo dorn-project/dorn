@@ -144,14 +144,15 @@ def report(data):
                          key=scores.get, default=None)
             if better and "auto" in scores and scores["auto"] <= scores[better]:
                 better = None
-            decisions = ", ".join(sorted({s.get("decision", "unavailable") for s in rows["auto"]}))
+            decisions = ", ".join(sorted({s.get("decision", "unavailable") for s in rows.get("auto", [])}))
 
             def gap(mode):
                 return tuple(a - b for a, b in zip(scores[mode], ref)) if mode in scores else "—"
 
-            fallbacks = sum(s["status"] == "fallback" for s in rows["hybrid"])
+            hybrid = rows.get("hybrid", [])
+            fallbacks = sum(s["status"] == "fallback" for s in hybrid)
             lines.append(f"| {graph['name']} | {block['seconds']} | {gap('hybrid')} | "
-                         f"{fallbacks}/{len(rows['hybrid'])} | {decisions} | {better or '—'} |")
+                         f"{fallbacks}/{len(hybrid)} | {decisions or '—'} | {better or '—'} |")
             for mode, samples in rows.items():
                 wall = median(s["wall_seconds"] for s in samples)
                 rss = median(s["peak_rss_bytes"] for s in samples) / 2**20
@@ -177,16 +178,29 @@ def main():
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--family", nargs="+", choices=(*universe.FAMILIES, "vcpkg", "spack"),
                         default=[*universe.FAMILIES, "vcpkg", "spack"])
+    parser.add_argument("--cell", action="append", default=[], help="rerun GRAPH:SECONDS (repeatable)")
+    parser.add_argument("--solver", nargs="+", choices=SOLVERS, default=SOLVERS)
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or args.repeat < 1 or args.real_limit < 1:
         parser.error("requires Linux, a positive real-world limit and at least one repeat")
     scratch = args.scratch.resolve()
     scratch.mkdir(parents=True, exist_ok=False)
     seed = PINS["baseline"]["seed"]
+    cells = {(f"{family}-{size}", budget) for family in args.family
+             for size in (args.sizes if family in universe.FAMILIES else [args.real_limit])
+             for budget in BUDGETS}
+    if args.cell:
+        requested = {tuple(cell.rsplit(":", 1)) for cell in args.cell}
+        cells = {(name, budget) for name, budget in cells if (name, str(budget)) in requested}
+        if len(cells) != len(requested):
+            parser.error("unknown graph or budget in --cell")
     data = dict(platform=platform.platform(), seed=seed, repeat=args.repeat, graphs=[])
     for family in args.family:
         for size in args.sizes if family in universe.FAMILIES else [args.real_limit]:
             name = f"{family}-{size}"
+            budgets = [budget for budget in BUDGETS if (name, budget) in cells]
+            if not budgets:
+                continue
             model = (universe.structured(family, size, seed) if family in universe.FAMILIES else
                      extract(args.tools.resolve() / family, family, size))
             costs = generate_costs(model, seed, name)
@@ -200,11 +214,12 @@ def main():
                          sha256=checksum([model, costs]), budgets=[])
             if "provenance" in model:
                 graph["provenance"] = model["provenance"]
-            for budget in BUDGETS:
-                rows = {solver: [] for solver in SOLVERS}
+            for budget in budgets:
+                rows = {solver: [] for solver in args.solver}
                 for repeat in range(args.repeat):
                     # Rotate order to spread warm-cache and elapsed-time effects.
-                    for solver in SOLVERS[repeat % len(SOLVERS):] + SOLVERS[:repeat % len(SOLVERS)]:
+                    offset = repeat % len(args.solver)
+                    for solver in args.solver[offset:] + args.solver[:offset]:
                         output = work / f"{budget}-{repeat}-{solver}"
                         sample = (measure(work, solver, output, budget) if solver in ("clingo", "rc2") else
                                   rust_trial(args.exe.resolve(), work, output, model, costs, solver, budget))

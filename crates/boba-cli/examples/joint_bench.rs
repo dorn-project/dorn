@@ -243,6 +243,23 @@ fn main() -> Result<(), Box<dyn Error>> {
             .map(|entry| entry.variant(&abi))
             .collect()
     };
+    if mode == "features" {
+        let extract = Instant::now();
+        let features = ExactSolver {
+            abis: std::slice::from_ref(&abi),
+            variants: &|_, id| variants_for(id),
+        }
+        .model_features(&request, &registries)?;
+        println!(
+            "{}",
+            serde_json::json!({
+                "candidates": features.candidates, "variables": features.variables,
+                "edges": features.edges, "spread": features.cost_spread,
+                "components": features.component_variables, "seconds": extract.elapsed().as_secs_f64()
+            })
+        );
+        return Ok(());
+    }
     let (lock, variants) = match mode.as_str() {
         "guided-lns" => lns::search(
             &request.roots[0],
@@ -317,13 +334,21 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let seconds = args.next().ok_or("expected optimization budget")?.parse()?;
                 println!("fallback {}", serde_json::to_string(&lock.to_string()?)?);
                 io::stdout().flush()?;
+                let profile = env::var_os("BOBA_BENCH_PROFILE").is_some();
+                if profile {
+                    eprintln!("baseline {:.6}s", started.elapsed().as_secs_f64());
+                }
                 let exact = ExactSolver {
                     abis: std::slice::from_ref(&abi),
                     variants: &|_, id| variants_for(id),
                 };
                 let use_exact = if mode == "auto" {
+                    let extract = Instant::now();
                     let (choice, reason) =
                         lns::auto_choice(&exact.model_features(&request, &registries)?, seconds);
+                    if profile {
+                        eprintln!("features {:.6}s", extract.elapsed().as_secs_f64());
+                    }
                     println!(
                         "decision {} {reason}",
                         if choice { "exact" } else { "hybrid" }

@@ -779,14 +779,14 @@ mod tests {
     #[test]
     fn auto_accounts_for_component_size_not_just_total_variables() {
         let mut features = ModelFeatures {
-            candidates: 16_000,
-            variables: 8_000,
-            edges: 16_000,
+            candidates: 32_000,
+            variables: 16_000,
+            edges: 32_000,
             cost_spread: 40,
-            component_variables: vec![8_000],
+            component_variables: vec![16_000],
         };
         assert!(!auto_choice(&features, 5).0);
-        features.component_variables = vec![100; 80];
+        features.component_variables = vec![100; 160];
         assert!(auto_choice(&features, 5).0);
         assert!(auto_choice(&ModelFeatures::default(), 5).0);
     }
