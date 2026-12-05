@@ -136,12 +136,12 @@ targets = ["x86_64-linux-gnu"]
 [registries.default]
 protocol = "git"
 url = "https://fixture.example.test/registry"
-index = "file://{}"
+index = "{index}"
 trusted-keys = ["{PIN}"]
 [dependencies]
 "demo/wrapper" = "1"
 "#,
-                work.display()
+                index = url::Url::from_directory_path(&work).unwrap()
             ),
         )
         .unwrap();
