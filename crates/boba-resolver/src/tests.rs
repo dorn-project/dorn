@@ -100,6 +100,39 @@ fn from_source(compile_cost: u32) -> BuildVariant {
 }
 
 #[test]
+fn resolvo_prefers_newest_feasible_release() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("resolvo");
+    for v in ["1.0.0", "2.0.0"] {
+        add(&mut registry, &source, "dep", v, vec![]);
+    }
+    for (v, req) in [("1.0.0", "=1"), ("2.0.0", ">=2"), ("3.0.0", ">=3")] {
+        add(&mut registry, &source, "app", v, vec![dep("dep", req)]);
+    }
+    let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let req = request(vec![dep("app", ">=1")]);
+    let lock = ResolvoSolver.solve(&req, &registries).unwrap();
+    let target = &req.roots[0].targets[0];
+    assert_eq!(graph_version(&lock, target, "app"), Some(version("2.0.0")));
+    assert_eq!(graph_version(&lock, target, "dep"), Some(version("2.0.0")));
+}
+
+#[test]
+fn resolvo_handles_empty_and_infeasible_universes() {
+    let source = SourceId::default_registry();
+    let registry = MemoryRegistry::new("resolvo");
+    let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let req = request(vec![]);
+    let lock = ResolvoSolver.solve(&req, &registries).unwrap();
+    assert_eq!(lock.packages.len(), 1);
+    assert!(
+        ResolvoSolver
+            .solve(&request(vec![dep("app", ">=1")]), &registries)
+            .is_err()
+    );
+}
+
+#[test]
 fn exact_minimizes_miss_cost_before_version_distance() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("exact");
@@ -131,6 +164,41 @@ fn exact_minimizes_miss_cost_before_version_distance() {
             .unwrap()
             .to_string()
             .unwrap()
+    );
+}
+
+#[test]
+fn exact_components_match_the_full_model() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("components");
+    for name in ["app", "dep", "independent"] {
+        for v in ["1.0.0", "2.0.0"] {
+            let dependencies = if name == "app" {
+                vec![dep("dep", v)]
+            } else {
+                vec![]
+            };
+            add(&mut registry, &source, name, v, dependencies);
+        }
+    }
+    let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let mut req = request(vec![dep("app", ">=1"), dep("independent", ">=1")]);
+    req.roots[0].targets.truncate(1);
+    let abi = exact_abi(&req.roots[0].targets[0]);
+    let solver = ExactSolver {
+        abis: &[abi],
+        variants: &|_, id| vec![from_source(id.version.major as u32)],
+    };
+    let features = solver.model_features(&req, &registries).unwrap();
+    assert_eq!(
+        (features.candidates, features.variables, features.edges),
+        (6, 6, 4)
+    );
+    assert_eq!(features.cost_spread, 1);
+    assert_eq!(features.component_variables, [2, 4]);
+    assert_eq!(
+        solver.solve_decomposed(&req, &registries).unwrap().0,
+        solver.solve(&req, &registries).unwrap(),
     );
 }
 

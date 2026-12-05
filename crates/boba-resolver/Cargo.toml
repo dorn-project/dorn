@@ -17,3 +17,4 @@ boba-lockfile.workspace = true
 thiserror.workspace = true
 pubgrub.workspace = true
 microlp.workspace = true
+resolvo.workspace = true

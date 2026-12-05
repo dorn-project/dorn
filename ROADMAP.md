@@ -78,7 +78,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |
 | [x] **P3** Joint solver | planner, cli | R1, P2, K1 | Any | `lock --prefer-cached` compares two resolver policies with deterministic greedy-plan costs; coupling lives in the CLI. |
 
-#### Joint solver research (benchmark-only)
+#### Joint solver research and opt-in integration
 
 The [solver-baselines report](bench/compare/results/2026-12-05-linux-x86_64-solver-baselines.md)
 records MILP, Clingo/ASP, RC2/weighted MaxSAT, Exact/pseudo-Boolean, Z3/SMT, and
@@ -90,8 +90,12 @@ size without a repeatable time, memory, or equal-budget objective gain.
 
 Recommendation for follow-on research: use ExactSolver through roughly 250
 packages, guided LNS above that threshold for budgeted answers, and Clingo as the
-reference oracle. This is a benchmark decision, not a change to production
-`boba lock`; validate on real, feature-bearing dependency graphs before rollout.
+reference oracle. Production `boba lock` keeps PubGrub as its default;
+`--solver exact|hybrid|auto` opts in where supported and falls back to the
+PubGrub baseline otherwise. Auto estimates cost from model structure and can
+solve independent components separately. Validate the estimator on real graphs,
+extend feature support and cache modeling, and verify native Windows/macOS
+before considering a default change.
 
 ### Phase 3 — Cross-platform workflows and ecosystem
 

@@ -233,8 +233,9 @@ it does not build anything or search all possible resolutions. Without the flag,
 locking still prefers existing locked versions when possible, or the newest
 eligible versions for a fresh lock.
 
-The exact solver experiment is a separate `Solver` path, exercised by
-`bench/compare/joint.py` rather than by the production CLI. For each target,
+The object-safe `Solver` contract returns a lock without depending on the
+planner. ExactSolver and Resolvo implement it; the benchmark and CLI share
+guided neighborhood search in the CLI crate. For each target, ExactSolver
 it uses binary version variables, at-most-one constraints and implications
 for active required dependencies. Each version has a set of build-option
 variants with source compile costs and cached producer ABI profiles. Cache
@@ -248,7 +249,29 @@ this model, the solver can eliminate worse variants of each version before
 optimization; equal-scoring variants use sorted option maps as a tie-break.
 `solve_with_variants` returns target-specific options alongside the unchanged
 version lock. Feature selection, cross-package variant constraints, and
-dependency-key-sensitive cache hits remain outside this experiment.
+dependency-key-sensitive cache hits remain outside the exact model.
+
+`boba lock --solver pubgrub|exact|hybrid|auto` defaults to PubGrub. Existing
+`--prefer-cached` still determines the PubGrub baseline and fallback lock.
+Opt-in solvers use local cached-version hints and the default build config;
+when hints exist JointPlanner checks the candidate against the baseline using
+real build keys. The hints alone do not prove cache availability for a target.
+Hybrid starts with Resolvo and uses fixed-boundary, cost-guided neighborhoods.
+It supports one root, one target, and an unconditional feature-free fixed
+package set. Exact can handle independent target graphs but not feature selection.
+
+Auto estimates exact solve time using candidate count, variables after reduction,
+edges per candidate, compile-cost spread, and connected component sizes. The
+size term is calibrated against the serial 250- and 1000-package measurements.
+Within 60% of the requested budget it uses exact per independent component;
+otherwise it chooses hybrid. The CLI reports the choice and reason.
+
+The optimization budget defaults to five seconds. Guided search attempts at
+most 48 neighborhoods per budget second in deterministic order and accepts only
+strict lexicographic improvements. Wall time is a safety cap, not an iteration
+selector: crossing it discards the optimizer result and returns the baseline,
+so machines that hit the cap can differ from machines that complete the work.
+Unsupported inputs, errors, and a zero budget also explicitly fall back.
 
 #### Solver research and recommendation
 
@@ -425,7 +448,7 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Command | Purpose |
 | --- | --- |
 | `init` | Write a project manifest without overwriting one. |
-| `lock` | Resolve the workspace or project; `--prefer-cached` scores cache-aware candidates, and `--locked` checks without replacing the lockfile. |
+| `lock` | Resolve the workspace or project; `--solver pubgrub\|exact\|hybrid\|auto` and `--solve-budget <secs>` opt into bounded optimization; `--prefer-cached` scores cache-aware baseline candidates, and `--locked` checks without replacing the lockfile. |
 | `fetch` | Fetch verified archives for the selected locked target. |
 | `sbom` | Export the locked graph as CycloneDX 1.5 JSON. |
 | `publish` | Pack and publish to a local registry. |

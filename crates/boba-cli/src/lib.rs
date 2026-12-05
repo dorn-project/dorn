@@ -1,12 +1,16 @@
 //! Parses CLI arguments and dispatches commands. Does not implement subsystem policy.
 
 mod commands;
+#[doc(hidden)]
+pub mod joint_search;
 pub mod paths;
 
 use std::{path::PathBuf, process::ExitCode};
 
 use boba_core::{PackageId, Target};
 use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+
+use commands::lock::{SolveOptions, SolverMode};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -103,6 +107,12 @@ enum Command {
         /// Compare newest and cache-preferred resolutions for the selected target.
         #[arg(long)]
         prefer_cached: bool,
+        /// Dependency optimizer; PubGrub preserves the default lock policy.
+        #[arg(long, value_enum, default_value = "pubgrub")]
+        solver: SolverMode,
+        /// Optimization budget in seconds (zero uses the fallback lock immediately).
+        #[arg(long, default_value_t = 5)]
+        solve_budget: u64,
     },
     /// Fetch locked package sources.
     Fetch,
@@ -272,12 +282,19 @@ pub fn run() -> ExitCode {
         Command::Lock {
             locked,
             prefer_cached,
+            solver,
+            solve_budget,
         } => commands::lock::run(
             &manifest_path(),
             locked,
             cache_paths().as_ref(),
             cli.offline,
             prefer_cached.then(|| cli.target.as_ref().unwrap_or(&host)),
+            SolveOptions {
+                mode: solver,
+                seconds: solve_budget,
+                verbose: cli.verbose > 0,
+            },
         ),
         Command::Fetch => cache_paths().ok_or(Error::MissingCache).and_then(|paths| {
             commands::fetch::run(

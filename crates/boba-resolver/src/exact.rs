@@ -39,6 +39,23 @@ pub struct SelectedVariant {
     pub options: BTreeMap<String, String>,
 }
 
+#[derive(Debug, Default)]
+pub struct ModelFeatures {
+    pub candidates: usize,
+    pub variables: usize,
+    pub edges: usize,
+    pub cost_spread: u32,
+    pub component_variables: Vec<usize>,
+}
+
+struct CandidateGraph<'a> {
+    roots: Vec<&'a DependencySpec>,
+    graph: BTreeMap<PackageKey, Versions>,
+    visited: BTreeSet<PackageId>,
+    unsupported: BTreeSet<PackageId>,
+    missing_registries: BTreeSet<SourceId>,
+}
+
 impl Solver for ExactSolver<'_> {
     fn name(&self) -> &'static str {
         "exact-milp"
@@ -56,72 +73,118 @@ impl ExactSolver<'_> {
         req: &ResolveRequest,
         registries: &Registries,
     ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
+        self.solve_mode(req, registries, false)
+    }
+
+    /// Solve independent target-local components separately, with the same additive objective.
+    pub fn solve_decomposed(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+    ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
+        self.solve_mode(req, registries, true)
+    }
+
+    fn solve_mode(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+        decompose: bool,
+    ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
         let mut variants = Vec::new();
-        let lock = solve(req, registries, Some((self, &mut variants)))?;
+        let lock = solve(req, registries, |provider| {
+            let model = CandidateGraph::load(provider.target, &provider.roots, provider.catalog)?;
+            if !decompose || !model.unsupported.is_empty() || !model.missing_registries.is_empty() {
+                return self.select(provider.target, model, &mut variants).map(Some);
+            }
+            let components = model.components(provider.target);
+            if components.len() <= 1 {
+                return self.select(provider.target, model, &mut variants).map(Some);
+            }
+            let mut selected = Selection::new();
+            for component in model.split(components) {
+                selected.extend(self.select(provider.target, component, &mut variants)?);
+            }
+            Ok(Some(selected))
+        })?;
         Ok((lock, variants))
     }
 
-    pub(super) fn select(
+    /// Count active edges and release variables after root-domain and variant folding.
+    pub fn model_features(
         &self,
-        provider: &Provider<'_>,
-        selected_variants: &mut Vec<SelectedVariant>,
-    ) -> Result<Selection, Error> {
-        let target = provider.target;
-        let mandatory = |dep: &&DependencySpec| !dep.optional;
-        let roots: Vec<_> = provider
+        req: &ResolveRequest,
+        registries: &Registries,
+    ) -> Result<ModelFeatures, Error> {
+        let catalog = Catalog {
+            registries,
+            entries: RefCell::default(),
+        };
+        let targets: BTreeMap<_, _> = req
             .roots
             .iter()
-            .flat_map(|root| active(&root.dependencies, target).filter(mandatory))
+            .flat_map(|root| &root.targets)
+            .map(|target| (target.to_string(), target))
             .collect();
-        if roots.iter().any(|dep| !dep.features.is_empty()) {
-            return Err(Error::Unimplemented("exact resolution with features"));
+        let mut result = ModelFeatures::default();
+        let mut lowest = u32::MAX;
+        let mut highest = 0;
+        for target in targets.into_values() {
+            let roots: Vec<_> = req
+                .roots
+                .iter()
+                .filter(|root| root.targets.contains(target))
+                .collect();
+            let model = CandidateGraph::load(target, &roots, &catalog)?;
+            result.variables += model.visited.len();
+            result.edges += model.roots.len();
+            for summary in model.graph.values().flat_map(BTreeMap::values) {
+                let variants = (self.variants)(target, &summary.id);
+                result.candidates += variants.len();
+                if model.visited.contains(&summary.id) {
+                    result.edges += mandatory_dependencies(&summary.dependencies, target).count();
+                    for variant in variants {
+                        let cost = variant.compile_cost;
+                        lowest = lowest.min(cost);
+                        highest = highest.max(cost);
+                    }
+                }
+            }
+            result
+                .component_variables
+                .extend(model.components(target).into_iter().map(|keys| {
+                    keys.iter()
+                        .map(|key| {
+                            model.graph[key]
+                                .values()
+                                .filter(|summary| model.visited.contains(&summary.id))
+                                .count()
+                        })
+                        .sum::<usize>()
+                }));
         }
+        result.cost_spread = highest.saturating_sub(lowest);
+        result.component_variables.sort_unstable();
+        Ok(result)
+    }
+
+    fn select(
+        &self,
+        target: &Target,
+        model: CandidateGraph<'_>,
+        selected_variants: &mut Vec<SelectedVariant>,
+    ) -> Result<Selection, Error> {
+        let CandidateGraph {
+            roots,
+            graph,
+            visited,
+            unsupported,
+            missing_registries,
+        } = model;
         if roots.is_empty() {
             return Ok(Selection::new());
         }
-        let mut pending: Vec<_> = roots.iter().map(|dep| (*dep).clone()).collect();
-        let mut graph = BTreeMap::new();
-        let mut visited = BTreeSet::new();
-        let mut unsupported = BTreeSet::new();
-        let mut missing_registries = BTreeSet::new();
-        while let Some(dep) = pending.pop() {
-            let key = dep_key(&dep);
-            if missing_registries.contains(&key.source) {
-                continue;
-            }
-            if let std::collections::btree_map::Entry::Vacant(entry) = graph.entry(key.clone()) {
-                match provider.catalog.with_versions(&key, Clone::clone) {
-                    Ok(versions) => entry.insert(versions),
-                    Err(Error::MissingRegistry(source))
-                        if !roots.iter().any(|dep| dep.source == source) =>
-                    {
-                        missing_registries.insert(source);
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-            }
-            for (version, summary) in &graph[&key] {
-                if !dep.req.matches(version)
-                    || roots
-                        .iter()
-                        .any(|root| dep_key(root) == key && !root.req.matches(version))
-                    || !visited.insert(summary.id.clone())
-                {
-                    continue;
-                }
-                if !summary.features.is_empty() {
-                    unsupported.insert(summary.id.clone());
-                }
-                for child in active(&summary.dependencies, target).filter(mandatory) {
-                    if !child.features.is_empty() {
-                        unsupported.insert(summary.id.clone());
-                    }
-                    pending.push(child.clone());
-                }
-            }
-        }
-
+        let mandatory = |dep: &&DependencySpec| !dep.optional;
         let mut abis = self.abis.iter().filter(|abi| &abi.target == target);
         let abi = abis
             .next()
@@ -295,6 +358,147 @@ impl ExactSolver<'_> {
             }
         }
         Ok(selected)
+    }
+}
+
+fn mandatory_dependencies<'a>(
+    deps: &'a [DependencySpec],
+    target: &'a Target,
+) -> impl Iterator<Item = &'a DependencySpec> {
+    active(deps, target).filter(|dep| !dep.optional)
+}
+
+impl<'a> CandidateGraph<'a> {
+    fn load(
+        target: &'a Target,
+        roots: &[&'a ResolveRoot],
+        catalog: &Catalog<'_>,
+    ) -> Result<Self, Error> {
+        let roots: Vec<_> = roots
+            .iter()
+            .flat_map(|root| active(&root.dependencies, target).filter(|dep| !dep.optional))
+            .collect();
+        if roots.iter().any(|dep| !dep.features.is_empty()) {
+            return Err(Error::Unimplemented("exact resolution with features"));
+        }
+        let mut pending: Vec<_> = roots.iter().map(|dep| (*dep).clone()).collect();
+        let mut graph = BTreeMap::new();
+        let mut visited = BTreeSet::new();
+        let mut unsupported = BTreeSet::new();
+        let mut missing_registries = BTreeSet::new();
+        while let Some(dep) = pending.pop() {
+            let key = dep_key(&dep);
+            if missing_registries.contains(&key.source) {
+                continue;
+            }
+            if let std::collections::btree_map::Entry::Vacant(entry) = graph.entry(key.clone()) {
+                match catalog.with_versions(&key, Clone::clone) {
+                    Ok(versions) => entry.insert(versions),
+                    Err(Error::MissingRegistry(source))
+                        if !roots.iter().any(|dep| dep.source == source) =>
+                    {
+                        missing_registries.insert(source);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+            }
+            for (version, summary) in &graph[&key] {
+                if !dep.req.matches(version)
+                    || roots
+                        .iter()
+                        .any(|root| dep_key(root) == key && !root.req.matches(version))
+                    || !visited.insert(summary.id.clone())
+                {
+                    continue;
+                }
+                if !summary.features.is_empty() {
+                    unsupported.insert(summary.id.clone());
+                }
+                for child in mandatory_dependencies(&summary.dependencies, target) {
+                    if !child.features.is_empty() {
+                        unsupported.insert(summary.id.clone());
+                    }
+                    pending.push(child.clone());
+                }
+            }
+        }
+        Ok(Self {
+            roots,
+            graph,
+            visited,
+            unsupported,
+            missing_registries,
+        })
+    }
+
+    fn components(&self, target: &Target) -> Vec<BTreeSet<PackageKey>> {
+        let mut adjacent: BTreeMap<_, BTreeSet<_>> = self
+            .graph
+            .keys()
+            .map(|key| (key.clone(), BTreeSet::new()))
+            .collect();
+        for (key, versions) in &self.graph {
+            for summary in versions.values().filter(|s| self.visited.contains(&s.id)) {
+                for dep in mandatory_dependencies(&summary.dependencies, target) {
+                    let child = dep_key(dep);
+                    if self.graph.contains_key(&child) {
+                        adjacent
+                            .entry(key.clone())
+                            .or_default()
+                            .insert(child.clone());
+                        adjacent.entry(child).or_default().insert(key.clone());
+                    }
+                }
+            }
+        }
+        let mut components = Vec::new();
+        while let Some((key, neighbors)) = adjacent.pop_first() {
+            let mut component = BTreeSet::from([key]);
+            let mut pending: Vec<_> = neighbors.into_iter().collect();
+            while let Some(key) = pending.pop() {
+                if let Some(neighbors) = adjacent.remove(&key) {
+                    pending.extend(neighbors);
+                    component.insert(key);
+                }
+            }
+            components.push(component);
+        }
+        components
+    }
+
+    fn split(mut self, components: Vec<BTreeSet<PackageKey>>) -> Vec<Self> {
+        components
+            .into_iter()
+            .map(|keys| {
+                let mut graph = BTreeMap::new();
+                let mut visited = BTreeSet::new();
+                for key in &keys {
+                    if let Some(versions) = self.graph.remove(key) {
+                        visited.extend(
+                            versions
+                                .values()
+                                .filter(|summary| self.visited.remove(&summary.id))
+                                .map(|summary| summary.id.clone()),
+                        );
+                        graph.insert(key.clone(), versions);
+                    }
+                }
+                let roots = self
+                    .roots
+                    .iter()
+                    .copied()
+                    .filter(|dep| keys.contains(&dep_key(dep)))
+                    .collect();
+                Self {
+                    roots,
+                    graph,
+                    visited,
+                    unsupported: BTreeSet::new(),
+                    missing_registries: BTreeSet::new(),
+                }
+            })
+            .collect()
     }
 }
 

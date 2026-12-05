@@ -1,42 +1,49 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, VecDeque},
+    error::Error,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
-use boba_core::{DependencySpec, Digest, PackageName, PackageSummary, VersionReq};
+use boba_abi::AbiProfile;
+use boba_core::{
+    DependencySpec, Digest, PackageId, PackageName, PackageSummary, Version, VersionReq,
+};
 use boba_lockfile::{LockedDependency, Lockfile};
 use boba_registry::MemoryRegistry;
-use boba_resolver::SelectedVariant;
+use boba_resolver::{
+    BuildVariant, ExactSolver, Registries, ResolveRequest, ResolveRoot, SelectedVariant,
+    VersionPolicy,
+};
 
-use super::*;
-
-pub(super) struct Budget {
+pub struct Budget {
     pub started: Instant,
     pub seconds: u64,
     pub strategy: Strategy,
+    /// Reject partial results when the wall-clock safety cap fires.
+    pub deterministic: bool,
 }
 
-pub(super) enum Strategy {
+pub enum Strategy {
     Random(u64),
     CostGuided,
 }
 
-type Choice = (Version, String);
+type Choice = (Version, BTreeMap<String, String>);
 type Choices = BTreeMap<PackageName, Choice>;
 type Releases = BTreeMap<PackageName, BTreeMap<Version, PackageSummary>>;
 type Score = (u64, u64, u64);
 
-pub(super) fn search(
+pub fn search(
     root: &ResolveRoot,
     registries: &Registries,
     mut lock: Lockfile,
-    model: &Model,
+    variants_for: &dyn Fn(&PackageId) -> Vec<BuildVariant>,
     abi: &AbiProfile,
     budget: Budget,
-) -> Result<(Lockfile, BTreeMap<String, String>), Box<dyn Error>> {
+) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
     let duration = Duration::from_secs(budget.seconds);
     // Budget for reconstructing and serializing the full lock outside the last round.
     let reserve = Duration::from_millis(250).min(duration / 10);
@@ -44,50 +51,81 @@ pub(super) fn search(
         .started
         .checked_add(duration - reserve)
         .ok_or("invalid LNS wall budget")?;
+    let work_limit = budget.seconds.saturating_mul(48);
+    let deterministic = budget.deterministic;
+    if root.targets.as_slice() != [abi.target.clone()] || root.dependencies.iter().any(unsupported)
+    {
+        return Err(
+            "hybrid requires one target and unconditional, feature-free dependencies".into(),
+        );
+    }
     let mut incumbent: Choices = lock
         .packages
         .iter()
         .filter(|p| p.source != root.package.source)
         .map(|p| {
-            let variant = match budget.strategy {
-                Strategy::Random(_) => "default".into(),
-                Strategy::CostGuided => model
-                    .best_entry(
-                        &PackageId {
-                            name: p.name.clone(),
-                            version: p.version.clone(),
-                            source: p.source.clone(),
-                        },
-                        abi,
-                    )?
-                    .name
-                    .clone(),
+            let package = PackageId {
+                name: p.name.clone(),
+                version: p.version.clone(),
+                source: p.source.clone(),
             };
-            Ok((p.name.clone(), (p.version.clone(), variant)))
+            let variants = variants_for(&package);
+            let variant = match budget.strategy {
+                Strategy::Random(_) => variants.into_iter().next(),
+                Strategy::CostGuided => variants
+                    .into_iter()
+                    .min_by_key(|variant| (variant_cost(variant, abi), variant.options.clone())),
+            }
+            .ok_or("no build variant")?;
+            Ok((p.name.clone(), (p.version.clone(), variant.options)))
         })
         .collect::<Result<_, Box<dyn Error>>>()?;
+    if incumbent.len() != lock.packages.len().saturating_sub(1) {
+        return Err("ambiguous package names in hybrid lock".into());
+    }
+    let sources: BTreeMap<_, _> = lock
+        .packages
+        .iter()
+        .filter(|package| package.source != root.package.source)
+        .map(|package| (&package.name, &package.source))
+        .collect();
+    if root
+        .dependencies
+        .iter()
+        .any(|dep| sources.get(&dep.name) != Some(&&dep.source))
+    {
+        return Err("hybrid seed omitted a root dependency".into());
+    }
     let mut releases = Releases::new();
     let mut parents = BTreeMap::<_, BTreeSet<_>>::new();
     let mut neighbors = BTreeMap::<_, BTreeSet<_>>::new();
+    let finish = |lock, incumbent| finish(lock, root, abi, incumbent);
     for p in &lock.packages {
         if Instant::now() >= deadline {
-            return Ok((lock, variant_names(incumbent)));
+            return if deterministic {
+                Err("hybrid safety deadline exceeded".into())
+            } else {
+                finish(lock, incumbent)
+            };
         }
         if p.source == root.package.source {
             continue;
         }
-        let versions = registries[&p.source].versions(&p.name)?;
+        let versions = registries
+            .get(&p.source)
+            .ok_or("missing hybrid registry")?
+            .versions(&p.name)?;
         for s in &versions {
+            if !s.features.is_empty() {
+                return Err("hybrid requires feature-free releases".into());
+            }
             for dep in &s.dependencies {
-                if !incumbent.contains_key(&dep.name)
+                if sources.get(&dep.name) != Some(&&dep.source)
                     || dep.source != p.source
-                    || dep.optional
-                    || dep.cfg.is_some()
-                    || !dep.features.is_empty()
-                    || !s.features.is_empty()
+                    || unsupported(dep)
                 {
                     return Err(
-                        "LNS requires the benchmark's fixed, feature-free package set".into(),
+                        "hybrid requires a fixed package set and source-local dependencies".into(),
                     );
                 }
                 parents
@@ -113,12 +151,21 @@ pub(super) fn search(
         );
     }
 
+    let models: BTreeMap<_, _> = releases
+        .values()
+        .flat_map(BTreeMap::values)
+        .map(|summary| (summary.id.clone(), variants_for(&summary.id)))
+        .collect();
     let mut order: Vec<_> = incumbent.keys().cloned().collect();
     let mut strategy = budget.strategy;
     let mut attempted = BTreeSet::new();
     let mut changed = false;
+    let mut rounds = 0;
     'search: loop {
         if Instant::now() >= deadline {
+            if deterministic {
+                return Err("hybrid safety deadline exceeded".into());
+            }
             break;
         }
         match &mut strategy {
@@ -136,7 +183,13 @@ pub(super) fn search(
                     .map(|name| {
                         Ok((
                             name.clone(),
-                            score(std::iter::once((name, &incumbent[name])), model, abi)?.0,
+                            score(
+                                std::iter::once((name, &incumbent[name])),
+                                &releases,
+                                &models,
+                                abi,
+                            )?
+                            .0,
                         ))
                     })
                     .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?;
@@ -146,6 +199,9 @@ pub(super) fn search(
         let mut improved = false;
         for center in &order {
             if Instant::now() >= deadline {
+                if deterministic {
+                    return Err("hybrid safety deadline exceeded".into());
+                }
                 break 'search;
             }
             let free = match strategy {
@@ -170,12 +226,16 @@ pub(super) fn search(
                     free
                 }
             };
+            if deterministic && rounds == work_limit {
+                break 'search;
+            }
+            rounds += 1;
             let (request, registry) = project(root, &releases, &parents, &incumbent, &free)?;
-            let entries = Model(
-                free.iter()
-                    .map(|name| (name.to_string(), model.0[&name.to_string()].clone()))
-                    .collect(),
-            );
+            let entries: BTreeMap<_, _> = free
+                .iter()
+                .flat_map(|name| releases[name].values())
+                .map(|summary| (summary.id.clone(), models[&summary.id].clone()))
+                .collect();
             let worker_abi = abi.clone();
             let (tx, rx) = mpsc::sync_channel(1);
             let source = releases[center][&incumbent[center].0].id.source.clone();
@@ -183,13 +243,7 @@ pub(super) fn search(
                 let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
                 let result = ExactSolver {
                     abis: std::slice::from_ref(&worker_abi),
-                    variants: &|_, id| {
-                        entries
-                            .entries(id)
-                            .iter()
-                            .map(|entry| entry.variant(&worker_abi))
-                            .collect()
-                    },
+                    variants: &|_, id| entries[id].clone(),
                 }
                 .solve_with_variants(&request, &registries)
                 .map(|(_, variants)| variants);
@@ -199,18 +253,32 @@ pub(super) fn search(
             {
                 Ok(Ok(variants)) if Instant::now() < deadline => variants,
                 Ok(Err(error)) => {
+                    if deterministic {
+                        return Err(error.into());
+                    }
                     eprintln!("LNS neighborhood failed; retaining the incumbent: {error}");
                     break 'search;
                 }
+                Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) if deterministic => {
+                    return Err("hybrid safety deadline exceeded".into());
+                }
                 Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => break 'search,
+                Err(mpsc::RecvTimeoutError::Disconnected) if deterministic => {
+                    return Err("hybrid solver worker stopped".into());
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break 'search,
             };
-            let candidate = choices(variants)?;
+            let candidate = choices(variants);
             if candidate.keys().ne(free.iter()) {
                 return Err("exact neighborhood omitted a freed package".into());
             }
-            let before = score(free.iter().map(|name| (name, &incumbent[name])), model, abi)?;
-            if score(candidate.iter(), model, abi)? < before {
+            let before = score(
+                free.iter().map(|name| (name, &incumbent[name])),
+                &releases,
+                &models,
+                abi,
+            )?;
+            if score(candidate.iter(), &releases, &models, abi)? < before {
                 incumbent.extend(candidate);
                 improved = true;
                 changed = true;
@@ -222,8 +290,15 @@ pub(super) fn search(
     }
     if changed {
         apply(&mut lock, root, &releases, &incumbent)?;
+        if lock.graph_for(&abi.target)?.packages.len() != lock.packages.len() {
+            return Err("hybrid candidate changed the reachable package set".into());
+        }
     }
-    Ok((lock, variant_names(incumbent)))
+    finish(lock, incumbent)
+}
+
+fn unsupported(dep: &DependencySpec) -> bool {
+    dep.optional || dep.cfg.is_some() || !dep.features.is_empty()
 }
 
 fn rank_centers(order: &mut [PackageName], costs: &BTreeMap<PackageName, u64>) {
@@ -316,37 +391,29 @@ fn project(
     ))
 }
 
-fn choices(variants: Vec<SelectedVariant>) -> Result<Choices, Box<dyn Error>> {
+fn choices(variants: Vec<SelectedVariant>) -> Choices {
     variants
         .into_iter()
-        .map(|v| {
-            let variant = v
-                .options
-                .get("variant")
-                .ok_or("missing variant name")?
-                .clone();
-            Ok((v.package.name, (v.package.version, variant)))
-        })
+        .map(|v| (v.package.name, (v.package.version, v.options)))
         .collect()
 }
 
 fn score<'a>(
     choices: impl Iterator<Item = (&'a PackageName, &'a Choice)>,
-    model: &Model,
+    releases: &Releases,
+    models: &BTreeMap<PackageId, Vec<BuildVariant>>,
     abi: &AbiProfile,
 ) -> Result<Score, Box<dyn Error>> {
     let mut total = (0, 0, 0);
     for (name, (version, variant)) in choices {
-        let versions = &model.0[&name.to_string()];
-        let entry = versions[version]
+        let versions = &releases[name];
+        let build = models[&versions[version].id]
             .iter()
-            .find(|entry| &entry.name == variant)
+            .find(|entry| &entry.options == variant)
             .ok_or("missing variant")?;
-        let build = entry.variant(abi);
-        match build.cached_abi(abi) {
-            Some(hit) => total.1 += u64::from(hit != abi),
-            None => total.0 += u64::from(build.compile_cost),
-        }
+        let (miss, relaxed) = variant_cost(build, abi);
+        total.0 += miss;
+        total.1 += relaxed;
         total.2 += versions
             .range((
                 std::ops::Bound::Excluded(version),
@@ -357,11 +424,39 @@ fn score<'a>(
     Ok(total)
 }
 
-fn variant_names(incumbent: Choices) -> BTreeMap<String, String> {
-    incumbent
-        .into_iter()
-        .map(|(name, (_, variant))| (name.to_string(), variant))
-        .collect()
+fn variant_cost(build: &BuildVariant, abi: &AbiProfile) -> (u64, u64) {
+    match build.cached_abi(abi) {
+        Some(hit) => (0, u64::from(hit != abi)),
+        None => (u64::from(build.compile_cost), 0),
+    }
+}
+
+fn finish(
+    lock: Lockfile,
+    root: &ResolveRoot,
+    abi: &AbiProfile,
+    mut incumbent: Choices,
+) -> Result<(Lockfile, Vec<SelectedVariant>), Box<dyn Error>> {
+    let variants = lock
+        .packages
+        .iter()
+        .filter(|pkg| pkg.source != root.package.source)
+        .map(|pkg| {
+            let (version, options) = incumbent
+                .remove(&pkg.name)
+                .ok_or("missing incumbent package")?;
+            Ok(SelectedVariant {
+                target: abi.target.clone(),
+                package: PackageId {
+                    source: pkg.source.clone(),
+                    name: pkg.name.clone(),
+                    version,
+                },
+                options,
+            })
+        })
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+    Ok((lock, variants))
 }
 
 fn apply(
@@ -403,7 +498,8 @@ fn apply(
 
 #[cfg(test)]
 mod tests {
-    use boba_core::Target;
+    use boba_core::{SourceId, Target};
+    use boba_resolver::{PubGrubSolver, Solver};
 
     use super::*;
 
@@ -498,9 +594,9 @@ mod tests {
             ),
         ]);
         let incumbent = Choices::from([
-            (a.clone(), (v1.clone(), "default".into())),
-            (b.clone(), (v2.clone(), "default".into())),
-            (c, (v1.clone(), "default".into())),
+            (a.clone(), (v1.clone(), BTreeMap::new())),
+            (b.clone(), (v2.clone(), BTreeMap::new())),
+            (c, (v1.clone(), BTreeMap::new())),
         ]);
         let parents = BTreeMap::from([(b.clone(), BTreeSet::from([a]))]);
         let (empty, _) = project(&root, &releases, &parents, &incumbent, &BTreeSet::new()).unwrap();

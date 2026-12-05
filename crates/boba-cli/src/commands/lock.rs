@@ -4,8 +4,11 @@ use std::{
     fs,
     io::{self, Write},
     path::Path,
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
 };
 
+use boba_abi::AbiProfile;
 use boba_cache::LocalBinaryCache;
 use boba_cas::LocalCas;
 use boba_core::{PackageId, RegistryProtocol, SourceId, Target};
@@ -14,12 +17,28 @@ use boba_manifest::{Manifest, Workspace};
 use boba_planner::{JointPlanner, PlanRequest};
 use boba_registry::{LocalRegistry, SparseHttpRegistry};
 use boba_resolver::{
-    PubGrubSolver, Registries, ResolveRequest, ResolveRoot, Solver, VersionPolicy,
+    BuildVariant, ExactSolver, ModelFeatures, PubGrubSolver, Registries, ResolveRequest,
+    ResolveRoot, ResolvoSolver, Solver, VersionPolicy,
 };
 
 use crate::{Error, paths::CachePaths};
 
 use super::build::{UnitCompileCost, build_config, toolchain};
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum SolverMode {
+    Pubgrub,
+    Exact,
+    Hybrid,
+    Auto,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SolveOptions {
+    pub mode: SolverMode,
+    pub seconds: u64,
+    pub verbose: bool,
+}
 
 pub(crate) fn run(
     manifest_path: &Path,
@@ -27,6 +46,7 @@ pub(crate) fn run(
     paths: Option<&CachePaths>,
     offline: bool,
     prefer_cached: Option<&Target>,
+    solver: SolveOptions,
 ) -> Result<(), Error> {
     let dir = project_dir(manifest_path);
     let lock_path = dir.join("boba.lock");
@@ -57,16 +77,20 @@ pub(crate) fn run(
         locked: old_lock,
         policy,
     };
-    let updated = if let Some(target) = prefer_cached {
+    let baseline = if let Some(target) = prefer_cached {
         request.policy = VersionPolicy::Newest;
         prefer_cached_lock(
-            request,
+            request.clone(),
             &registries,
             paths.ok_or(Error::MissingCache)?,
             target,
         )?
     } else {
         PubGrubSolver.solve(&request, &registries)?
+    };
+    let updated = match solver.mode {
+        SolverMode::Pubgrub => baseline,
+        _ => optimize_or_fallback(manifest_path, paths, offline, request, baseline, solver),
     }
     .to_string()?;
     if previous.as_deref() == Some(&updated) {
@@ -82,6 +106,225 @@ pub(crate) fn run(
     temp.persist(&lock_path)
         .map_err(|error| io_error("replace", error.error))?;
     Ok(())
+}
+
+fn optimize_or_fallback(
+    manifest_path: &Path,
+    paths: Option<&CachePaths>,
+    offline: bool,
+    request: ResolveRequest,
+    baseline: Lockfile,
+    options: SolveOptions,
+) -> Lockfile {
+    let budget = Duration::from_secs(options.seconds);
+    let decision = Arc::new(Mutex::new(None));
+    let result = if budget.is_zero() {
+        Err("optimization budget exhausted".into())
+    } else {
+        let started = Instant::now();
+        let manifest = manifest_path.to_path_buf();
+        let paths = paths.cloned();
+        let report = Arc::clone(&decision);
+        let fallback = baseline.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let project = load_project(&manifest, paths.as_ref(), offline)?;
+                optimize(
+                    &request,
+                    &project.registries,
+                    paths.as_ref(),
+                    &fallback,
+                    &options,
+                    started,
+                    &report,
+                )
+            })()
+            .map_err(|err| err.to_string());
+            let _ = tx.send(result);
+        });
+        match rx.recv_timeout(budget.saturating_sub(started.elapsed())) {
+            Ok(result) if started.elapsed() < budget => result,
+            Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err("optimization safety deadline exceeded".into())
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err("optimization worker stopped".into()),
+        }
+    };
+    match result {
+        Ok((lock, mode, reason)) => {
+            println!("solver: {mode} ({reason})");
+            if options.verbose {
+                eprintln!("boba lock: solver {mode}; {reason}");
+            }
+            lock
+        }
+        Err(reason) => {
+            let selected = decision.lock().ok().and_then(|choice| choice.clone());
+            let reason = if let Some(choice) = selected {
+                format!("{reason}; {choice}")
+            } else {
+                reason
+            };
+            println!("solver: pubgrub fallback ({reason})");
+            if options.verbose {
+                eprintln!("boba lock: using baseline lock; {reason}");
+            }
+            baseline
+        }
+    }
+}
+
+fn auto_choice(features: &ModelFeatures, seconds: u64) -> (SolverMode, String) {
+    let density = features.edges as f64 / features.candidates.max(1) as f64;
+    let spread = f64::from(features.cost_spread);
+    let largest = features.component_variables.last().copied().unwrap_or(0);
+    // Serial ExactSolver: about 0.36 s at 2000 variables and 7.4 s at 8000.
+    // Fit only the size term from those points; density and dispersion are conservative modifiers.
+    let coefficient = 0.34 * density.clamp(0.25, 3.0) * (0.6 + 0.4 * spread / (8.0 + spread));
+    let estimate = 0.02
+        + 7e-6 * features.candidates as f64
+        + features
+            .component_variables
+            .iter()
+            .map(|&variables| coefficient * (variables as f64 / 2000.0).powf(2.2))
+            .sum::<f64>();
+    let exact = estimate <= seconds as f64 * 0.6;
+    let reason = format!(
+        "auto: estimated exact {estimate:.3}s vs {:.3}s allowance; candidates={}, variables={}, edges/candidate={density:.2}, cost spread={}, components={}, largest component={largest} variables",
+        seconds as f64 * 0.6,
+        features.candidates,
+        features.variables,
+        features.cost_spread,
+        features.component_variables.len(),
+    );
+    (
+        if exact {
+            SolverMode::Exact
+        } else {
+            SolverMode::Hybrid
+        },
+        reason,
+    )
+}
+
+fn optimize(
+    request: &ResolveRequest,
+    registries: &Registries,
+    paths: Option<&CachePaths>,
+    fallback: &Lockfile,
+    options: &SolveOptions,
+    started: Instant,
+    report: &Mutex<Option<String>>,
+) -> Result<(Lockfile, &'static str, String), Box<dyn std::error::Error>> {
+    let targets: BTreeMap<_, _> = request
+        .roots
+        .iter()
+        .flat_map(|root| root.targets.iter())
+        .map(|target| (target.to_string(), target))
+        .collect();
+    let env = boba_toolchain::ProbeEnv::from_process();
+    let abis: Vec<AbiProfile> = targets
+        .values()
+        .map(|target| Ok(toolchain(&env, target)?.abi_profile("release", None)?))
+        .collect::<Result<_, Error>>()?;
+    let versions = if let Some(paths) = paths {
+        let cas = LocalCas::open(&paths.cas)?;
+        let _guard = cas.lock(false)?;
+        LocalBinaryCache {
+            root: paths.binary_cache.clone(),
+            cas: &cas,
+        }
+        .cached_versions()?
+    } else {
+        BTreeMap::new()
+    };
+    let variants = |_: &Target, id: &PackageId| {
+        vec![BuildVariant {
+            options: BTreeMap::new(),
+            compile_cost: u32::from(
+                !versions
+                    .get(&id.key())
+                    .is_some_and(|vs| vs.contains(&id.version)),
+            ),
+            cached_abis: Vec::new(),
+        }]
+    };
+    let exact = ExactSolver {
+        abis: &abis,
+        variants: &variants,
+    };
+    let decompose = matches!(options.mode, SolverMode::Auto);
+    let (mode, reason) = if decompose {
+        auto_choice(&exact.model_features(request, registries)?, options.seconds)
+    } else {
+        (options.mode, "requested explicitly".into())
+    };
+    if let Ok(mut choice) = report.lock() {
+        let selected = if matches!(mode, SolverMode::Exact) {
+            "exact"
+        } else {
+            "hybrid"
+        };
+        *choice = Some(format!("selected {selected}: {reason}"));
+    }
+    let (lock, mode) = match mode {
+        SolverMode::Exact => {
+            let (lock, _) = if decompose {
+                exact.solve_decomposed(request, registries)?
+            } else {
+                exact.solve_with_variants(request, registries)?
+            };
+            (lock, "exact")
+        }
+        SolverMode::Hybrid => {
+            let [root] = request.roots.as_slice() else {
+                return Err("hybrid requires one root".into());
+            };
+            let [abi] = abis.as_slice() else {
+                return Err("hybrid requires one target".into());
+            };
+            let seed = ResolvoSolver.solve(request, registries)?;
+            let (lock, _) = crate::joint_search::search(
+                root,
+                registries,
+                seed,
+                &|id| variants(&abi.target, id),
+                abi,
+                crate::joint_search::Budget {
+                    started,
+                    seconds: options.seconds,
+                    strategy: crate::joint_search::Strategy::CostGuided,
+                    deterministic: true,
+                },
+            )?;
+            (lock, "hybrid")
+        }
+        SolverMode::Pubgrub | SolverMode::Auto => {
+            return Err("expected a selected optimizer".into());
+        }
+    };
+    for target in targets.values() {
+        lock.graph_for(target)?;
+    }
+    if let Some(paths) = paths.filter(|_| !versions.is_empty() && lock != *fallback) {
+        let cas = LocalCas::open(&paths.cas)?;
+        let _guard = cas.lock(false)?;
+        let cache = LocalBinaryCache {
+            root: paths.binary_cache.clone(),
+            cas: &cas,
+        };
+        for target in targets.into_values() {
+            let candidates = [&lock, fallback]
+                .into_iter()
+                .map(|candidate| plan_request(candidate, registries, target))
+                .collect::<Result<Vec<_>, _>>()?;
+            if JointPlanner.choose(candidates, &cache, &UnitCompileCost)? == Some(fallback) {
+                return Err(format!("{mode} candidate did not beat the baseline in cache-aware planning for {target}").into());
+            }
+        }
+    }
+    Ok((lock, mode, reason))
 }
 
 fn prefer_cached_lock(
@@ -110,58 +353,64 @@ fn prefer_cached_lock(
     if cached == newest {
         return Ok(newest);
     }
-    let env = boba_toolchain::ProbeEnv::from_process();
-    let toolchain = toolchain(&env, target)?;
-    let (_, msvc_toolset) = boba_toolchain::msvc_build_env_with_identity(env, &toolchain)?;
-    let abi = toolchain.abi_profile("release", None)?;
     let candidates = [&newest, &cached]
         .into_iter()
-        .map(|lock| {
-            let mut configs = BTreeMap::new();
-            for locked in lock.graph_for(target)?.packages {
-                if lock.roots.iter().any(|root| root.source == locked.source) {
-                    continue;
-                }
-                let package = PackageId {
-                    source: locked.source.clone(),
-                    name: locked.name.clone(),
-                    version: locked.version.clone(),
-                };
-                let registry = registries
-                    .get(&package.source)
-                    .ok_or_else(|| boba_resolver::Error::MissingRegistry(package.source.clone()))?;
-                let summary = registry.package(&package)?;
-                if Some(summary.checksum) != locked.checksum {
-                    return Err(boba_registry::Error::Checksum {
-                        expected: locked
-                            .checksum
-                            .ok_or_else(|| Error::MissingSourceChecksum(package.clone()))?,
-                        actual: summary.checksum,
-                    }
-                    .into());
-                }
-                configs.insert(
-                    package.key(),
-                    vec![build_config(
-                        summary,
-                        &toolchain,
-                        "release",
-                        msvc_toolset.as_deref(),
-                    )],
-                );
-            }
-            Ok(PlanRequest {
-                lock,
-                target: target.clone(),
-                abi: abi.clone(),
-                configs,
-            })
-        })
+        .map(|lock| plan_request(lock, registries, target))
         .collect::<Result<Vec<_>, Error>>()?;
     let best = JointPlanner
         .choose(candidates, &cache, &UnitCompileCost)
         .map_err(Box::new)?;
     Ok(best.cloned().unwrap_or(newest))
+}
+
+fn plan_request<'a>(
+    lock: &'a Lockfile,
+    registries: &Registries,
+    target: &Target,
+) -> Result<PlanRequest<'a>, Error> {
+    let env = boba_toolchain::ProbeEnv::from_process();
+    let toolchain = toolchain(&env, target)?;
+    let (_, msvc_toolset) = boba_toolchain::msvc_build_env_with_identity(env, &toolchain)?;
+    let abi = toolchain.abi_profile("release", None)?;
+    let mut configs = BTreeMap::new();
+    for locked in lock.graph_for(target)?.packages {
+        if lock.roots.iter().any(|root| root.source == locked.source) {
+            continue;
+        }
+        let package = PackageId {
+            source: locked.source.clone(),
+            name: locked.name.clone(),
+            version: locked.version.clone(),
+        };
+        let registry = registries
+            .get(&package.source)
+            .ok_or_else(|| boba_resolver::Error::MissingRegistry(package.source.clone()))?;
+        let summary = registry.package(&package)?;
+        if Some(summary.checksum) != locked.checksum {
+            return Err(boba_registry::Error::Checksum {
+                expected: locked
+                    .checksum
+                    .ok_or_else(|| Error::MissingSourceChecksum(package.clone()))?,
+                actual: summary.checksum,
+            }
+            .into());
+        }
+        configs.insert(
+            package.key(),
+            vec![build_config(
+                summary,
+                &toolchain,
+                "release",
+                msvc_toolset.as_deref(),
+            )],
+        );
+    }
+    Ok(PlanRequest {
+        lock,
+        target: target.clone(),
+        abi: abi.clone(),
+        configs,
+    })
 }
 
 pub(super) fn project_dir(manifest_path: &Path) -> &Path {
@@ -431,4 +680,27 @@ fn registries(
         }
     }
     Ok(aliases)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_accounts_for_component_size_not_just_total_variables() {
+        let mut features = ModelFeatures {
+            candidates: 16_000,
+            variables: 8_000,
+            edges: 16_000,
+            cost_spread: 40,
+            component_variables: vec![8_000],
+        };
+        assert!(matches!(auto_choice(&features, 5).0, SolverMode::Hybrid));
+        features.component_variables = vec![100; 80];
+        assert!(matches!(auto_choice(&features, 5).0, SolverMode::Exact));
+        assert!(matches!(
+            auto_choice(&ModelFeatures::default(), 5).0,
+            SolverMode::Exact
+        ));
+    }
 }

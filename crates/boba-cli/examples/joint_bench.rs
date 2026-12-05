@@ -2,20 +2,16 @@ use std::{collections::BTreeMap, env, error::Error, fs, time::Instant};
 
 use boba_abi::{AbiProfile, CRuntime, CompilerFamily, CompilerId, CxxStdlib};
 use boba_cache::{ArtifactManifest, BinaryCache, BuildKey, BuildKeyInput};
+use boba_cli::joint_search as lns;
 use boba_core::{PackageId, SourceId, Version};
 use boba_manifest::Manifest;
 use boba_planner::{BuildConfig, CostModel, JointPlanner, PlanRequest, PlannedUnit};
 use boba_registry::LocalRegistry;
 use boba_resolver::{
-    BuildVariant, ExactSolver, PubGrubSolver, Registries, ResolveRequest, ResolveRoot, Solver,
-    VersionPolicy,
+    BuildVariant, ExactSolver, PubGrubSolver, Registries, ResolveRequest, ResolveRoot,
+    ResolvoSolver, Solver, VersionPolicy,
 };
 use serde::Deserialize;
-
-#[path = "joint_bench/lns.rs"]
-mod lns;
-#[path = "joint_bench/resolvo.rs"]
-mod resolvo;
 
 #[derive(Clone, Deserialize)]
 struct Entry {
@@ -180,11 +176,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         flags: BTreeMap::new(),
     };
     let started = Instant::now();
+    let registries: Registries = BTreeMap::from([(source.clone(), Box::new(registry) as _)]);
     if mode == "resolvo" {
-        let resolution = resolvo::lock(&request.roots[0], &registry)?;
+        let (lock, stats) = ResolvoSolver.solve_with_stats(&request, &registries)?;
         let mut variants = BTreeMap::new();
         let mut configs = BTreeMap::new();
-        for package in &resolution.lock.packages {
+        for package in &lock.packages {
             if package.source != source {
                 continue;
             }
@@ -206,7 +203,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let lock = JointPlanner
             .choose(
                 [PlanRequest {
-                    lock: &resolution.lock,
+                    lock: &lock,
                     target,
                     abi,
                     configs,
@@ -218,27 +215,33 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!(
             "{} {} {} {} {}",
             started.elapsed().as_nanos(),
-            resolution.encoding_nanos,
-            resolution.solve_nanos,
-            resolution.releases,
-            resolution.requirements
+            stats.encoding.as_nanos(),
+            stats.solving.as_nanos(),
+            stats.releases,
+            stats.requirements
         );
         println!("{}", serde_json::to_string(&variants)?);
         print!("{}", lock.to_string()?);
         return Ok(());
     }
     let guided_seed = if mode == "guided-lns" {
-        Some(resolvo::lock(&request.roots[0], &registry)?.lock)
+        Some(ResolvoSolver.solve(&request, &registries)?)
     } else {
         None
     };
-    let registries: Registries = BTreeMap::from([(source.clone(), Box::new(registry) as _)]);
+    let variants_for = |id: &PackageId| {
+        model
+            .entries(id)
+            .iter()
+            .map(|entry| entry.variant(&abi))
+            .collect()
+    };
     let (lock, variants) = match mode.as_str() {
         "guided-lns" => lns::search(
             &request.roots[0],
             &registries,
             guided_seed.ok_or("missing Resolvo seed")?,
-            &model,
+            &variants_for,
             &abi,
             lns::Budget {
                 started,
@@ -247,6 +250,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .ok_or("expected LNS budget in seconds")?
                     .parse()?,
                 strategy: lns::Strategy::CostGuided,
+                deterministic: false,
             },
         )?,
         "pubgrub" | "lns" => {
@@ -312,49 +316,36 @@ fn main() -> Result<(), Box<dyn Error>> {
                     &request.roots[0],
                     &registries,
                     lock,
-                    &model,
+                    &variants_for,
                     &abi,
                     lns::Budget {
                         started,
                         seconds,
                         strategy: lns::Strategy::Random(seed),
+                        deterministic: false,
                     },
                 )?
             } else {
-                (lock, BTreeMap::new())
+                (lock, Vec::new())
             }
         }
-        "exact" => {
-            let (lock, variants) = ExactSolver {
-                abis: std::slice::from_ref(&abi),
-                variants: &|_, id| {
-                    model
-                        .entries(id)
-                        .iter()
-                        .map(|entry| entry.variant(&abi))
-                        .collect()
-                },
-            }
-            .solve_with_variants(&request, &registries)?;
-            (
-                lock,
-                variants
-                    .into_iter()
-                    .map(|choice| {
-                        Ok((
-                            choice.package.name.to_string(),
-                            choice
-                                .options
-                                .get("variant")
-                                .ok_or("missing variant name")?
-                                .clone(),
-                        ))
-                    })
-                    .collect::<Result<_, Box<dyn Error>>>()?,
-            )
+        "exact" => ExactSolver {
+            abis: std::slice::from_ref(&abi),
+            variants: &|_, id| variants_for(id),
         }
+        .solve_with_variants(&request, &registries)?,
         _ => return Err(MODES.into()),
     };
+    let variants = variants
+        .into_iter()
+        .map(|mut choice| {
+            let name = choice
+                .options
+                .remove("variant")
+                .ok_or("missing variant name")?;
+            Ok((choice.package.name.to_string(), name))
+        })
+        .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?;
     println!("{}", started.elapsed().as_nanos());
     println!("{}", serde_json::to_string(&variants)?);
     print!("{}", lock.to_string()?);

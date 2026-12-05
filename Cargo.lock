@@ -248,7 +248,6 @@ dependencies = [
  "glob",
  "percent-encoding",
  "predicates",
- "resolvo",
  "serde",
  "serde_json",
  "sha2",
@@ -376,6 +375,7 @@ dependencies = [
  "boba-registry",
  "microlp",
  "pubgrub",
+ "resolvo",
  "thiserror",
 ]
 

@@ -337,6 +337,154 @@ fn lock_can_prefer_a_cached_compatible_version() {
 }
 
 #[test]
+fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let target = boba_core::Target::host();
+    let manifest =
+        format!("[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n");
+    fs::write(dir.join("boba.toml"), &manifest).unwrap();
+    for mode in ["exact", "hybrid", "auto"] {
+        success(boba(dir, &["--offline", "lock", "--solver", mode]));
+    }
+    let (_, registry) = publisher(dir);
+    fs::create_dir_all(registry.join("index/test")).unwrap();
+    let digest = boba_core::Digest::of(b"unused offline archive");
+    fs::write(
+        registry.join("index/test/lib.toml"),
+        format!(
+            "[[version]]\nversion = '1.0.0'\nchecksum = '{digest}'\narchive = 'lib.tar'\n\
+             [[version]]\nversion = '1.1.0'\nchecksum = '{digest}'\narchive = 'lib.tar'\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("boba.toml"),
+        format!(
+            "{manifest}[dependencies]\n\"test/lib\" = {{ version = '^1', registry = 'local' }}\n\
+         [registries.local]\nurl = 'registry'\n"
+        ),
+    )
+    .unwrap();
+    let path = dir.join("boba.lock");
+    fs::remove_file(&path).unwrap();
+    success(boba(dir, &["--offline", "lock"]));
+    let default = fs::read(&path).unwrap();
+    for (mode, selected) in [
+        ("pubgrub", ""),
+        ("exact", "exact"),
+        ("hybrid", "hybrid"),
+        ("auto", "exact"),
+    ] {
+        for _ in 0..2 {
+            fs::remove_file(&path).unwrap();
+            let result = boba(dir, &["--offline", "-v", "lock", "--solver", mode]);
+            if mode == "auto" {
+                assert!(String::from_utf8_lossy(&result.stderr).contains("estimated exact"));
+            }
+            let output = success(result);
+            if !selected.is_empty() {
+                assert!(
+                    output.contains(&format!("solver: {selected} (")),
+                    "{output}"
+                );
+            }
+            assert_eq!(fs::read(&path).unwrap(), default);
+        }
+    }
+    for mode in ["exact", "hybrid", "auto"] {
+        let output = success(boba(
+            dir,
+            &[
+                "--offline",
+                "lock",
+                "--locked",
+                "--solver",
+                mode,
+                "--solve-budget",
+                "0",
+            ],
+        ));
+        assert!(
+            output.contains("solver: pubgrub fallback (optimization budget exhausted)"),
+            "{output}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), default);
+    }
+    let index = registry.join("index/test/lib.toml");
+    let mut data = fs::read_to_string(&index).unwrap();
+    data.push_str("[version.features]\nf = []\n");
+    fs::write(index, data).unwrap();
+    let path = dir.join("boba.toml");
+    let data = fs::read_to_string(&path).unwrap().replace(
+        "version = '^1', registry",
+        "version = '^1', features = ['f'], registry",
+    );
+    fs::write(path, data).unwrap();
+    let output = success(boba(dir, &["--offline", "lock", "--solver", "exact"]));
+    assert!(output.contains("solver: pubgrub fallback"), "{output}");
+    assert!(
+        output.contains("exact resolution with features"),
+        "{output}"
+    );
+}
+
+#[test]
+fn offline_auto_selects_hybrid_for_a_large_connected_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (_, registry) = publisher(dir);
+    fs::create_dir_all(registry.join("index/test")).unwrap();
+    let digest = boba_core::Digest::of(b"unused offline archive");
+    let target = boba_core::Target::host();
+    fs::write(
+        dir.join("boba.toml"),
+        format!(
+            "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n\
+         [dependencies]\n\"test/lib0\" = {{ version = '*', registry = 'local' }}\n\
+         [registries.local]\nurl = 'registry'\n"
+        ),
+    )
+    .unwrap();
+    for package in 0..100 {
+        let mut index = String::new();
+        for version in 0..100 {
+            use std::fmt::Write;
+            writeln!(
+                index,
+                "[[version]]\nversion = '1.{version}.0'\nchecksum = '{digest}'\narchive = 'lib.tar'"
+            )
+            .unwrap();
+            if package > 0 {
+                writeln!(
+                    index,
+                    "[[version.dependency]]\nname = 'test/lib0'\nreq = '*'"
+                )
+                .unwrap();
+            } else if version == 0 {
+                for child in 1..100 {
+                    writeln!(
+                        index,
+                        "[[version.dependency]]\nname = 'test/lib{child}'\nreq = '*'"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        fs::write(
+            registry.join(format!("index/test/lib{package}.toml")),
+            index,
+        )
+        .unwrap();
+    }
+    let result = success(boba(dir, &["--offline", "lock", "--solver", "auto"]));
+    assert!(
+        result.contains("solver: hybrid (auto:") || result.contains("selected hybrid: auto:"),
+        "{result}",
+    );
+}
+
+#[test]
 fn deterministic_signed_publish_refuses_duplicates() {
     let temp = tempfile::tempdir().unwrap();
     let (project, registry) = publisher(temp.path());

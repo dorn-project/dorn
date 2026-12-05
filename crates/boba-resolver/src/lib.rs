@@ -1,10 +1,12 @@
 //! Resolves dependency requests to a lockfile. Does not build or install packages.
 
 mod exact;
+mod resolvo;
 #[cfg(test)]
 mod tests;
 
-pub use exact::{BuildVariant, ExactSolver, SelectedVariant};
+pub use exact::{BuildVariant, ExactSolver, ModelFeatures, SelectedVariant};
+pub use resolvo::{ResolvoSolver, ResolvoStats};
 
 use std::{
     cell::RefCell,
@@ -367,14 +369,14 @@ impl Solver for PubGrubSolver {
     }
 
     fn solve(&self, req: &ResolveRequest, registries: &Registries) -> Result<Lockfile, Error> {
-        solve(req, registries, None)
+        solve(req, registries, |_| Ok(None))
     }
 }
 
 fn solve(
     req: &ResolveRequest,
     registries: &Registries,
-    mut exact: Option<(&ExactSolver<'_>, &mut Vec<SelectedVariant>)>,
+    mut optimize: impl FnMut(&Provider<'_>) -> Result<Option<Selection>, Error>,
 ) -> Result<Lockfile, Error> {
     if req
         .roots
@@ -440,8 +442,8 @@ fn solve(
                 .collect(),
         };
         let mut enabled = BTreeMap::<_, BTreeSet<_>>::new();
-        let selected: Selection = if let Some((solver, variants)) = exact.as_mut() {
-            solver.select(&provider, variants)?
+        let selected: Selection = if let Some(selected) = optimize(&provider)? {
+            selected
         } else {
             let resolved = pubgrub::resolve(&provider, Node::Root, Version::new(0, 0, 0)).map_err(
                 |error| match error {
@@ -560,6 +562,7 @@ fn record_edges<'a>(
     for dep in deps {
         let version = selected
             .get(&dep_key(dep))
+            .filter(|version| dep.req.matches(version))
             .ok_or(Error::Request("solver omitted an active dependency"))?;
         let to = PackageId {
             source: dep.source.clone(),
