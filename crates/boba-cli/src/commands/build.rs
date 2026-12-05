@@ -93,7 +93,10 @@ pub(super) fn build(
             }
             .into());
         }
-        let backend = build_backend(package, &summary.build.backend, &target)?;
+        let backend =
+            build_backend_with_compiler(package, &summary.build.backend, &target, || {
+                Some(toolchain.compiler.family)
+            })?;
         backends.insert(package.clone(), backend);
         configs.insert(
             package.key(),
@@ -250,14 +253,35 @@ pub(crate) fn build_backend(
     backend: &str,
     target: &Target,
 ) -> Result<&'static dyn BuildBackend, Error> {
+    build_backend_with_compiler(package, backend, target, || {
+        toolchain(&ProbeEnv::from_process(), target)
+            .ok()
+            .map(|toolchain| toolchain.compiler.family)
+    })
+}
+
+fn build_backend_with_compiler(
+    package: &PackageId,
+    backend: &str,
+    target: &Target,
+    compiler: impl FnOnce() -> Option<CompilerFamily>,
+) -> Result<&'static dyn BuildBackend, Error> {
     match backend {
         "cmake" => Ok(&CMakeBackend),
         "meson" => Ok(&MesonBackend),
         "recipe" => Ok(&RecipeBackend),
         "autotools" if AutotoolsBackend::supports_target(target) => Ok(&AutotoolsBackend),
-        "msbuild" if cfg!(windows) && MsBuildBackend::supports_target(target) => {
-            Ok(&MsBuildBackend)
-        }
+        "msbuild" if cfg!(windows) && MsBuildBackend::supports_target(target) => match compiler() {
+            None | Some(CompilerFamily::Msvc) => Ok(&MsBuildBackend),
+            Some(CompilerFamily::ClangCl) => Err(Box::new(boba_build::Error::UnsupportedPlatform(
+                "MSBuild with clang-cl",
+            ))
+            .into()),
+            Some(_) => Err(Box::new(boba_build::Error::UnsupportedPlatform(
+                "MSBuild with the selected compiler",
+            ))
+            .into()),
+        },
         _ => Err(Error::UnsupportedBackend {
             package: Box::new(package.clone()),
             backend: backend.into(),

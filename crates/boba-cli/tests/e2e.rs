@@ -188,15 +188,25 @@ backend = "msbuild"
     .unwrap();
     fs::write(
         root.join("boba.toml"),
-        "[package]\nname = 'consumer'\nversion = '1.0.0'\n\
+        format!(
+            "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{}']\n\
          [registries.fixture]\nurl = 'registry'\n\
-         [dependencies]\nprobe = { registry = 'fixture', version = '1' }\n",
+         [dependencies]\nprobe = {{ registry = 'fixture', version = '1' }}\n",
+            boba_core::Target::host()
+        ),
     )
     .unwrap();
 
     let env = boba_toolchain::ProbeEnv::from_process();
-    let toolchain = boba_toolchain::detect(&env)
-        .0
+    let (toolchains, _) = boba_toolchain::detect(&env);
+    let clang_cl = toolchains
+        .iter()
+        .find(|tc| {
+            tc.target == boba_core::Target::host()
+                && tc.compiler.family == boba_abi::CompilerFamily::ClangCl
+        })
+        .map(|tc| tc.cc.clone());
+    let toolchain = toolchains
         .into_iter()
         .find(|tc| {
             tc.target == boba_core::Target::host()
@@ -205,6 +215,29 @@ backend = "msbuild"
         })
         .expect("native MSVC compiler");
     let env = boba_toolchain::msvc_build_env(env, &toolchain).unwrap();
+    if let Some(clang_cl) = clang_cl {
+        let clang_lock = command_output(
+            Command::new(env!("CARGO_BIN_EXE_boba"))
+                .current_dir(root)
+                .env("CC", &clang_cl)
+                .args(["--cache-dir", "cache", "--offline", "lock"]),
+        );
+        let clang_install = Command::new(env!("CARGO_BIN_EXE_boba"))
+            .current_dir(root)
+            .env("CC", clang_cl)
+            .args(["--cache-dir", "cache", "--offline", "install"])
+            .output()
+            .unwrap();
+        assert!(!clang_install.status.success());
+        let unsupported = "MSBuild with clang-cl is not supported";
+        let stderr = String::from_utf8_lossy(&clang_install.stderr);
+        assert!(
+            clang_lock.contains(unsupported) && stderr.contains(unsupported),
+            "lock: {clang_lock}\ninstall: {stderr}"
+        );
+        println!("lock and install both rejected MSBuild with clang-cl");
+        fs::remove_file(root.join("boba.lock")).unwrap();
+    }
     for subcommand in ["lock", "install"] {
         command_output(
             Command::new(env!("CARGO_BIN_EXE_boba"))
