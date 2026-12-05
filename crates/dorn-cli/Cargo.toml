@@ -27,6 +27,7 @@ dorn-build.workspace = true
 dorn-install.workspace = true
 dorn-migrate.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 thiserror.workspace = true
 tempfile.workspace = true
 serde.workspace = true

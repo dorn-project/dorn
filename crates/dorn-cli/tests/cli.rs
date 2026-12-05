@@ -807,3 +807,119 @@ fn workspace_root_and_member_share_a_vcpkg_registry() {
         .assert()
         .success();
 }
+
+#[test]
+fn completions_generates_scripts_for_all_supported_shells() {
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
+        Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+            .args(["completions", shell])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("dorn"));
+    }
+}
+
+#[test]
+fn config_command_reports_precedence_and_supports_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let cfg_path = temp.path().join("config.toml");
+    let cfg_cache = temp.path().join("cfg-cache");
+    std::fs::write(
+        &cfg_path,
+        format!(
+            "cache-dir = {:?}\noffline = true\ncolor = \"never\"\n",
+            cfg_cache
+        ),
+    )
+    .unwrap();
+
+    // Config file values apply when CLI/env do not override.
+    let output = Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+        .env("DORN_CONFIG", &cfg_path)
+        .env_remove("DORN_HOME")
+        .env_remove("DORN_OFFLINE")
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR_FORCE")
+        .args(["config", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let doc: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(doc["config_loaded"], true);
+    assert_eq!(doc["cache_source"], "config-file");
+    assert_eq!(doc["offline"], true);
+    assert_eq!(doc["offline_source"], "config-file");
+    assert_eq!(doc["color"], "never");
+    assert_eq!(doc["color_source"], "config-file");
+
+    // CLI flags override config file and env.
+    let cli_cache = temp.path().join("cli-cache");
+    let output = Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+        .env("DORN_CONFIG", &cfg_path)
+        .env("DORN_HOME", temp.path().join("env-cache"))
+        .args([
+            "--cache-dir",
+            cli_cache.to_str().unwrap(),
+            "--color",
+            "always",
+            "config",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let doc: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(doc["cache_source"], "cli");
+    assert_eq!(doc["color"], "always");
+    assert_eq!(doc["color_source"], "cli");
+
+    // Text output is readable.
+    Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+        .env("DORN_CONFIG", &cfg_path)
+        .arg("config")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("cache-dir:"))
+        .stdout(predicate::str::contains("offline: true"));
+}
+
+#[test]
+fn config_rejects_unknown_keys_and_prints_actionable_hint() {
+    let temp = tempfile::tempdir().unwrap();
+    let cfg_path = temp.path().join("config.toml");
+    std::fs::write(&cfg_path, "solver = \"pubgrub\"\n").unwrap();
+    Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+        .env("DORN_CONFIG", &cfg_path)
+        .args(["--color", "never", "config"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("invalid configuration"))
+        .stderr(predicate::str::contains(
+            "hint: supported keys in config.toml",
+        ));
+}
+
+#[test]
+fn error_diagnostics_include_hints_and_respect_color_flags() {
+    let temp = tempfile::tempdir().unwrap();
+    Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+        .current_dir(temp.path())
+        .args(["--color", "never", "fetch", "--cache-dir", "cache"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("error: lockfile"))
+        .stderr(predicate::str::contains("hint: run `dorn lock`"))
+        .stderr(predicate::str::contains("\x1b[").not());
+
+    Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+        .current_dir(temp.path())
+        .args(["--color", "always", "fetch", "--cache-dir", "cache"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("\x1b[1;31merror:\x1b[0m"))
+        .stderr(predicate::str::contains("\x1b[1;36mhint:\x1b[0m"));
+}

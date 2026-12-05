@@ -1,13 +1,21 @@
 //! Parses CLI arguments and dispatches commands. Does not implement subsystem policy.
 
 mod commands;
+pub mod config;
+pub mod diagnostics;
 #[doc(hidden)]
 pub mod joint_search;
 pub mod paths;
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{
+    io::{self, IsTerminal},
+    path::PathBuf,
+    process::ExitCode,
+};
 
-use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, CommandFactory, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
+use config::ColorChoice;
 use dorn_core::{PackageId, Target};
 
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +42,8 @@ pub enum Error {
     Lock(#[from] dorn_lockfile::Error),
     #[error("{0}")]
     RegistryConfig(String),
+    #[error("invalid configuration in {path:?}: {message}")]
+    Config { path: PathBuf, message: String },
     #[error("lockfile {0:?} would change; run dorn lock without --locked")]
     LockWouldChange(PathBuf),
     #[error("lockfile {0:?} is missing; run dorn lock")]
@@ -65,13 +75,31 @@ pub enum Error {
     Migration(#[from] dorn_migrate::Error),
 }
 
+const AFTER_HELP: &str = "\
+Examples:
+  dorn init                         Create a new dorn.toml manifest
+  dorn lock --locked                Verify dorn.lock matches dorn.toml
+  dorn install                      Resolve, build or reuse cache, and install
+  dorn config --json                Show effective configuration as JSON
+  dorn completions bash             Generate shell completions for Bash
+
+Exit codes:
+  0  Success
+  1  Error (invalid arguments, I/O, resolution, build, or verification failure)
+  2  Unimplemented command";
+
 #[derive(Parser)]
-#[command(name = "dorn", version, about = "A C and C++ package manager")]
+#[command(
+    name = "dorn",
+    version,
+    about = "A deterministic, target-aware C and C++ package manager",
+    after_help = AFTER_HELP
+)]
 struct Cli {
     /// Project manifest path for commands that read a manifest.
     #[arg(long, global = true, value_name = "PATH", default_value = "dorn.toml")]
     manifest_path: PathBuf,
-    /// Override the per-user cache root.
+    /// Override the per-user cache root (overrides DORN_HOME and config.toml).
     #[arg(long, global = true, value_name = "PATH")]
     cache_dir: Option<PathBuf>,
     /// Use cached registry metadata and fetched sources; do not request HTTP resources.
@@ -80,12 +108,15 @@ struct Cli {
     /// Allow recipe steps without a sandbox when bubblewrap is unavailable.
     #[arg(long, global = true)]
     allow_unsandboxed: bool,
-    /// Increase logging verbosity.
+    /// Increase logging verbosity (repeat for more detail).
     #[arg(short, long, global = true, action = ArgAction::Count)]
     verbose: u8,
-    /// Compilation target as a Dorn triple.
+    /// Compilation target as a Dorn triple (defaults to the host triple).
     #[arg(long, global = true, value_name = "TRIPLE")]
     target: Option<Target>,
+    /// Control colored diagnostic output (honors NO_COLOR and CLICOLOR_FORCE).
+    #[arg(long, global = true, value_enum, value_name = "WHEN")]
+    color: Option<ColorChoice>,
     #[command(subcommand)]
     command: Command,
 }
@@ -175,6 +206,18 @@ enum Command {
         #[command(subcommand)]
         action: commands::abi::Action,
     },
+    /// Show effective user configuration and resolved cache paths.
+    Config {
+        /// Output configuration as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Generate shell completion scripts for bash, zsh, fish, powershell, or elvish.
+    Completions {
+        /// Target shell.
+        #[arg(value_enum)]
+        shell: Shell,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -216,14 +259,38 @@ pub fn run() -> ExitCode {
         }
     };
     let host = Target::host();
-    let cache_paths = || {
-        paths::CachePaths::resolve(cli.cache_dir.as_deref(), &host.os, |key| {
-            std::env::var_os(key)
-        })
+    let env = |key: &str| std::env::var_os(key);
+    let fallback_color = diagnostics::should_use_color(
+        config::resolve_color(cli.color, &config::UserConfig::default(), env).0,
+        io::stderr().is_terminal(),
+    );
+    let loaded_config = match config::load(&host.os, env) {
+        Ok(cfg) => cfg,
+        Err(error) => {
+            eprint!("{}", diagnostics::render_error(&error, fallback_color));
+            return diagnostics::exit_code(&error);
+        }
     };
+    let color_resolved = config::resolve_color(cli.color, &loaded_config.values, env);
+    let use_color = diagnostics::should_use_color(color_resolved.0, io::stderr().is_terminal());
+    let offline_resolved = match config::resolve_offline(cli.offline, &loaded_config.values, env) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            eprint!("{}", diagnostics::render_error(&error, use_color));
+            return diagnostics::exit_code(&error);
+        }
+    };
+    let offline = offline_resolved.0;
+    let cache_resolved = config::resolve_cache_paths(
+        cli.cache_dir.as_deref(),
+        &loaded_config.values,
+        &host.os,
+        env,
+    );
+    let cache_paths = || cache_resolved.0.clone();
     let manifest_path = || commands::lock::workspace_manifest(&cli.manifest_path);
     let build_policy = commands::build::BuildPolicy {
-        offline: cli.offline,
+        offline,
         allow_unsandboxed: cli.allow_unsandboxed,
     };
     let result = match cli.command {
@@ -240,7 +307,7 @@ pub fn run() -> ExitCode {
             map,
             fetch,
         } => {
-            if cli.offline && fetch {
+            if offline && fetch {
                 Err(
                     dorn_migrate::Error::Invalid("--fetch cannot be used with --offline".into())
                         .into(),
@@ -272,7 +339,7 @@ pub fn run() -> ExitCode {
             &manifest_path(),
             locked,
             cache_paths().as_ref(),
-            cli.offline,
+            offline,
             cli.target.as_ref().unwrap_or(&host),
             cli.verbose > 0,
         ),
@@ -281,7 +348,7 @@ pub fn run() -> ExitCode {
                 &manifest_path(),
                 cli.target.as_ref().unwrap_or(&host),
                 &paths,
-                cli.offline,
+                offline,
             )
         }),
         Command::Build {
@@ -311,7 +378,7 @@ pub fn run() -> ExitCode {
                         &manifest,
                         false,
                         Some(&paths),
-                        cli.offline,
+                        offline,
                         &target,
                         cli.verbose > 0,
                     )?,
@@ -339,19 +406,37 @@ pub fn run() -> ExitCode {
         }
         Command::Toolchain { action } => commands::toolchain::run(action, cli.verbose),
         Command::Cache { action } => {
-            commands::cache::run(action, cache_paths(), manifest_path, cli.offline)
+            commands::cache::run(action, cache_paths(), manifest_path, offline)
         }
         Command::Abi { action } => commands::abi::run(action),
+        Command::Config { json } => {
+            let effective = config::EffectiveConfig::build(
+                &host,
+                &loaded_config,
+                cache_resolved,
+                offline_resolved,
+                color_resolved,
+            );
+            if json {
+                serde_json::to_string_pretty(&effective)
+                    .map(|text| println!("{text}"))
+                    .map_err(Into::into)
+            } else {
+                print!("{}", effective.format_text());
+                Ok(())
+            }
+        }
+        Command::Completions { shell } => {
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "dorn", &mut io::stdout());
+            Ok(())
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {error}");
-            if matches!(error, Error::Unimplemented(_)) {
-                ExitCode::from(2)
-            } else {
-                ExitCode::FAILURE
-            }
+            eprint!("{}", diagnostics::render_error(&error, use_color));
+            diagnostics::exit_code(&error)
         }
     }
 }

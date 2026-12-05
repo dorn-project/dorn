@@ -592,10 +592,12 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | `toolchain` | `list` probes compilers and prints candidates. |
 | `cache` | `gc` marks and sweeps, `verify` rehashes, `push` publishes signed artifacts; `stats` is a stub. |
 | `abi` | `show` prints the host ABI. |
+| `config` | Show effective user configuration and resolved cache paths (`--json` for JSON). |
+| `completions` | Generate shell completion scripts (`bash`, `zsh`, `fish`, `powershell`, `elvish`). |
 | `help` | Show command help. |
 
 Global options are `--manifest-path`, `--cache-dir`, `--offline`,
-`--allow-unsandboxed` (recipe steps only), `--verbose`, and `--target`.
+`--allow-unsandboxed` (recipe steps only), `--verbose`, `--target`, and `--color`.
 
 Apple clang candidates store the compiler family and banner version in `Toolchain.compiler`
 and tool paths in `cc` (clang), `cxx` (clang++), `linker` (ld), and `archiver` (ar).

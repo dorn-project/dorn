@@ -29,6 +29,7 @@ assert_cmd = "2"
 base64 = "0.22"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 criterion = { version = "0.7", default-features = false }
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std"] }
 flate2 = "1"
