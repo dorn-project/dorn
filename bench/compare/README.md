@@ -244,6 +244,12 @@ by default it takes three repeats at 1, 5, and 30 seconds. It writes JSON and
 Markdown after each completed graph. Use a new scratch path for each run.
 See the [first gap report](results/2026-12-05-linux-x86_64-solver-gap.md)
 and [raw trials](results/2026-12-05-linux-x86_64-solver-gap.json).
+See the [hybrid/auto rerun](results/2026-12-05-linux-x86_64-solver-gap-rerun.md)
+for the before/after comparison and held-out calibration.
+Use repeatable `--cell GRAPH:SECONDS` and `--solver hybrid auto` to rerun
+selected cells without rewriting the full baseline. Set `BOBA_BENCH_PROFILE=1`
+for the example's phase timings on stderr. The `features` mode prints model
+features for use with `calibrate_auto.py` and the historical gap samples.
 The process deadline includes startup and I/O; timed-out hybrid/auto trials
 can only return a fallback if the worker completed that lock before the deadline.
 Native solver cancellation can reserve time inside the process deadline.

@@ -1,0 +1,1121 @@
+{
+  "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.35",
+  "seed": 20261204,
+  "repeat": 3,
+  "graphs": [
+    {
+      "name": "chain-4000",
+      "packages": 4000,
+      "releases": 32000,
+      "edges": 31992,
+      "sha256": "c785693e08ae817701df6577ae5aeab34f1e38dcc013b3d281cf9c49dd2d85d2",
+      "budgets": [
+        {
+          "seconds": 30,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 3.8556925840020995,
+                "peak_rss_bytes": 178307072,
+                "proven_optimal": false,
+                "solver_seconds": 3.804843024,
+                "objective": [
+                  3764,
+                  359,
+                  9539
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 3.696724670997355,
+                "peak_rss_bytes": 178044928,
+                "proven_optimal": false,
+                "solver_seconds": 3.64244511,
+                "objective": [
+                  3764,
+                  359,
+                  9539
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 4.573094368999591,
+                "peak_rss_bytes": 178307072,
+                "proven_optimal": false,
+                "solver_seconds": 4.516217495,
+                "objective": [
+                  3764,
+                  359,
+                  9539
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "optimal",
+                "wall_seconds": 14.12812462200236,
+                "peak_rss_bytes": 203997184,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 13.172s vs 18.000s allowance; candidates=64000, variables=32000, edges/candidate=0.50, cost spread=99, components=1, largest component=32000 variables",
+                "solver_seconds": 14.072527899,
+                "objective": [
+                  2971,
+                  350,
+                  10284
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 14.369908033004322,
+                "peak_rss_bytes": 204783616,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 13.172s vs 18.000s allowance; candidates=64000, variables=32000, edges/candidate=0.50, cost spread=99, components=1, largest component=32000 variables",
+                "solver_seconds": 14.312286958,
+                "objective": [
+                  2971,
+                  350,
+                  10284
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 14.608501768001588,
+                "peak_rss_bytes": 204001280,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 13.172s vs 18.000s allowance; candidates=64000, variables=32000, edges/candidate=0.50, cost spread=99, components=1, largest component=32000 variables",
+                "solver_seconds": 14.550937647,
+                "objective": [
+                  2971,
+                  350,
+                  10284
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "reference": {
+        "kind": "proven optimum",
+        "objective": [
+          2971,
+          350,
+          10284
+        ]
+      }
+    },
+    {
+      "name": "diamonds-4000",
+      "packages": 4000,
+      "releases": 32000,
+      "edges": 32000,
+      "sha256": "3753e003348818faff71e0f905db9655d685e0167fa08e7655452d717fdcc91d",
+      "budgets": [
+        {
+          "seconds": 5,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 2.383279150999442,
+                "peak_rss_bytes": 170491904,
+                "proven_optimal": false,
+                "solver_seconds": 2.329299006,
+                "objective": [
+                  39935,
+                  388,
+                  3551
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 2.4708864419953898,
+                "peak_rss_bytes": 170364928,
+                "proven_optimal": false,
+                "solver_seconds": 2.414814897,
+                "objective": [
+                  39935,
+                  388,
+                  3551
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 2.627441470998747,
+                "peak_rss_bytes": 170229760,
+                "proven_optimal": false,
+                "solver_seconds": 2.566350082,
+                "objective": [
+                  39935,
+                  388,
+                  3551
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "optimal",
+                "wall_seconds": 2.3535836369992467,
+                "peak_rss_bytes": 136019968,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 1.262s vs 3.000s allowance; candidates=64000, variables=32000, edges/candidate=0.52, cost spread=99, components=1000, largest component=32 variables",
+                "solver_seconds": 2.292973835,
+                "objective": [
+                  2582,
+                  336,
+                  10541
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 2.341919042999507,
+                "peak_rss_bytes": 136155136,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 1.262s vs 3.000s allowance; candidates=64000, variables=32000, edges/candidate=0.52, cost spread=99, components=1000, largest component=32 variables",
+                "solver_seconds": 2.279801793,
+                "objective": [
+                  2582,
+                  336,
+                  10541
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 2.474939027997607,
+                "peak_rss_bytes": 136151040,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 1.262s vs 3.000s allowance; candidates=64000, variables=32000, edges/candidate=0.52, cost spread=99, components=1000, largest component=32 variables",
+                "solver_seconds": 2.414099355,
+                "objective": [
+                  2582,
+                  336,
+                  10541
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "reference": {
+        "kind": "proven optimum",
+        "objective": [
+          2582,
+          336,
+          10541
+        ]
+      }
+    },
+    {
+      "name": "hubs-4000",
+      "packages": 4000,
+      "releases": 32000,
+      "edges": 86880,
+      "sha256": "8551081f28fc37518fe9651e6239e6f083ba1502f93c7d4181df743885db8251",
+      "budgets": [
+        {
+          "seconds": 5,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 3.346415510000952,
+                "peak_rss_bytes": 193507328,
+                "proven_optimal": false,
+                "solver_seconds": 3.246673882,
+                "objective": [
+                  71382,
+                  356,
+                  961
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 3.343418325006496,
+                "peak_rss_bytes": 193511424,
+                "proven_optimal": false,
+                "solver_seconds": 3.238381461,
+                "objective": [
+                  71382,
+                  356,
+                  961
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 3.386254430995905,
+                "peak_rss_bytes": 193380352,
+                "proven_optimal": false,
+                "solver_seconds": 3.281298524,
+                "objective": [
+                  71382,
+                  356,
+                  961
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "feasible",
+                "wall_seconds": 4.661233193000953,
+                "peak_rss_bytes": 193777664,
+                "proven_optimal": false,
+                "decision": "hybrid",
+                "reason": "auto: estimated exact 22.067s vs 3.000s allowance; candidates=64000, variables=32000, edges/candidate=1.42, cost spread=99, components=1, largest component=32000 variables",
+                "solver_seconds": 4.56008524,
+                "objective": [
+                  71382,
+                  356,
+                  961
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 4.38231408700085,
+                "peak_rss_bytes": 193769472,
+                "proven_optimal": false,
+                "decision": "hybrid",
+                "reason": "auto: estimated exact 22.067s vs 3.000s allowance; candidates=64000, variables=32000, edges/candidate=1.42, cost spread=99, components=1, largest component=32000 variables",
+                "solver_seconds": 4.277994506,
+                "objective": [
+                  71382,
+                  356,
+                  961
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 4.202765815003659,
+                "peak_rss_bytes": 193507328,
+                "proven_optimal": false,
+                "decision": "hybrid",
+                "reason": "auto: estimated exact 22.067s vs 3.000s allowance; candidates=64000, variables=32000, edges/candidate=1.42, cost spread=99, components=1, largest component=32000 variables",
+                "solver_seconds": 4.102895218,
+                "objective": [
+                  71382,
+                  356,
+                  961
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "seconds": 30,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 5.41810843100393,
+                "peak_rss_bytes": 194166784,
+                "proven_optimal": false,
+                "solver_seconds": 5.316477324,
+                "objective": [
+                  12388,
+                  435,
+                  5413
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 5.454788177994487,
+                "peak_rss_bytes": 194424832,
+                "proven_optimal": false,
+                "solver_seconds": 5.345266947,
+                "objective": [
+                  12388,
+                  435,
+                  5413
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 5.365967453995836,
+                "peak_rss_bytes": 194297856,
+                "proven_optimal": false,
+                "solver_seconds": 5.261508699,
+                "objective": [
+                  12388,
+                  435,
+                  5413
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "feasible",
+                "wall_seconds": 6.270244475002983,
+                "peak_rss_bytes": 194560000,
+                "proven_optimal": false,
+                "decision": "hybrid",
+                "reason": "auto: estimated exact 22.067s vs 18.000s allowance; candidates=64000, variables=32000, edges/candidate=1.42, cost spread=99, components=1, largest component=32000 variables",
+                "solver_seconds": 6.165092874,
+                "objective": [
+                  12388,
+                  435,
+                  5413
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 6.249348113997257,
+                "peak_rss_bytes": 194428928,
+                "proven_optimal": false,
+                "decision": "hybrid",
+                "reason": "auto: estimated exact 22.067s vs 18.000s allowance; candidates=64000, variables=32000, edges/candidate=1.42, cost spread=99, components=1, largest component=32000 variables",
+                "solver_seconds": 6.141255949,
+                "objective": [
+                  12388,
+                  435,
+                  5413
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 6.277385023000534,
+                "peak_rss_bytes": 194424832,
+                "proven_optimal": false,
+                "decision": "hybrid",
+                "reason": "auto: estimated exact 22.067s vs 18.000s allowance; candidates=64000, variables=32000, edges/candidate=1.42, cost spread=99, components=1, largest component=32000 variables",
+                "solver_seconds": 6.173867765,
+                "objective": [
+                  12388,
+                  435,
+                  5413
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "reference": {
+        "kind": "lower bound",
+        "objective": [
+          1594,
+          206,
+          8980
+        ]
+      }
+    },
+    {
+      "name": "modular-4000",
+      "packages": 4000,
+      "releases": 32000,
+      "edges": 118128,
+      "sha256": "47d2aefc9d23345827f087ffbf5e94c2e0d81b1fa84b792edeed508419a5ad8e",
+      "budgets": [
+        {
+          "seconds": 5,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 3.4812313099973835,
+                "peak_rss_bytes": 192655360,
+                "proven_optimal": false,
+                "solver_seconds": 3.378553127,
+                "objective": [
+                  77983,
+                  387,
+                  682
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 3.3895948999997927,
+                "peak_rss_bytes": 192655360,
+                "proven_optimal": false,
+                "solver_seconds": 3.293925456,
+                "objective": [
+                  77983,
+                  387,
+                  682
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 3.3710311689937953,
+                "peak_rss_bytes": 192790528,
+                "proven_optimal": false,
+                "solver_seconds": 3.264118493,
+                "objective": [
+                  77983,
+                  387,
+                  682
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "feasible",
+                "wall_seconds": 4.515851023999858,
+                "peak_rss_bytes": 192790528,
+                "proven_optimal": false,
+                "decision": "hybrid",
+                "reason": "auto: estimated exact 3.732s vs 3.000s allowance; candidates=64000, variables=32000, edges/candidate=1.85, cost spread=99, components=109, largest component=512 variables",
+                "solver_seconds": 4.412622461,
+                "objective": [
+                  77983,
+                  387,
+                  682
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 4.460097916002269,
+                "peak_rss_bytes": 192786432,
+                "proven_optimal": false,
+                "decision": "hybrid",
+                "reason": "auto: estimated exact 3.732s vs 3.000s allowance; candidates=64000, variables=32000, edges/candidate=1.85, cost spread=99, components=109, largest component=512 variables",
+                "solver_seconds": 4.360209711,
+                "objective": [
+                  77983,
+                  387,
+                  682
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 4.415401227997791,
+                "peak_rss_bytes": 192790528,
+                "proven_optimal": false,
+                "decision": "hybrid",
+                "reason": "auto: estimated exact 3.732s vs 3.000s allowance; candidates=64000, variables=32000, edges/candidate=1.85, cost spread=99, components=109, largest component=512 variables",
+                "solver_seconds": 4.314988679,
+                "objective": [
+                  77983,
+                  387,
+                  682
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "reference": {
+        "kind": "lower bound",
+        "objective": [
+          1472,
+          197,
+          9079
+        ]
+      }
+    },
+    {
+      "name": "conflicts-250",
+      "packages": 250,
+      "releases": 2000,
+      "edges": 19560,
+      "sha256": "cace64f7caec585577bab6be3638944bb24cc046d1e675d09d022ea6426e2c2f",
+      "budgets": [
+        {
+          "seconds": 5,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 0.3556150840013288,
+                "peak_rss_bytes": 33783808,
+                "proven_optimal": false,
+                "solver_seconds": 0.344549455,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 0.36021289299969794,
+                "peak_rss_bytes": 33779712,
+                "proven_optimal": false,
+                "solver_seconds": 0.348968012,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 0.355646865995368,
+                "peak_rss_bytes": 33783808,
+                "proven_optimal": false,
+                "solver_seconds": 0.344336772,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "optimal",
+                "wall_seconds": 0.4093139779943158,
+                "peak_rss_bytes": 33517568,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.079s vs 3.000s allowance; candidates=4000, variables=250, edges/candidate=0.62, cost spread=99, components=1, largest component=250 variables",
+                "solver_seconds": 0.398293631,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 0.39838578799390234,
+                "peak_rss_bytes": 33521664,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.079s vs 3.000s allowance; candidates=4000, variables=250, edges/candidate=0.62, cost spread=99, components=1, largest component=250 variables",
+                "solver_seconds": 0.387387197,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 0.40058428599877516,
+                "peak_rss_bytes": 33517568,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.079s vs 3.000s allowance; candidates=4000, variables=250, edges/candidate=0.62, cost spread=99, components=1, largest component=250 variables",
+                "solver_seconds": 0.389434344,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "seconds": 30,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 0.5323619589980808,
+                "peak_rss_bytes": 33783808,
+                "proven_optimal": false,
+                "solver_seconds": 0.520586911,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 0.5103943849971984,
+                "peak_rss_bytes": 33910784,
+                "proven_optimal": false,
+                "solver_seconds": 0.498732227,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 0.5080922769993776,
+                "peak_rss_bytes": 33918976,
+                "proven_optimal": false,
+                "solver_seconds": 0.496377024,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "optimal",
+                "wall_seconds": 0.4151385509976535,
+                "peak_rss_bytes": 33648640,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.079s vs 18.000s allowance; candidates=4000, variables=250, edges/candidate=0.62, cost spread=99, components=1, largest component=250 variables",
+                "solver_seconds": 0.404164731,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 0.4116689770016819,
+                "peak_rss_bytes": 33652736,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.079s vs 18.000s allowance; candidates=4000, variables=250, edges/candidate=0.62, cost spread=99, components=1, largest component=250 variables",
+                "solver_seconds": 0.400407675,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 0.4035379689958063,
+                "peak_rss_bytes": 33517568,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.079s vs 18.000s allowance; candidates=4000, variables=250, edges/candidate=0.62, cost spread=99, components=1, largest component=250 variables",
+                "solver_seconds": 0.392889014,
+                "objective": [
+                  6114,
+                  21,
+                  1750
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "reference": {
+        "kind": "proven optimum",
+        "objective": [
+          6114,
+          21,
+          1750
+        ]
+      }
+    },
+    {
+      "name": "conflicts-4000",
+      "packages": 4000,
+      "releases": 32000,
+      "edges": 319560,
+      "sha256": "3f8990a6ebb9dac3b84d4da33c16203845b05cc30a843f71b4ce27758ccb45d1",
+      "budgets": [
+        {
+          "seconds": 5,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "fallback",
+                "wall_seconds": 5.016299968003295,
+                "peak_rss_bytes": 410136576,
+                "proven_optimal": false,
+                "fallback_reason": "external safety deadline",
+                "objective": [
+                  166315,
+                  210,
+                  28000
+                ]
+              },
+              {
+                "status": "fallback",
+                "wall_seconds": 5.018054706000839,
+                "peak_rss_bytes": 410140672,
+                "proven_optimal": false,
+                "fallback_reason": "external safety deadline",
+                "objective": [
+                  166315,
+                  210,
+                  28000
+                ]
+              },
+              {
+                "status": "fallback",
+                "wall_seconds": 5.018462744999852,
+                "peak_rss_bytes": 410398720,
+                "proven_optimal": false,
+                "fallback_reason": "external safety deadline",
+                "objective": [
+                  166315,
+                  210,
+                  28000
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "fallback",
+                "wall_seconds": 5.018354710002313,
+                "peak_rss_bytes": 410398720,
+                "proven_optimal": false,
+                "fallback_reason": "external safety deadline",
+                "objective": [
+                  166315,
+                  210,
+                  28000
+                ]
+              },
+              {
+                "status": "fallback",
+                "wall_seconds": 5.020047993995831,
+                "peak_rss_bytes": 410267648,
+                "proven_optimal": false,
+                "fallback_reason": "external safety deadline",
+                "objective": [
+                  166315,
+                  210,
+                  28000
+                ]
+              },
+              {
+                "status": "fallback",
+                "wall_seconds": 5.020449046998692,
+                "peak_rss_bytes": 410398720,
+                "proven_optimal": false,
+                "fallback_reason": "external safety deadline",
+                "objective": [
+                  166315,
+                  210,
+                  28000
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "seconds": 30,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 8.388300242004334,
+                "peak_rss_bytes": 416997376,
+                "proven_optimal": false,
+                "solver_seconds": 8.182312535,
+                "objective": [
+                  91865,
+                  345,
+                  28000
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 8.586414641002193,
+                "peak_rss_bytes": 416735232,
+                "proven_optimal": false,
+                "solver_seconds": 8.183672311,
+                "objective": [
+                  91865,
+                  345,
+                  28000
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 8.352437139998074,
+                "peak_rss_bytes": 416862208,
+                "proven_optimal": false,
+                "solver_seconds": 8.125444279,
+                "objective": [
+                  91865,
+                  345,
+                  28000
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "optimal",
+                "wall_seconds": 11.276823259999219,
+                "peak_rss_bytes": 447684608,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 1.430s vs 18.000s allowance; candidates=64000, variables=4000, edges/candidate=0.63, cost spread=99, components=1, largest component=4000 variables",
+                "solver_seconds": 11.058069871,
+                "objective": [
+                  91865,
+                  345,
+                  28000
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 11.621337973003392,
+                "peak_rss_bytes": 447684608,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 1.430s vs 18.000s allowance; candidates=64000, variables=4000, edges/candidate=0.63, cost spread=99, components=1, largest component=4000 variables",
+                "solver_seconds": 11.392925493,
+                "objective": [
+                  91865,
+                  345,
+                  28000
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 11.828974657997605,
+                "peak_rss_bytes": 446894080,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 1.430s vs 18.000s allowance; candidates=64000, variables=4000, edges/candidate=0.63, cost spread=99, components=1, largest component=4000 variables",
+                "solver_seconds": 11.585327037,
+                "objective": [
+                  91865,
+                  345,
+                  28000
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "reference": {
+        "kind": "proven optimum",
+        "objective": [
+          91865,
+          345,
+          28000
+        ]
+      }
+    },
+    {
+      "name": "vcpkg-1000",
+      "packages": 999,
+      "releases": 5001,
+      "edges": 5221,
+      "sha256": "b2795e07158e0f1ddcc86fb15e36d5ffcd067b063782e98dc248e961dfe29694",
+      "budgets": [
+        {
+          "seconds": 1,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 0.41328899600193836,
+                "peak_rss_bytes": 36610048,
+                "proven_optimal": false,
+                "solver_seconds": 0.397587526,
+                "objective": [
+                  17954,
+                  103,
+                  213
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 0.4336478769982932,
+                "peak_rss_bytes": 36741120,
+                "proven_optimal": false,
+                "solver_seconds": 0.416590625,
+                "objective": [
+                  17954,
+                  103,
+                  213
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 0.4328146769985324,
+                "peak_rss_bytes": 36741120,
+                "proven_optimal": false,
+                "solver_seconds": 0.416271576,
+                "objective": [
+                  17954,
+                  103,
+                  213
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "optimal",
+                "wall_seconds": 0.45872604100441094,
+                "peak_rss_bytes": 37396480,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.463s vs 0.600s allowance; candidates=10002, variables=4913, edges/candidate=0.60, cost spread=99, components=541, largest component=2213 variables",
+                "solver_seconds": 0.443103437,
+                "objective": [
+                  5418,
+                  99,
+                  1456
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 0.4512636949948501,
+                "peak_rss_bytes": 37519360,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.463s vs 0.600s allowance; candidates=10002, variables=4913, edges/candidate=0.60, cost spread=99, components=541, largest component=2213 variables",
+                "solver_seconds": 0.436103609,
+                "objective": [
+                  5418,
+                  99,
+                  1456
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 0.4699609750023228,
+                "peak_rss_bytes": 37527552,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.463s vs 0.600s allowance; candidates=10002, variables=4913, edges/candidate=0.60, cost spread=99, components=541, largest component=2213 variables",
+                "solver_seconds": 0.453630311,
+                "objective": [
+                  5418,
+                  99,
+                  1456
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "provenance": {
+        "commit": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+        "input_sha256": "33f8904b71810442b9812f5f1341f3a31ee28a665c595f5450a2cb4fa0a9ce1a",
+        "extraction_sha256": "358602e2fc9cd286b0a8fef1fe9d9987b33d59794f7e9ae498c8e3777cb60073",
+        "input_files": 6001,
+        "omissions": {
+          "no_manifest": 811,
+          "optional_features_omitted": 7957,
+          "conditional_or_host_omitted": 7436,
+          "missing_historical_tree": 6,
+          "outside_sample_or_virtual": 8221,
+          "minimum_outside_sample": 147,
+          "cycle_edge_omitted": 13
+        }
+      },
+      "reference": {
+        "kind": "proven optimum",
+        "objective": [
+          5418,
+          99,
+          1456
+        ]
+      }
+    },
+    {
+      "name": "spack-1000",
+      "packages": 961,
+      "releases": 3246,
+      "edges": 1225,
+      "sha256": "7de1a9c5c5f0d538cf6b4af3dc602ca2474c66a422bfe739f3dd4c488f4c4533",
+      "budgets": [
+        {
+          "seconds": 1,
+          "solvers": {
+            "hybrid": [
+              {
+                "status": "feasible",
+                "wall_seconds": 0.36482906399760395,
+                "peak_rss_bytes": 28966912,
+                "proven_optimal": false,
+                "solver_seconds": 0.351889506,
+                "objective": [
+                  15678,
+                  78,
+                  329
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 0.3597880380038987,
+                "peak_rss_bytes": 29093888,
+                "proven_optimal": false,
+                "solver_seconds": 0.346654119,
+                "objective": [
+                  15678,
+                  78,
+                  329
+                ]
+              },
+              {
+                "status": "feasible",
+                "wall_seconds": 0.35956748200260336,
+                "peak_rss_bytes": 28966912,
+                "proven_optimal": false,
+                "solver_seconds": 0.34673663,
+                "objective": [
+                  15678,
+                  78,
+                  329
+                ]
+              }
+            ],
+            "auto": [
+              {
+                "status": "optimal",
+                "wall_seconds": 0.31298573200183455,
+                "peak_rss_bytes": 27656192,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.199s vs 0.600s allowance; candidates=6492, variables=3211, edges/candidate=0.34, cost spread=99, components=646, largest component=623 variables",
+                "solver_seconds": 0.300619327,
+                "objective": [
+                  11464,
+                  76,
+                  808
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 0.30813810199470026,
+                "peak_rss_bytes": 27656192,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.199s vs 0.600s allowance; candidates=6492, variables=3211, edges/candidate=0.34, cost spread=99, components=646, largest component=623 variables",
+                "solver_seconds": 0.295136759,
+                "objective": [
+                  11464,
+                  76,
+                  808
+                ]
+              },
+              {
+                "status": "optimal",
+                "wall_seconds": 0.3041092959974776,
+                "peak_rss_bytes": 27656192,
+                "proven_optimal": true,
+                "decision": "exact",
+                "reason": "auto: estimated exact 0.199s vs 0.600s allowance; candidates=6492, variables=3211, edges/candidate=0.34, cost spread=99, components=646, largest component=623 variables",
+                "solver_seconds": 0.291518602,
+                "objective": [
+                  11464,
+                  76,
+                  808
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "provenance": {
+        "commit": "2bfcc69fa870d3c6919be87593f22647981b648a",
+        "input_sha256": "6b692dfd665ac3b886ed155071f64d70bc386225b205ad055280754a81fba668",
+        "extraction_sha256": "4d1616bc9edc116b30a4bd580552ae7a7dcb7c96c96b2ef3098c72141b489c9d",
+        "input_files": 1000,
+        "omissions": {
+          "complex_selector_omitted": 1165,
+          "no_literal_numeric_release": 39,
+          "outside_sample_or_virtual": 14376,
+          "unrepresentable_range": 27
+        }
+      },
+      "reference": {
+        "kind": "proven optimum",
+        "objective": [
+          11464,
+          76,
+          808
+        ]
+      }
+    }
+  ]
+}

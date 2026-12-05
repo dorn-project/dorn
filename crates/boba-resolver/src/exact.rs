@@ -444,11 +444,11 @@ fn reduce_required_domains(
                 .filter(|s| visited.contains(&s.id))
                 .collect();
             for (&id, deps) in &candidates {
-                if deps.contains_key(child) && !domain.iter().any(|s| support(deps, &s.id.version))
+                if deps.contains_key(child)
+                    && !domain.iter().any(|s| support(deps, &s.id.version))
+                    && visited.remove(id)
                 {
-                    if visited.remove(id) {
-                        changed.insert(key.clone());
-                    }
+                    changed.insert(key.clone());
                 }
             }
             if required.contains(child) || mandatory {

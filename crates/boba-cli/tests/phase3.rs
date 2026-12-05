@@ -641,7 +641,17 @@ fn offline_auto_selects_hybrid_for_a_large_connected_model() {
         )
         .unwrap();
     }
-    let result = success(boba(dir, &["--offline", "lock", "--solver", "auto"]));
+    let result = success(boba(
+        dir,
+        &[
+            "--offline",
+            "lock",
+            "--solver",
+            "auto",
+            "--solve-budget",
+            "2",
+        ],
+    ));
     assert!(
         result.contains("solver: hybrid (auto:") || result.contains("selected hybrid: auto:"),
         "{result}",
