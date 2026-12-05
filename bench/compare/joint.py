@@ -8,6 +8,7 @@ import json
 import platform
 from pathlib import Path
 import random
+import statistics
 import subprocess
 import tomllib
 
@@ -69,6 +70,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--scaling", action="store_true", help="include 250, 1000 and 4000 packages")
+    parser.add_argument("--lns", action="store_true", help="also run LNS with 1 s and 5 s budgets")
     parser.add_argument("--exe", type=Path, default=REPO / "target/release/examples" /
                         ("joint_bench.exe" if SYSTEM == "windows" else "joint_bench"))
     parser.add_argument("--scratch", type=Path, default=Path.home() / "boba-compare-runs")
@@ -98,15 +100,18 @@ def main():
             universe.boba(work, model, f"{ARCH}-{TARGETS[SYSTEM]}")
             universe.save(work / "universe.json", model)
             universe.save(work / "costs.json", costs)
-            for solver in ("pubgrub", "exact"):
+            solvers = ("pubgrub", "exact", "lns-1s", "lns-5s") if args.lns else ("pubgrub", "exact")
+            for solver in solvers:
                 print(f"{label}: {solver}", flush=True)
                 session = Session(solver, [str(args.exe.resolve())], work / solver)
+                lns = solver.startswith("lns-")
+                command = ["lns", solver[4:-1], seed] if lns else [solver]
                 samples = []
                 timeouts = 0
                 reference_plan = None
                 for _ in range(args.repeat):
                     try:
-                        output, sample = session.call([solver], measured=True, cwd=work, timeout=timeout)
+                        output, sample = session.call(command, measured=True, cwd=work, timeout=timeout)
                     except Failed as error:
                         if not isinstance(error.__cause__, subprocess.TimeoutExpired):
                             raise
@@ -115,7 +120,8 @@ def main():
                     nanos, _, plan = output.partition("\n")
                     if reference_plan is None:
                         reference_plan = plan
-                    assert plan == reference_plan
+                    if not lns:
+                        assert plan == reference_plan
                     variant_json, _, lock = plan.partition("\n")
                     packages = tomllib.loads(lock)["package"]
                     chosen = {p["name"]: p["version"] for p in packages if p["name"] != universe.ROOT}
@@ -126,10 +132,27 @@ def main():
                         variants = {name: "default" for name in chosen}
                     if set(variants) != set(chosen):
                         raise ValueError("build variants do not match locked packages")
+                    if lns:
+                        for package in packages:
+                            deps = model["roots"] if package["name"] == universe.ROOT else model["packages"][package["name"]][package["version"]]
+                            expected = {name: chosen[name] for name in deps}
+                            actual = {dep["name"]: dep["version"] for dep in package.get("dependency", [])}
+                            if actual != expected:
+                                raise ValueError(f"incorrect locked dependencies for {package['name']}")
                     samples.append(sample | {"solve_nanoseconds": int(nanos),
                                              "objective": objective(model, costs, chosen, variants)})
-                score = samples[0]["objective"] if samples else None
-                assert all(s["objective"] == score for s in samples)
+                scores = sorted(s["objective"] for s in samples)
+                score = statistics.median_low(scores) if scores else None
+                if not lns:
+                    assert all(s["objective"] == score for s in samples)
+                else:
+                    baseline, exact = entries[-2:] if solver == "lns-1s" else entries[-3:-1]
+                    for sample in samples:
+                        assert sample["objective"] <= baseline["samples"][0]["objective"]
+                        if exact["samples"]:
+                            optimum_score = exact["samples"][0]["objective"]
+                            assert sample["objective"] >= optimum_score
+                            sample["gap_to_exact"] = [actual - best for actual, best in zip(sample["objective"], optimum_score)]
                 if optimum is not None and solver == "exact" and score is not None:
                     assert score == optimum, (label, score, optimum)
                     print(f"Brute-force optimum agrees: {score}", flush=True)
@@ -143,7 +166,7 @@ def main():
                 print(row, flush=True)
                 entries.append({"workload": label, "solver": solver, "brute_force_optimum": optimum,
                                 "samples": samples, "timeouts": timeouts})
-    suite = "joint-scaling" if args.scaling else "joint-abi"
+    suite = "joint-lns" if args.lns else "joint-scaling" if args.scaling else "joint-abi"
     stem = args.results / f"{date.today()}-{SYSTEM}-{ARCH}-{suite}"
     universe.save(stem.with_suffix(".json"), {"platform": platform.platform(), "seed": seed,
                   "repeat": args.repeat, "timeout_seconds": timeout, "entries": entries})

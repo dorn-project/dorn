@@ -159,3 +159,32 @@ inside the measured exact process. Score its lock's versions under the
 exact model, choosing the best variant per locked version. Add one MILP
 constraint limiting the weighted exact objective to that score, then solve
 normally. This tests an objective cutoff, not a solver-native warm start.
+
+Run the large-neighborhood experiment with:
+
+```sh
+python3 bench/compare/joint.py --scaling --lns --repeat 5
+```
+
+LNS starts from the same PubGrub + JointPlanner version lock and default build
+options. It visits seed-shuffled centers and frees up to 16 packages per round
+by following dependency and dependent edges. It fixes both the versions and
+build options outside the neighborhood. The exact subproblem keeps incoming
+constraints from fixed dependents and rejects releases incompatible with
+fixed dependencies without changing their version ranks. A strict
+lexicographic improvement replaces the incumbent; a complete sweep without
+improvement stops the search.
+
+The search deadline is measured from the start of baseline solving, so
+if obtaining the baseline itself exceeds a budget, LNS returns it without
+searching. Search reserves 10% of the budget (at most 250 ms) for lock
+materialization and serialization. An in-flight microlp round is discarded
+at the deadline; the solver has no cancellation API, so one worker can remain until the
+benchmark process exits. Wall deadlines can produce different objectives
+between repeats. The report shows the lexicographic median objective,
+while JSON records each sample and its signed component-wise gap to
+ExactSolver where that solver finished.
+
+This is a benchmark-only path for these single-target fixtures, with the
+same mandatory package set in every solution; it is not a new production
+CLI resolver or a proof of global optimality.

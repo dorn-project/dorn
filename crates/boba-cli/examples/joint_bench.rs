@@ -12,7 +12,10 @@ use boba_resolver::{
 };
 use serde::Deserialize;
 
-#[derive(Deserialize)]
+#[path = "joint_bench/lns.rs"]
+mod lns;
+
+#[derive(Clone, Deserialize)]
 struct Entry {
     name: String,
     c_only: bool,
@@ -20,7 +23,7 @@ struct Entry {
     cached_abis: Vec<Profile>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Profile {
     Exact,
@@ -113,7 +116,8 @@ impl CostModel for UnitCost {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mode = env::args().nth(1).ok_or("expected pubgrub or exact")?;
+    let mut args = env::args().skip(1);
+    let mode = args.next().ok_or("expected pubgrub, exact, or lns")?;
     let manifest = Manifest::from_path("boba.toml")?;
     let registry = LocalRegistry::open("registry")?;
     let source = registry.source().clone();
@@ -153,7 +157,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let started = Instant::now();
     let (lock, variants) = match mode.as_str() {
-        "pubgrub" => {
+        "pubgrub" | "lns" => {
             let newest = PubGrubSolver.solve(&request, &registries)?;
             let mut preferences = BTreeMap::new();
             let mut configs = BTreeMap::new();
@@ -206,7 +210,27 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .ok_or("no candidate")?
                     .clone()
             };
-            (lock, BTreeMap::new())
+            if mode == "lns" {
+                let seconds = args
+                    .next()
+                    .ok_or("expected LNS budget in seconds")?
+                    .parse()?;
+                let seed = args.next().ok_or("expected LNS seed")?.parse()?;
+                lns::search(
+                    &request.roots[0],
+                    &registries,
+                    lock,
+                    &model,
+                    &abi,
+                    lns::Budget {
+                        started,
+                        seconds,
+                        seed,
+                    },
+                )?
+            } else {
+                (lock, BTreeMap::new())
+            }
         }
         "exact" => {
             let (lock, variants) = ExactSolver {
@@ -237,7 +261,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .collect::<Result<_, Box<dyn Error>>>()?,
             )
         }
-        _ => return Err("expected pubgrub or exact".into()),
+        _ => return Err("expected pubgrub, exact, or lns".into()),
     };
     println!("{}", started.elapsed().as_nanos());
     println!("{}", serde_json::to_string(&variants)?);
