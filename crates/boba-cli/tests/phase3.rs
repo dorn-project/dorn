@@ -427,6 +427,34 @@ fn exact_and_auto_lock_default_targets_without_a_toolchain() {
 }
 
 #[test]
+fn exact_does_not_replace_a_locked_release_with_an_unsupported_backend() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (_, registry) = publisher(dir);
+    fs::create_dir(registry.join("index")).unwrap();
+    fs::write(dir.join("boba.toml"), "[package]\nname = 'consumer'\nversion = '1.0.0'\n[dependencies]\na = { version = '*', registry = 'local' }\n[registries.local]\nurl = 'registry'\n").unwrap();
+    let digest = boba_core::Digest::of(b"offline archive");
+    let release = |version, backend| {
+        format!(
+            "[[version]]\nversion = '{version}'\nchecksum = '{digest}'\narchive = 'lib.tar'\nbuild = {{ backend = '{backend}' }}\n"
+        )
+    };
+    let index = registry.join("index/a.toml");
+    let first = release("1.0.0", "cmake");
+    fs::write(&index, &first).unwrap();
+    success(boba(dir, &["--offline", "lock"]));
+    let lock = dir.join("boba.lock");
+    let baseline = fs::read(&lock).unwrap();
+    fs::write(&index, first + &release("2.0.0", "msbuild")).unwrap();
+    let output = success(boba(dir, &["--offline", "lock", "--solver", "exact"]));
+    assert!(
+        output.contains("pubgrub fallback") && output.contains("msbuild"),
+        "{output}"
+    );
+    assert_eq!(fs::read(lock).unwrap(), baseline);
+}
+
+#[test]
 fn hybrid_locks_a_pinned_prerelease() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

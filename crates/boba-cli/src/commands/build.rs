@@ -12,7 +12,7 @@ use boba_build::{
 };
 use boba_cache::{BinaryCache, LocalBinaryCache, RemoteBinaryCache};
 use boba_cas::LocalCas;
-use boba_core::{Os, PackageSummary, Target};
+use boba_core::{Os, PackageId, PackageSummary, Target};
 use boba_planner::{
     Action, BuildConfig, CostModel, GreedyPlanner, PlanRequest, PlannedUnit, Planner,
 };
@@ -143,18 +143,7 @@ pub(super) fn build(
             }
             .into());
         }
-        let backend: &dyn BuildBackend = match summary.build.backend.as_str() {
-            "cmake" => &CMakeBackend,
-            "meson" => &MesonBackend,
-            "recipe" => &RecipeBackend,
-            "autotools" => &AutotoolsBackend,
-            _ => {
-                return Err(Error::UnsupportedBackend {
-                    package: Box::new(package.clone()),
-                    backend: summary.build.backend,
-                });
-            }
-        };
+        let backend = build_backend(package, &summary.build.backend)?;
         backends.insert(package.clone(), backend);
         configs.insert(
             package.key(),
@@ -301,6 +290,22 @@ pub(super) fn toolchain(env: &ProbeEnv, target: &Target) -> Result<Toolchain, Er
             .map(|err| format!("; {err}"))
             .collect(),
     })
+}
+
+pub(super) fn build_backend(
+    package: &PackageId,
+    backend: &str,
+) -> Result<&'static dyn BuildBackend, Error> {
+    match backend {
+        "cmake" => Ok(&CMakeBackend),
+        "meson" => Ok(&MesonBackend),
+        "recipe" => Ok(&RecipeBackend),
+        "autotools" => Ok(&AutotoolsBackend),
+        _ => Err(Error::UnsupportedBackend {
+            package: Box::new(package.clone()),
+            backend: backend.into(),
+        }),
+    }
 }
 
 pub(super) fn build_config(

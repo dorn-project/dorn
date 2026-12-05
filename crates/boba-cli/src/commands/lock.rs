@@ -23,7 +23,7 @@ use boba_resolver::{
 
 use crate::{Error, paths::CachePaths};
 
-use super::build::{UnitCompileCost, build_config, toolchain};
+use super::build::{UnitCompileCost, build_backend, build_config, toolchain};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub(crate) enum SolverMode {
@@ -275,6 +275,29 @@ fn optimize(
     };
     for target in targets.values() {
         GreedyPlanner.validate_build_order(&lock, target)?;
+    }
+    if lock != *fallback {
+        let prior: BTreeSet<_> = fallback
+            .packages
+            .iter()
+            .map(|p| (&p.source, &p.name, &p.version))
+            .collect();
+        for p in &lock.packages {
+            if lock.roots.iter().any(|root| root.source == p.source)
+                || prior.contains(&(&p.source, &p.name, &p.version))
+            {
+                continue;
+            }
+            let id = PackageId {
+                source: p.source.clone(),
+                name: p.name.clone(),
+                version: p.version.clone(),
+            };
+            let registry = registries
+                .get(&id.source)
+                .ok_or_else(|| boba_resolver::Error::MissingRegistry(id.source.clone()))?;
+            build_backend(&id, &registry.package(&id)?.build.backend)?;
+        }
     }
     if let Some(paths) = paths.filter(|_| !versions.is_empty() && lock != *fallback) {
         let cas = LocalCas::open(&paths.cas)?;
