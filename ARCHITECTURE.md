@@ -189,9 +189,9 @@ not its version. `conanfile.py` and `portfile.cmake` are imperative build progra
 not declarative metadata. The vcpkg metadata mapper takes `versions/<port>.json`,
 selects a SemVer port revision, and maps that Git tree's `vcpkg.json` to a package
 summary using the caller's upstream archive checksum. It only accepts unconditional
-string dependencies and is not wired to resolution. The full adapter will read the
-versions database and manifest, use CMake for verified plain upstream CMake projects,
-and require a Boba recipe overlay for other ports. Conan execution is deferred.
+string dependencies and is not wired to resolution. Static migration is separate
+from this adapter: it produces manifests, local registry entries, or native
+recipe drafts for review. Executing Conan or vcpkg recipes is deferred.
 
 ### ADR-14 — Accepted: pluggable solvers
 
@@ -328,6 +328,7 @@ flowchart TD
 | `boba-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys, artifact capture, and local CAS-backed index |
 | `boba-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering, source staging, sequential executor, CMake, Meson, and recipe backends |
 | `boba-install` | Materialize artifacts into a prefix | Build or select versions | Verified copies and Linux/macOS/ReFS reflinks, opt-in hardlinks, text relocation, receipts, verify, and uninstall |
+| `boba-migrate` | Translate foreign manifests and recipe metadata | Execute foreign recipes or resolve versions | Static Conan/vcpkg import, migration reports, and verified local registry drafts |
 | `boba-cli` | Parse flags, dispatch, report outcomes | Implement subsystem policy | Init, lock, fetch, build, install, uninstall, toolchain listing, host ABI display, and cache-path configuration |
 
 ## 5. Core data models
@@ -611,6 +612,33 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   package index after publishing the archive. A signed index must be re-signed over
   its exact bytes; a reader racing the detached-signature replacement may reject
   the pair until both replacements finish. HTTP publication is deferred.
+- `boba migrate conan|vcpkg <path> [--out <dir>] [--registry <alias>] [--map <file.toml>] [--fetch]`
+  writes new files only. Project inputs produce `boba.toml` and `MIGRATION.md`.
+  Projects with imported dependencies point the selected alias at a placeholder
+  `./registry`; populate it or edit the URL. Empty projects omit the registry.
+  A mapping file is a flat TOML table, e.g. `"conan:fmt" = "vendor/fmt"`.
+  Unmapped names fall back to their ecosystem namespace, except the built-in
+  mappings for zlib, fmt, and spdlog. Conan exact references stay exact; simple
+  conjunctive ranges become SemVer requirements. Conan tools, options, dynamic
+  calls, and unsupported references require manual review. vcpkg minimum
+  versions, features, and portable OS/arch boolean expressions translate to
+  native dependency declarations; host tools, unsupported platform tokens,
+  overrides, and nonzero dependency port revisions are not resolved for you.
+
+  A sibling `portfile.cmake` or `conandata.yml` selects recipe conversion.
+  A parent directory of recipe folders imports the immediate child recipes
+  into one shared registry, so dependencies between imported ports resolve
+  there. Batch drafts are grouped under `drafts/<package>/`. Failed recipes
+  and unsupported release archives are reported without stopping their siblings.
+  Literal upstream sources and CMake/Meson metadata yield `index-draft.toml`;
+  without a recognizable backend the command also emits a `recipe.toml`
+  skeleton. `--fetch` is opt-in and incompatible with `--offline`. It retrieves
+  HTTPS archives, verifies the foreign SHA-512/SHA-256 pin, derives BLAKE3, and
+  writes loadable local registry files when a backend is recognized.
+  The report marks omitted behavior, including patches and foreign packaging,
+  as partial. Verify those omissions and inspect upstream build scripts before
+  using the registry. Neither Python nor portfile CMake runs during migration;
+  runtime compatibility is not a goal.
 
 ### Linux cross-compilation
 

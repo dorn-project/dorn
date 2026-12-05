@@ -1,0 +1,9 @@
+{
+  "name": "spdlog",
+  "version": "1.15.0",
+  "dependencies": [
+    {"name": "fmt", "version>=": "11.0.0", "features": ["header-only"], "default-features": false, "platform": "(windows | osx) & !arm64"},
+    {"name": "vcpkg-cmake", "host": true},
+    {"name": "zlib", "platform": "uwp"}
+  ]
+}
