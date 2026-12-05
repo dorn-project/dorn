@@ -8,7 +8,12 @@
         "conan": "2.17.1",
         "python": "3.12.16",
         "blake3": "1.0.8",
-        "clingo": "5.7.1"
+        "clingo": "5.7.1",
+        "ortools": "9.12.4544",
+        "python_sat": "1.8.dev24",
+        "exact": "2.2.1",
+        "z3_solver": "4.15.4.0",
+        "resolvo": "0.12.2"
       },
       "vcpkg": {
         "tag": "2025.04.09",
@@ -23,7 +28,7 @@
         "commit": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
       },
       "baseline": {
-        "boba_commit": "2a27764074109e8ae296362e3e4b9eb6c9203f1e8ae6cd638df226238ffff1ce",
+        "dorn_commit": "2a27764074109e8ae296362e3e4b9eb6c9203f1e8ae6cd638df226238ffff1ce",
         "seed": 20261204
       },
       "libraries": {
@@ -46,7 +51,7 @@
     },
     "actual_tools": {
       "cpus": 8,
-      "boba": "boba 0.0.0",
+      "dorn": "dorn 0.1.0",
       "conan": "Conan version 2.17.1",
       "vcpkg": "vcpkg package management program version 2025-04-07-b8b513ba8778c918cff49c3e837aae5999d5d2aa",
       "spack": "0.23.1 (2bfcc69fa870d3c6919be87593f22647981b648a)",
@@ -63,39 +68,39 @@
     "entries": [
       {
         "workload": "small / lower-only",
-        "tool": "boba",
+        "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.0035349629979464225,
-            "peak_rss_bytes": 6684672,
+            "seconds": 0.004479649000131758,
+            "peak_rss_bytes": 10223616,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.0032594720032648183,
-            "peak_rss_bytes": 6684672,
+            "seconds": 0.00427189900005942,
+            "peak_rss_bytes": 10223616,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.0033866279991343617,
-            "peak_rss_bytes": 6815744,
+            "seconds": 0.004045901999916168,
+            "peak_rss_bytes": 10354688,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.0033415389989386313,
-            "peak_rss_bytes": 6815744,
+            "seconds": 0.004181468000069799,
+            "peak_rss_bytes": 10223616,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.003098767003393732,
-            "peak_rss_bytes": 6684672,
+            "seconds": 0.004750793999846792,
+            "peak_rss_bytes": 10223616,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {}
@@ -107,36 +112,36 @@
         "tool": "conan",
         "samples": [
           {
-            "seconds": 0.3896070190021419,
-            "peak_rss_bytes": 44937216,
+            "seconds": 0.3657748690000062,
+            "peak_rss_bytes": 44871680,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.4137880749985925,
-            "peak_rss_bytes": 44879872,
-            "packages": 8,
-            "version_distance": 0,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 0.4167325000016717,
+            "seconds": 0.30968614799985517,
             "peak_rss_bytes": 44875776,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.37477952399785863,
-            "peak_rss_bytes": 44752896,
+            "seconds": 0.3766218589998971,
+            "peak_rss_bytes": 44875776,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.3419428720008,
-            "peak_rss_bytes": 44744704,
+            "seconds": 0.3176460719998886,
+            "peak_rss_bytes": 44875776,
+            "packages": 8,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.33063016099981724,
+            "peak_rss_bytes": 45010944,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {}
@@ -148,36 +153,36 @@
         "tool": "vcpkg",
         "samples": [
           {
-            "seconds": 2.2234213029951206,
-            "peak_rss_bytes": 22360064,
-            "packages": 8,
-            "version_distance": 16,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 2.2430127560000983,
-            "peak_rss_bytes": 22298624,
-            "packages": 8,
-            "version_distance": 16,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 2.185840311998618,
-            "peak_rss_bytes": 22388736,
-            "packages": 8,
-            "version_distance": 16,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 2.1888453909996315,
+            "seconds": 2.181406566000078,
             "peak_rss_bytes": 22355968,
             "packages": 8,
             "version_distance": 16,
             "implicit_packages": {}
           },
           {
-            "seconds": 2.2622895809981856,
-            "peak_rss_bytes": 22360064,
+            "seconds": 2.1766093579999506,
+            "peak_rss_bytes": 22380544,
+            "packages": 8,
+            "version_distance": 16,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 2.111721005999925,
+            "peak_rss_bytes": 22380544,
+            "packages": 8,
+            "version_distance": 16,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 2.0339393009999185,
+            "peak_rss_bytes": 22380544,
+            "packages": 8,
+            "version_distance": 16,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 2.15544180400002,
+            "peak_rss_bytes": 22355968,
             "packages": 8,
             "version_distance": 16,
             "implicit_packages": {}
@@ -189,7 +194,27 @@
         "tool": "spack",
         "samples": [
           {
-            "seconds": 19.421512453001924,
+            "seconds": 17.15296067700001,
+            "peak_rss_bytes": 796278784,
+            "packages": 8,
+            "version_distance": 0,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 16.516368007999972,
+            "peak_rss_bytes": 796286976,
+            "packages": 8,
+            "version_distance": 0,
+            "implicit_packages": {
+              "gcc-runtime": "11.4.0",
+              "glibc": "2.35"
+            }
+          },
+          {
+            "seconds": 16.863669069999787,
             "peak_rss_bytes": 796119040,
             "packages": 8,
             "version_distance": 0,
@@ -199,8 +224,8 @@
             }
           },
           {
-            "seconds": 19.911509741999907,
-            "peak_rss_bytes": 795996160,
+            "seconds": 15.610742428999856,
+            "peak_rss_bytes": 796069888,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {
@@ -209,28 +234,8 @@
             }
           },
           {
-            "seconds": 17.78731748699647,
-            "peak_rss_bytes": 796176384,
-            "packages": 8,
-            "version_distance": 0,
-            "implicit_packages": {
-              "gcc-runtime": "11.4.0",
-              "glibc": "2.35"
-            }
-          },
-          {
-            "seconds": 17.981355892996362,
-            "peak_rss_bytes": 796315648,
-            "packages": 8,
-            "version_distance": 0,
-            "implicit_packages": {
-              "gcc-runtime": "11.4.0",
-              "glibc": "2.35"
-            }
-          },
-          {
-            "seconds": 21.48531573600485,
-            "peak_rss_bytes": 796135424,
+            "seconds": 17.72265232099994,
+            "peak_rss_bytes": 796028928,
             "packages": 8,
             "version_distance": 0,
             "implicit_packages": {
@@ -242,39 +247,39 @@
       },
       {
         "workload": "small / bounded",
-        "tool": "boba",
+        "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.0036066730026504956,
-            "peak_rss_bytes": 6815744,
+            "seconds": 0.004685719000008248,
+            "peak_rss_bytes": 10354688,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.003285648999735713,
-            "peak_rss_bytes": 6815744,
+            "seconds": 0.004311980000011317,
+            "peak_rss_bytes": 10354688,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.003300520998891443,
-            "peak_rss_bytes": 6684672,
+            "seconds": 0.004005355999879612,
+            "peak_rss_bytes": 10354688,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.0034048259985866025,
-            "peak_rss_bytes": 6946816,
+            "seconds": 0.004178704999958427,
+            "peak_rss_bytes": 10354688,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.0032768219971330836,
-            "peak_rss_bytes": 6684672,
+            "seconds": 0.004390941000110615,
+            "peak_rss_bytes": 10354688,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {}
@@ -286,27 +291,27 @@
         "tool": "conan",
         "samples": [
           {
-            "seconds": 0.33837627299362794,
-            "peak_rss_bytes": 44617728,
+            "seconds": 0.31642380399989634,
+            "peak_rss_bytes": 44425216,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib007/[>=3.0.0] and bench-lib007/[>=1.0.0 <=2.0.0] in the graph."
           },
           {
-            "seconds": 0.3344861099976697,
-            "peak_rss_bytes": 44486656,
-            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib007/[>=3.0.0] and bench-lib007/[>=1.0.0 <=2.0.0] in the graph."
-          },
-          {
-            "seconds": 0.42830238599708537,
-            "peak_rss_bytes": 44486656,
-            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib007/[>=3.0.0] and bench-lib007/[>=1.0.0 <=2.0.0] in the graph."
-          },
-          {
-            "seconds": 0.6808712569982163,
+            "seconds": 0.336673588000167,
             "peak_rss_bytes": 44482560,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib007/[>=3.0.0] and bench-lib007/[>=1.0.0 <=2.0.0] in the graph."
           },
           {
-            "seconds": 0.6696438500002841,
+            "seconds": 0.32958365699983005,
+            "peak_rss_bytes": 44482560,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib007/[>=3.0.0] and bench-lib007/[>=1.0.0 <=2.0.0] in the graph."
+          },
+          {
+            "seconds": 0.29698924299987084,
+            "peak_rss_bytes": 44617728,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib007/[>=3.0.0] and bench-lib007/[>=1.0.0 <=2.0.0] in the graph."
+          },
+          {
+            "seconds": 0.48751179700002467,
             "peak_rss_bytes": 44482560,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib007/[>=3.0.0] and bench-lib007/[>=1.0.0 <=2.0.0] in the graph."
           }
@@ -323,8 +328,8 @@
         "tool": "spack",
         "samples": [
           {
-            "seconds": 18.925901056994917,
-            "peak_rss_bytes": 822861824,
+            "seconds": 15.954313762000083,
+            "peak_rss_bytes": 822665216,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {
@@ -333,8 +338,8 @@
             }
           },
           {
-            "seconds": 20.13298223399761,
-            "peak_rss_bytes": 822607872,
+            "seconds": 16.056184477999977,
+            "peak_rss_bytes": 822763520,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {
@@ -343,8 +348,8 @@
             }
           },
           {
-            "seconds": 20.91824564700073,
-            "peak_rss_bytes": 822743040,
+            "seconds": 17.24915720199988,
+            "peak_rss_bytes": 822661120,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {
@@ -353,8 +358,8 @@
             }
           },
           {
-            "seconds": 19.414068503996532,
-            "peak_rss_bytes": 822501376,
+            "seconds": 24.434378923999702,
+            "peak_rss_bytes": 822517760,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {
@@ -363,8 +368,8 @@
             }
           },
           {
-            "seconds": 18.610170649000793,
-            "peak_rss_bytes": 822468608,
+            "seconds": 15.255817751999984,
+            "peak_rss_bytes": 822718464,
             "packages": 8,
             "version_distance": 3,
             "implicit_packages": {
@@ -376,39 +381,39 @@
       },
       {
         "workload": "medium / lower-only",
-        "tool": "boba",
+        "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.004968537999957334,
-            "peak_rss_bytes": 6946816,
+            "seconds": 0.010990328000389127,
+            "peak_rss_bytes": 11403264,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.004683712002588436,
-            "peak_rss_bytes": 6815744,
+            "seconds": 0.011080787000082637,
+            "peak_rss_bytes": 11403264,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.004579500004183501,
-            "peak_rss_bytes": 7208960,
+            "seconds": 0.011326320000080159,
+            "peak_rss_bytes": 11272192,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.004823154995392542,
-            "peak_rss_bytes": 6815744,
+            "seconds": 0.01389050399984626,
+            "peak_rss_bytes": 11272192,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.0048073110010591336,
-            "peak_rss_bytes": 7077888,
+            "seconds": 0.010055972000373004,
+            "peak_rss_bytes": 10878976,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {}
@@ -420,36 +425,36 @@
         "tool": "conan",
         "samples": [
           {
-            "seconds": 0.4462512620011694,
-            "peak_rss_bytes": 47763456,
-            "packages": 24,
-            "version_distance": 0,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 0.49768540800141636,
-            "peak_rss_bytes": 47689728,
-            "packages": 24,
-            "version_distance": 0,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 0.44965557500108844,
-            "peak_rss_bytes": 47759360,
-            "packages": 24,
-            "version_distance": 0,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 0.4634614969982067,
+            "seconds": 0.3869847149999259,
             "peak_rss_bytes": 47628288,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.5365563130035298,
-            "peak_rss_bytes": 47759360,
+            "seconds": 0.4471073729996533,
+            "peak_rss_bytes": 47632384,
+            "packages": 24,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.38812516000007236,
+            "peak_rss_bytes": 47636480,
+            "packages": 24,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.5141268349998427,
+            "peak_rss_bytes": 47501312,
+            "packages": 24,
+            "version_distance": 0,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 0.38334648399995785,
+            "peak_rss_bytes": 47628288,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {}
@@ -461,36 +466,36 @@
         "tool": "vcpkg",
         "samples": [
           {
-            "seconds": 4.839223615002993,
-            "peak_rss_bytes": 22360064,
-            "packages": 24,
-            "version_distance": 96,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 4.887614560997463,
-            "peak_rss_bytes": 22360064,
-            "packages": 24,
-            "version_distance": 96,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 5.0241520650015445,
-            "peak_rss_bytes": 22360064,
-            "packages": 24,
-            "version_distance": 96,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 4.84399511799711,
+            "seconds": 4.555772952000098,
             "peak_rss_bytes": 22355968,
             "packages": 24,
             "version_distance": 96,
             "implicit_packages": {}
           },
           {
-            "seconds": 5.86306063200027,
+            "seconds": 4.374485629999981,
+            "peak_rss_bytes": 22376448,
+            "packages": 24,
+            "version_distance": 96,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 4.666771760999836,
             "peak_rss_bytes": 22360064,
+            "packages": 24,
+            "version_distance": 96,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 4.447554168999886,
+            "peak_rss_bytes": 22355968,
+            "packages": 24,
+            "version_distance": 96,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 4.649476544999743,
+            "peak_rss_bytes": 22355968,
             "packages": 24,
             "version_distance": 96,
             "implicit_packages": {}
@@ -502,8 +507,8 @@
         "tool": "spack",
         "samples": [
           {
-            "seconds": 20.790134080001735,
-            "peak_rss_bytes": 843157504,
+            "seconds": 20.766060745999766,
+            "peak_rss_bytes": 809443328,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {
@@ -512,8 +517,8 @@
             }
           },
           {
-            "seconds": 20.830616622995876,
-            "peak_rss_bytes": 843173888,
+            "seconds": 17.973210318999918,
+            "peak_rss_bytes": 842792960,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {
@@ -522,8 +527,8 @@
             }
           },
           {
-            "seconds": 20.94769079099933,
-            "peak_rss_bytes": 842915840,
+            "seconds": 15.948481541000092,
+            "peak_rss_bytes": 843100160,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {
@@ -532,8 +537,8 @@
             }
           },
           {
-            "seconds": 21.400696775999677,
-            "peak_rss_bytes": 843124736,
+            "seconds": 16.276136857999973,
+            "peak_rss_bytes": 842964992,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {
@@ -542,8 +547,8 @@
             }
           },
           {
-            "seconds": 19.635813189001055,
-            "peak_rss_bytes": 843198464,
+            "seconds": 16.179109310000058,
+            "peak_rss_bytes": 843116544,
             "packages": 24,
             "version_distance": 0,
             "implicit_packages": {
@@ -555,39 +560,39 @@
       },
       {
         "workload": "medium / bounded",
-        "tool": "boba",
+        "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.005045956000685692,
-            "peak_rss_bytes": 7077888,
+            "seconds": 0.010218400000212569,
+            "peak_rss_bytes": 11534336,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.004860336994170211,
-            "peak_rss_bytes": 7208960,
+            "seconds": 0.009966489999897021,
+            "peak_rss_bytes": 11403264,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.004683021004893817,
-            "peak_rss_bytes": 7208960,
+            "seconds": 0.011156625999774405,
+            "peak_rss_bytes": 11141120,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.004639742001018021,
-            "peak_rss_bytes": 6946816,
+            "seconds": 0.01052841199998511,
+            "peak_rss_bytes": 11141120,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.0046049960001255386,
-            "peak_rss_bytes": 7340032,
+            "seconds": 0.010765640000045096,
+            "peak_rss_bytes": 11272192,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {}
@@ -599,29 +604,29 @@
         "tool": "conan",
         "samples": [
           {
-            "seconds": 0.400731175999681,
+            "seconds": 0.3783712720000949,
             "peak_rss_bytes": 46972928,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib023/[>=5.0.0] and bench-lib023/[>=1.0.0 <=4.0.0] in the graph."
           },
           {
-            "seconds": 0.41236544900311856,
-            "peak_rss_bytes": 46972928,
-            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib023/[>=5.0.0] and bench-lib023/[>=1.0.0 <=4.0.0] in the graph."
-          },
-          {
-            "seconds": 0.41674436899484135,
-            "peak_rss_bytes": 46972928,
-            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib023/[>=5.0.0] and bench-lib023/[>=1.0.0 <=4.0.0] in the graph."
-          },
-          {
-            "seconds": 0.3898417970049195,
-            "peak_rss_bytes": 46972928,
-            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib023/[>=5.0.0] and bench-lib023/[>=1.0.0 <=4.0.0] in the graph."
-          },
-          {
-            "seconds": 0.40325229600421153,
+            "seconds": 0.4071287020001364,
             "peak_rss_bytes": 46977024,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib023/[>=5.0.0] and bench-lib023/[>=1.0.0 <=4.0.0] in the graph."
+          },
+          {
+            "seconds": 0.5771300850001353,
+            "peak_rss_bytes": 46714880,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib023/[>=5.0.0] and bench-lib023/[>=1.0.0 <=4.0.0] in the graph."
+          },
+          {
+            "seconds": 0.3616941149998638,
+            "peak_rss_bytes": 46977024,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib023/[>=5.0.0] and bench-lib023/[>=1.0.0 <=4.0.0] in the graph."
+          },
+          {
+            "seconds": 0.3504203160000543,
+            "peak_rss_bytes": 47104000,
+            "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib023/[>=5.0.0] and bench-lib023/[>=1.0.0 <=4.0.0] in the graph."
           }
         ],
         "status": "rejected satisfiable graph: version conflict"
@@ -636,8 +641,8 @@
         "tool": "spack",
         "samples": [
           {
-            "seconds": 20.250855117003084,
-            "peak_rss_bytes": 869388288,
+            "seconds": 15.511007384000095,
+            "peak_rss_bytes": 869281792,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {
@@ -646,8 +651,8 @@
             }
           },
           {
-            "seconds": 20.03486763699766,
-            "peak_rss_bytes": 836030464,
+            "seconds": 14.755087501000162,
+            "peak_rss_bytes": 869249024,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {
@@ -656,8 +661,8 @@
             }
           },
           {
-            "seconds": 19.489300683999318,
-            "peak_rss_bytes": 869474304,
+            "seconds": 14.570817628999976,
+            "peak_rss_bytes": 869408768,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {
@@ -666,8 +671,8 @@
             }
           },
           {
-            "seconds": 19.72455781699682,
-            "peak_rss_bytes": 869335040,
+            "seconds": 15.420488658999602,
+            "peak_rss_bytes": 869339136,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {
@@ -676,8 +681,8 @@
             }
           },
           {
-            "seconds": 20.257375452994893,
-            "peak_rss_bytes": 869158912,
+            "seconds": 18.192772894999962,
+            "peak_rss_bytes": 869306368,
             "packages": 24,
             "version_distance": 4,
             "implicit_packages": {
@@ -689,39 +694,39 @@
       },
       {
         "workload": "large / lower-only",
-        "tool": "boba",
+        "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.016652443999191746,
-            "peak_rss_bytes": 8388608,
+            "seconds": 0.08810494499994093,
+            "peak_rss_bytes": 14680064,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.013794635000522248,
-            "peak_rss_bytes": 8257536,
+            "seconds": 0.14466284200034352,
+            "peak_rss_bytes": 14680064,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.013234382997325156,
-            "peak_rss_bytes": 8519680,
+            "seconds": 0.17573102999995172,
+            "peak_rss_bytes": 14848000,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.017795236999518238,
-            "peak_rss_bytes": 8257536,
+            "seconds": 0.16972699300004024,
+            "peak_rss_bytes": 14774272,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.012991178999072872,
-            "peak_rss_bytes": 7995392,
+            "seconds": 0.1471003279998513,
+            "peak_rss_bytes": 14397440,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
@@ -733,36 +738,36 @@
         "tool": "conan",
         "samples": [
           {
-            "seconds": 1.1987677730066935,
-            "peak_rss_bytes": 61456384,
+            "seconds": 1.2468184569997902,
+            "peak_rss_bytes": 60907520,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 1.2065608660050202,
-            "peak_rss_bytes": 61456384,
+            "seconds": 1.0730949250000776,
+            "peak_rss_bytes": 61329408,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 1.1989217000009376,
-            "peak_rss_bytes": 61104128,
+            "seconds": 1.1830270750001546,
+            "peak_rss_bytes": 60891136,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 1.2002503010007786,
-            "peak_rss_bytes": 61161472,
+            "seconds": 1.0012194070000078,
+            "peak_rss_bytes": 60891136,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
           },
           {
-            "seconds": 1.2339208190023783,
-            "peak_rss_bytes": 61444096,
+            "seconds": 1.021949362000214,
+            "peak_rss_bytes": 60821504,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {}
@@ -774,35 +779,35 @@
         "tool": "vcpkg",
         "samples": [
           {
-            "seconds": 11.325557030002528,
+            "seconds": 10.196265035999659,
+            "peak_rss_bytes": 22355968,
+            "packages": 64,
+            "version_distance": 448,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 10.204322267999942,
             "peak_rss_bytes": 22360064,
             "packages": 64,
             "version_distance": 448,
             "implicit_packages": {}
           },
           {
-            "seconds": 11.12913719399512,
+            "seconds": 10.23940172499988,
+            "peak_rss_bytes": 22380544,
+            "packages": 64,
+            "version_distance": 448,
+            "implicit_packages": {}
+          },
+          {
+            "seconds": 10.252250900000035,
             "peak_rss_bytes": 22360064,
             "packages": 64,
             "version_distance": 448,
             "implicit_packages": {}
           },
           {
-            "seconds": 11.775990023001214,
-            "peak_rss_bytes": 22360064,
-            "packages": 64,
-            "version_distance": 448,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 11.474200269003632,
-            "peak_rss_bytes": 22360064,
-            "packages": 64,
-            "version_distance": 448,
-            "implicit_packages": {}
-          },
-          {
-            "seconds": 11.290785337994748,
+            "seconds": 10.861982428999909,
             "peak_rss_bytes": 22360064,
             "packages": 64,
             "version_distance": 448,
@@ -815,8 +820,8 @@
         "tool": "spack",
         "samples": [
           {
-            "seconds": 24.594883861005655,
-            "peak_rss_bytes": 890642432,
+            "seconds": 17.20992804699972,
+            "peak_rss_bytes": 891723776,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {
@@ -825,8 +830,8 @@
             }
           },
           {
-            "seconds": 24.585326636995887,
-            "peak_rss_bytes": 890490880,
+            "seconds": 17.273569589999624,
+            "peak_rss_bytes": 891711488,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {
@@ -835,8 +840,8 @@
             }
           },
           {
-            "seconds": 24.194181422004476,
-            "peak_rss_bytes": 890880000,
+            "seconds": 17.750668700999995,
+            "peak_rss_bytes": 891789312,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {
@@ -845,8 +850,8 @@
             }
           },
           {
-            "seconds": 22.078205149002315,
-            "peak_rss_bytes": 890413056,
+            "seconds": 18.270647747000112,
+            "peak_rss_bytes": 891711488,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {
@@ -855,8 +860,8 @@
             }
           },
           {
-            "seconds": 22.627219942005468,
-            "peak_rss_bytes": 891506688,
+            "seconds": 17.52718341100035,
+            "peak_rss_bytes": 892133376,
             "packages": 64,
             "version_distance": 0,
             "implicit_packages": {
@@ -868,39 +873,39 @@
       },
       {
         "workload": "large / bounded",
-        "tool": "boba",
+        "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.010579066998616327,
-            "peak_rss_bytes": 8519680,
+            "seconds": 0.056899960999999166,
+            "peak_rss_bytes": 14942208,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.009679374001279939,
-            "peak_rss_bytes": 8126464,
+            "seconds": 0.0581053939999947,
+            "peak_rss_bytes": 14680064,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.010123613996256609,
-            "peak_rss_bytes": 8257536,
+            "seconds": 0.05879408600003444,
+            "peak_rss_bytes": 14417920,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.009605582999938633,
-            "peak_rss_bytes": 8388608,
+            "seconds": 0.05865669600007095,
+            "peak_rss_bytes": 14942208,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {}
           },
           {
-            "seconds": 0.00953642099921126,
-            "peak_rss_bytes": 8519680,
+            "seconds": 0.07856370599984075,
+            "peak_rss_bytes": 14286848,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {}
@@ -912,28 +917,28 @@
         "tool": "conan",
         "samples": [
           {
-            "seconds": 0.7294253950021812,
-            "peak_rss_bytes": 58245120,
+            "seconds": 0.8332147860000987,
+            "peak_rss_bytes": 57987072,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib063/[>=8.0.0] and bench-lib063/7.0.0 in the graph."
           },
           {
-            "seconds": 0.7506714109986206,
-            "peak_rss_bytes": 58253312,
+            "seconds": 0.8678821650000828,
+            "peak_rss_bytes": 57700352,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib063/[>=8.0.0] and bench-lib063/7.0.0 in the graph."
           },
           {
-            "seconds": 0.7587239659987972,
-            "peak_rss_bytes": 58122240,
+            "seconds": 0.8344042759999866,
+            "peak_rss_bytes": 57802752,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib063/[>=8.0.0] and bench-lib063/7.0.0 in the graph."
           },
           {
-            "seconds": 0.7444907480021357,
-            "peak_rss_bytes": 58245120,
+            "seconds": 0.918307421999998,
+            "peak_rss_bytes": 57655296,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib063/[>=8.0.0] and bench-lib063/7.0.0 in the graph."
           },
           {
-            "seconds": 0.8176056320007774,
-            "peak_rss_bytes": 58122240,
+            "seconds": 0.6637600789999851,
+            "peak_rss_bytes": 57798656,
             "rejected": "conan graph exited 1: ERROR: Version conflict: Conflict between bench-lib063/[>=8.0.0] and bench-lib063/7.0.0 in the graph."
           }
         ],
@@ -949,8 +954,8 @@
         "tool": "spack",
         "samples": [
           {
-            "seconds": 24.42461255499802,
-            "peak_rss_bytes": 916381696,
+            "seconds": 18.601087831000314,
+            "peak_rss_bytes": 916271104,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {
@@ -959,8 +964,8 @@
             }
           },
           {
-            "seconds": 22.079015294002602,
-            "peak_rss_bytes": 917692416,
+            "seconds": 18.678912787000172,
+            "peak_rss_bytes": 917295104,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {
@@ -969,8 +974,8 @@
             }
           },
           {
-            "seconds": 23.368369921998237,
-            "peak_rss_bytes": 916279296,
+            "seconds": 19.025605141000142,
+            "peak_rss_bytes": 917491712,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {
@@ -979,8 +984,8 @@
             }
           },
           {
-            "seconds": 21.9105962560061,
-            "peak_rss_bytes": 917630976,
+            "seconds": 20.320079649000036,
+            "peak_rss_bytes": 917360640,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {
@@ -989,8 +994,8 @@
             }
           },
           {
-            "seconds": 22.142429204999644,
-            "peak_rss_bytes": 917241856,
+            "seconds": 19.23254994700028,
+            "peak_rss_bytes": 917483520,
             "packages": 64,
             "version_distance": 6,
             "implicit_packages": {
@@ -1010,7 +1015,12 @@
         "conan": "2.17.1",
         "python": "3.12.16",
         "blake3": "1.0.8",
-        "clingo": "5.7.1"
+        "clingo": "5.7.1",
+        "ortools": "9.12.4544",
+        "python_sat": "1.8.dev24",
+        "exact": "2.2.1",
+        "z3_solver": "4.15.4.0",
+        "resolvo": "0.12.2"
       },
       "vcpkg": {
         "tag": "2025.04.09",
@@ -1025,7 +1035,7 @@
         "commit": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
       },
       "baseline": {
-        "boba_commit": "2a27764074109e8ae296362e3e4b9eb6c9203f1e8ae6cd638df226238ffff1ce",
+        "dorn_commit": "2a27764074109e8ae296362e3e4b9eb6c9203f1e8ae6cd638df226238ffff1ce",
         "seed": 20261204
       },
       "libraries": {
@@ -1048,7 +1058,7 @@
     },
     "actual_tools": {
       "cpus": 8,
-      "boba": "boba 0.0.0",
+      "dorn": "dorn 0.1.0",
       "conan": "Conan version 2.17.1",
       "vcpkg": "vcpkg package management program version 2025-04-07-b8b513ba8778c918cff49c3e837aae5999d5d2aa",
       "spack": "0.23.1 (2bfcc69fa870d3c6919be87593f22647981b648a)",
@@ -1060,86 +1070,56 @@
       "spack_checkout": "2bfcc69fa870d3c6919be87593f22647981b648a",
       "cci_checkout": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
     },
-    "repeat": 5,
+    "repeat": 3,
     "jobs": 8,
     "entries": [
       {
-        "tool": "boba",
+        "tool": "dorn",
         "samples": [
           {
-            "cold_seconds": 9.383623667999927,
-            "cold_rss_bytes": 215699456,
-            "reuse_seconds": 0.028318313998170197,
-            "reuse_rss_bytes": 19660800,
-            "install_seconds": 0.029620240995427594,
-            "install_rss_bytes": 19660800,
-            "storage_bytes": 19088701,
+            "cold_seconds": 3.6289468869999837,
+            "cold_rss_bytes": 215363584,
+            "reuse_seconds": 0.009667239000009431,
+            "reuse_rss_bytes": 8257536,
+            "install_seconds": 0.011559476000002178,
+            "install_rss_bytes": 8388608,
+            "storage_bytes": 19088703,
             "storage_breakdown": {
-              "boba-cache": 19088701
+              "dorn-cache": 19088703
             },
             "prefix_bytes": 1299102,
             "consumer_passed": true,
-            "consumer_seconds": 0.918992258993967
+            "consumer_seconds": 0.8951693070002875
           },
           {
-            "cold_seconds": 9.24702845000138,
-            "cold_rss_bytes": 215814144,
-            "reuse_seconds": 0.02981702699617017,
-            "reuse_rss_bytes": 19529728,
-            "install_seconds": 0.03256459200201789,
-            "install_rss_bytes": 19660800,
-            "storage_bytes": 19088701,
+            "cold_seconds": 4.486858474000201,
+            "cold_rss_bytes": 215592960,
+            "reuse_seconds": 0.009146379999947385,
+            "reuse_rss_bytes": 8388608,
+            "install_seconds": 0.0222259289998874,
+            "install_rss_bytes": 8519680,
+            "storage_bytes": 19088704,
             "storage_breakdown": {
-              "boba-cache": 19088701
+              "dorn-cache": 19088704
             },
             "prefix_bytes": 1299102,
             "consumer_passed": true,
-            "consumer_seconds": 0.9378915470006177
+            "consumer_seconds": 1.0054560809999202
           },
           {
-            "cold_seconds": 9.351319048997539,
-            "cold_rss_bytes": 215638016,
-            "reuse_seconds": 0.027791739004896954,
-            "reuse_rss_bytes": 19529728,
-            "install_seconds": 0.029627015996084083,
-            "install_rss_bytes": 19660800,
-            "storage_bytes": 19088701,
+            "cold_seconds": 4.168130427000051,
+            "cold_rss_bytes": 215625728,
+            "reuse_seconds": 0.010827774000063073,
+            "reuse_rss_bytes": 8519680,
+            "install_seconds": 0.013628631999836216,
+            "install_rss_bytes": 8519680,
+            "storage_bytes": 19088704,
             "storage_breakdown": {
-              "boba-cache": 19088701
+              "dorn-cache": 19088704
             },
             "prefix_bytes": 1299102,
             "consumer_passed": true,
-            "consumer_seconds": 0.9146443890058435
-          },
-          {
-            "cold_seconds": 9.798092744000314,
-            "cold_rss_bytes": 215687168,
-            "reuse_seconds": 0.03740947399637662,
-            "reuse_rss_bytes": 19529728,
-            "install_seconds": 0.030488557000353467,
-            "install_rss_bytes": 19529728,
-            "storage_bytes": 19088701,
-            "storage_breakdown": {
-              "boba-cache": 19088701
-            },
-            "prefix_bytes": 1299102,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9249572800035821
-          },
-          {
-            "cold_seconds": 9.848928551000427,
-            "cold_rss_bytes": 215748608,
-            "reuse_seconds": 0.027690331000485457,
-            "reuse_rss_bytes": 19660800,
-            "install_seconds": 0.029862987001251895,
-            "install_rss_bytes": 19660800,
-            "storage_bytes": 19088701,
-            "storage_breakdown": {
-              "boba-cache": 19088701
-            },
-            "prefix_bytes": 1299102,
-            "consumer_passed": true,
-            "consumer_seconds": 0.916111970997008
+            "consumer_seconds": 1.021127169000465
           }
         ]
       },
@@ -1147,71 +1127,11 @@
         "tool": "conan",
         "samples": [
           {
-            "cold_seconds": 11.81084663799993,
-            "cold_rss_bytes": 215773184,
-            "reuse_seconds": 0.3400009190008859,
-            "reuse_rss_bytes": 45010944,
-            "install_seconds": 0.35367445000156295,
-            "install_rss_bytes": 45010944,
-            "storage_bytes": 27286876,
-            "storage_breakdown": {
-              "conan-home": 27286876
-            },
-            "prefix_bytes": 1455407,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9253119390050415
-          },
-          {
-            "cold_seconds": 13.131032921999577,
-            "cold_rss_bytes": 215744512,
-            "reuse_seconds": 0.33014678100153105,
-            "reuse_rss_bytes": 44744704,
-            "install_seconds": 0.3445450500003062,
-            "install_rss_bytes": 44883968,
-            "storage_bytes": 27286876,
-            "storage_breakdown": {
-              "conan-home": 27286876
-            },
-            "prefix_bytes": 1455407,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9197999470052309
-          },
-          {
-            "cold_seconds": 10.846240473001671,
-            "cold_rss_bytes": 215498752,
-            "reuse_seconds": 0.3513347980042454,
+            "cold_seconds": 10.902660162999837,
+            "cold_rss_bytes": 215777280,
+            "reuse_seconds": 0.3141949509999904,
             "reuse_rss_bytes": 44875776,
-            "install_seconds": 0.4349528770035249,
-            "install_rss_bytes": 44744704,
-            "storage_bytes": 27286876,
-            "storage_breakdown": {
-              "conan-home": 27286876
-            },
-            "prefix_bytes": 1455407,
-            "consumer_passed": true,
-            "consumer_seconds": 1.1473878549950314
-          },
-          {
-            "cold_seconds": 12.829656337002234,
-            "cold_rss_bytes": 215490560,
-            "reuse_seconds": 0.4416157219966408,
-            "reuse_rss_bytes": 44875776,
-            "install_seconds": 0.42686888800380984,
-            "install_rss_bytes": 45010944,
-            "storage_bytes": 27286876,
-            "storage_breakdown": {
-              "conan-home": 27286876
-            },
-            "prefix_bytes": 1455407,
-            "consumer_passed": true,
-            "consumer_seconds": 1.0212417160073528
-          },
-          {
-            "cold_seconds": 11.449622065003496,
-            "cold_rss_bytes": 215605248,
-            "reuse_seconds": 0.3396014859972638,
-            "reuse_rss_bytes": 44875776,
-            "install_seconds": 0.3477416110035847,
+            "install_seconds": 0.3306856350000089,
             "install_rss_bytes": 44875776,
             "storage_bytes": 27286876,
             "storage_breakdown": {
@@ -1219,7 +1139,37 @@
             },
             "prefix_bytes": 1455407,
             "consumer_passed": true,
-            "consumer_seconds": 0.9218781589952414
+            "consumer_seconds": 0.9141321739998602
+          },
+          {
+            "cold_seconds": 12.89705880800011,
+            "cold_rss_bytes": 215511040,
+            "reuse_seconds": 0.37429726899972593,
+            "reuse_rss_bytes": 45010944,
+            "install_seconds": 0.4566299819998676,
+            "install_rss_bytes": 44879872,
+            "storage_bytes": 27286876,
+            "storage_breakdown": {
+              "conan-home": 27286876
+            },
+            "prefix_bytes": 1455407,
+            "consumer_passed": true,
+            "consumer_seconds": 1.0082231389997105
+          },
+          {
+            "cold_seconds": 11.17359384700012,
+            "cold_rss_bytes": 215654400,
+            "reuse_seconds": 0.3329965419998189,
+            "reuse_rss_bytes": 44851200,
+            "install_seconds": 0.3310177980001754,
+            "install_rss_bytes": 44613632,
+            "storage_bytes": 27286876,
+            "storage_breakdown": {
+              "conan-home": 27286876
+            },
+            "prefix_bytes": 1455407,
+            "consumer_passed": true,
+            "consumer_seconds": 0.9974599699994542
           }
         ]
       },
@@ -1227,99 +1177,61 @@
         "tool": "vcpkg",
         "samples": [
           {
-            "cold_seconds": 14.50582773500355,
-            "cold_rss_bytes": 215875584,
-            "reuse_seconds": 1.7653059379954357,
-            "reuse_rss_bytes": 22241280,
+            "cold_seconds": 13.50813910800025,
+            "cold_rss_bytes": 215732224,
+            "reuse_seconds": 1.7897479069997644,
+            "reuse_rss_bytes": 22249472,
+            "install_seconds": null,
+            "install_rss_bytes": null,
+            "storage_bytes": 36560748,
+            "storage_breakdown": {
+              "installed": 4948408,
+              "buildtrees": 22693316,
+              "packages": 4944976,
+              "vcpkg-binaries": 1313234,
+              "vcpkg-downloads": 2660814
+            },
+            "prefix_bytes": 4943598,
+            "consumer_passed": true,
+            "consumer_seconds": 0.9252470420001373
+          },
+          {
+            "cold_seconds": 14.041993289999937,
+            "cold_rss_bytes": 215941120,
+            "reuse_seconds": 1.868304758999784,
+            "reuse_rss_bytes": 22360064,
+            "install_seconds": null,
+            "install_rss_bytes": null,
+            "storage_bytes": 36560744,
+            "storage_breakdown": {
+              "installed": 4948408,
+              "buildtrees": 22693315,
+              "packages": 4944976,
+              "vcpkg-binaries": 1313231,
+              "vcpkg-downloads": 2660814
+            },
+            "prefix_bytes": 4943598,
+            "consumer_passed": true,
+            "consumer_seconds": 0.8319582249996529
+          },
+          {
+            "cold_seconds": 13.360408636000102,
+            "cold_rss_bytes": 215818240,
+            "reuse_seconds": 1.606817263999801,
+            "reuse_rss_bytes": 22245376,
             "install_seconds": null,
             "install_rss_bytes": null,
             "storage_bytes": 36560746,
             "storage_breakdown": {
               "installed": 4948408,
-              "buildtrees": 22693318,
+              "buildtrees": 22693313,
               "packages": 4944976,
-              "vcpkg-binaries": 1313230,
+              "vcpkg-binaries": 1313235,
               "vcpkg-downloads": 2660814
             },
             "prefix_bytes": 4943598,
             "consumer_passed": true,
-            "consumer_seconds": 1.0218871860051877
-          },
-          {
-            "cold_seconds": 14.174669990999973,
-            "cold_rss_bytes": 215920640,
-            "reuse_seconds": 1.6885438850003993,
-            "reuse_rss_bytes": 22355968,
-            "install_seconds": null,
-            "install_rss_bytes": null,
-            "storage_bytes": 36560737,
-            "storage_breakdown": {
-              "installed": 4948408,
-              "buildtrees": 22693315,
-              "packages": 4944976,
-              "vcpkg-binaries": 1313224,
-              "vcpkg-downloads": 2660814
-            },
-            "prefix_bytes": 4943598,
-            "consumer_passed": true,
-            "consumer_seconds": 0.922241968997696
-          },
-          {
-            "cold_seconds": 14.208652281995455,
-            "cold_rss_bytes": 215912448,
-            "reuse_seconds": 1.6901689810038079,
-            "reuse_rss_bytes": 22339584,
-            "install_seconds": null,
-            "install_rss_bytes": null,
-            "storage_bytes": 36560749,
-            "storage_breakdown": {
-              "installed": 4948408,
-              "buildtrees": 22693314,
-              "packages": 4944976,
-              "vcpkg-binaries": 1313237,
-              "vcpkg-downloads": 2660814
-            },
-            "prefix_bytes": 4943598,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9294696419965476
-          },
-          {
-            "cold_seconds": 13.942223174999526,
-            "cold_rss_bytes": 215912448,
-            "reuse_seconds": 1.6784201109985588,
-            "reuse_rss_bytes": 22355968,
-            "install_seconds": null,
-            "install_rss_bytes": null,
-            "storage_bytes": 36560756,
-            "storage_breakdown": {
-              "installed": 4948408,
-              "buildtrees": 22693315,
-              "packages": 4944976,
-              "vcpkg-binaries": 1313243,
-              "vcpkg-downloads": 2660814
-            },
-            "prefix_bytes": 4943598,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9288174960020115
-          },
-          {
-            "cold_seconds": 14.05885439299891,
-            "cold_rss_bytes": 215920640,
-            "reuse_seconds": 1.7395794930052944,
-            "reuse_rss_bytes": 22241280,
-            "install_seconds": null,
-            "install_rss_bytes": null,
-            "storage_bytes": 36560754,
-            "storage_breakdown": {
-              "installed": 4948408,
-              "buildtrees": 22693320,
-              "packages": 4944976,
-              "vcpkg-binaries": 1313236,
-              "vcpkg-downloads": 2660814
-            },
-            "prefix_bytes": 4943598,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9161315629971796
+            "consumer_seconds": 0.7901712980001321
           }
         ]
       },
@@ -1327,101 +1239,17 @@
         "tool": "spack",
         "samples": [
           {
-            "cold_seconds": 30.529511054999602,
-            "cold_rss_bytes": 797401088,
-            "reuse_seconds": 1.3987272990052588,
-            "reuse_rss_bytes": 70168576,
-            "install_seconds": 0.7222999709993019,
-            "install_rss_bytes": 45498368,
-            "storage_bytes": 65528096,
+            "cold_seconds": 27.17406205899988,
+            "cold_rss_bytes": 798052352,
+            "reuse_seconds": 1.9891860449997694,
+            "reuse_rss_bytes": 71827456,
+            "install_seconds": 1.2556808049998835,
+            "install_rss_bytes": 48467968,
+            "storage_bytes": 65528128,
             "storage_breakdown": {
-              "spack-opt": 25870989,
-              "spack-restored": 25879770,
-              "spack-binaries": 9859459,
-              "spack-sources": 3322509,
-              "spack-stage": 0,
-              "spack-bootstrap": 0,
-              "spack-misc": 595369
-            },
-            "prefix_bytes": 2042572,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9179156489990419
-          },
-          {
-            "cold_seconds": 29.700680693000322,
-            "cold_rss_bytes": 797589504,
-            "reuse_seconds": 1.405707303994859,
-            "reuse_rss_bytes": 69844992,
-            "install_seconds": 0.706274364994897,
-            "install_rss_bytes": 45633536,
-            "storage_bytes": 65528108,
-            "storage_breakdown": {
-              "spack-opt": 25870989,
-              "spack-restored": 25879772,
-              "spack-binaries": 9859469,
-              "spack-sources": 3322509,
-              "spack-stage": 0,
-              "spack-bootstrap": 0,
-              "spack-misc": 595369
-            },
-            "prefix_bytes": 2042572,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9151447549957084
-          },
-          {
-            "cold_seconds": 29.790194847002567,
-            "cold_rss_bytes": 797519872,
-            "reuse_seconds": 1.383069303999946,
-            "reuse_rss_bytes": 70078464,
-            "install_seconds": 0.6869622300000628,
-            "install_rss_bytes": 45629440,
-            "storage_bytes": 65528075,
-            "storage_breakdown": {
-              "spack-opt": 25870971,
-              "spack-restored": 25879747,
-              "spack-binaries": 9859479,
-              "spack-sources": 3322509,
-              "spack-stage": 0,
-              "spack-bootstrap": 0,
-              "spack-misc": 595369
-            },
-            "prefix_bytes": 2042550,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9243273709944333
-          },
-          {
-            "cold_seconds": 35.21095686999615,
-            "cold_rss_bytes": 798117888,
-            "reuse_seconds": 1.4167204389959807,
-            "reuse_rss_bytes": 70172672,
-            "install_seconds": 0.6858477089990629,
-            "install_rss_bytes": 45629440,
-            "storage_bytes": 65528095,
-            "storage_breakdown": {
-              "spack-opt": 25870982,
-              "spack-restored": 25879756,
-              "spack-binaries": 9859479,
-              "spack-sources": 3322509,
-              "spack-stage": 0,
-              "spack-bootstrap": 0,
-              "spack-misc": 595369
-            },
-            "prefix_bytes": 2042561,
-            "consumer_passed": true,
-            "consumer_seconds": 0.9242722720009624
-          },
-          {
-            "cold_seconds": 30.631760450996808,
-            "cold_rss_bytes": 797573120,
-            "reuse_seconds": 1.4656325119940448,
-            "reuse_rss_bytes": 69828608,
-            "install_seconds": 0.6916249069981859,
-            "install_rss_bytes": 45629440,
-            "storage_bytes": 65528111,
-            "storage_breakdown": {
-              "spack-opt": 25870982,
-              "spack-restored": 25879759,
-              "spack-binaries": 9859492,
+              "spack-opt": 25870977,
+              "spack-restored": 25879766,
+              "spack-binaries": 9859507,
               "spack-sources": 3322509,
               "spack-stage": 0,
               "spack-bootstrap": 0,
@@ -1429,7 +1257,49 @@
             },
             "prefix_bytes": 2042564,
             "consumer_passed": true,
-            "consumer_seconds": 1.0488919719937257
+            "consumer_seconds": 0.8131196260001161
+          },
+          {
+            "cold_seconds": 28.205890528000054,
+            "cold_rss_bytes": 797949952,
+            "reuse_seconds": 1.9211677089997465,
+            "reuse_rss_bytes": 71700480,
+            "install_seconds": 1.238928400000077,
+            "install_rss_bytes": 48463872,
+            "storage_bytes": 65528025,
+            "storage_breakdown": {
+              "spack-opt": 25870953,
+              "spack-restored": 25879732,
+              "spack-binaries": 9859462,
+              "spack-sources": 3322509,
+              "spack-stage": 0,
+              "spack-bootstrap": 0,
+              "spack-misc": 595369
+            },
+            "prefix_bytes": 2042545,
+            "consumer_passed": true,
+            "consumer_seconds": 0.8395443689996682
+          },
+          {
+            "cold_seconds": 26.59724250699992,
+            "cold_rss_bytes": 797802496,
+            "reuse_seconds": 1.8961532460002672,
+            "reuse_rss_bytes": 71565312,
+            "install_seconds": 1.1106084830003056,
+            "install_rss_bytes": 48463872,
+            "storage_bytes": 65528124,
+            "storage_breakdown": {
+              "spack-opt": 25870986,
+              "spack-restored": 25879771,
+              "spack-binaries": 9859489,
+              "spack-sources": 3322509,
+              "spack-stage": 0,
+              "spack-bootstrap": 0,
+              "spack-misc": 595369
+            },
+            "prefix_bytes": 2042567,
+            "consumer_passed": true,
+            "consumer_seconds": 0.7839643579995936
           }
         ]
       }
