@@ -133,7 +133,7 @@ def quote(value):
 
 def triplet():
     machine = {"x86_64": "x64", "aarch64": "arm64"}[ARCH]
-    return f"{machine}-{ {'darwin': 'osx', 'windows': 'windows-static'}.get(SYSTEM, SYSTEM) }"
+    return f"{machine}-{ {'darwin': 'osx', 'windows': 'windows-static-md'}.get(SYSTEM, SYSTEM) }"
 
 
 def command_for(tool, tools_dir):
