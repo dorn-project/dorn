@@ -402,6 +402,19 @@ fn staging(ctx: &BuildContext) -> Result<Vec<StagedFile<'_>>, Error> {
                 "stage headers under include/ and artifacts under bin/ or lib/",
             ));
         }
+        let (from, to) = (Path::new(source), Path::new(destination));
+        if !header
+            && from.file_name() != to.file_name()
+            && [from, to].iter().any(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+            })
+        {
+            return Err(invalid(
+                option,
+                format!("cannot rename a DLL from {source} to {destination}"),
+            ));
+        }
         if !destinations.insert(destination.to_lowercase()) {
             return Err(invalid(option, "duplicate destination"));
         }
@@ -507,6 +520,27 @@ mod tests {
         ctx.options
             .insert("msbuild.header.include/TEST.H".into(), "test.h".into());
         assert!(staging(&ctx).is_err());
+    }
+
+    #[test]
+    fn dll_staging_can_move_but_not_rename_the_file() {
+        let mut ctx = context(Path::new("unused"));
+        for (destination, source) in [
+            ("bin/renamed.dll", "build/test.dll"),
+            ("bin/test.dat", "build/test.DLL"),
+            ("bin/test.dll", "build/test.dat"),
+        ] {
+            let option = format!("msbuild.artifact.{destination}");
+            ctx.options.insert(option.clone(), source.into());
+            let error = staging(&ctx).unwrap_err().to_string();
+            assert!(error.contains("cannot rename a DLL"), "{error}");
+            ctx.options.remove(&option);
+        }
+        ctx.options.insert(
+            "msbuild.artifact.bin/test.dll".into(),
+            "build/test.dll".into(),
+        );
+        assert!(staging(&ctx).is_ok());
     }
 
     #[cfg(windows)]
