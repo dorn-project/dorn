@@ -87,8 +87,8 @@ fn conan_folder(
         Err(format!("{dir}/conanfile.py names a different package"))
     } else if let Some(construct) = [
         "def source(",
-        ".variables[",
-        ".cache_variables[",
+        ".variables",
+        ".cache_variables",
         "build_script_folder",
         "src_folder",
         "variables=",

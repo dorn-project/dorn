@@ -225,7 +225,9 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             ),
             (
                 "recipes/demo/imperative/conanfile.py",
-                &format!("{RECIPE}\n    def generate(self):\n        tc.variables[\"X\"] = 1\n"),
+                &format!(
+                    "{RECIPE}\n    def generate(self):\n        tc.variables.update({{\"X\": 1}})\n"
+                ),
             ),
             ("recipes/demo/imperative/conandata.yml", "sources: {}\n"),
             (
@@ -303,7 +305,7 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
         upstream.unsupported(&name).unwrap(),
         [
             "conan/demo 1.1.0: conandata.yml patches are not applied",
-            "conan/demo 2.0: conanfile.py uses imperative \".variables[\"",
+            "conan/demo 2.0: conanfile.py uses imperative \".variables\"",
             "conan/demo 3.0.0: conanfile.py uses imperative \"build_script_folder\"",
             "conan/demo 4.0.0: conanfile.py copies files outside CMake install rules",
             "conan/demo 5.0.0: conanfile.py uses imperative \"variables=\"",
