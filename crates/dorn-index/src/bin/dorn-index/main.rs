@@ -39,6 +39,9 @@ enum Command {
         /// Expiration time as Unix UTC seconds.
         #[arg(long)]
         expires_at: u64,
+        /// Checkout containing the prior published snapshot.
+        #[arg(long)]
+        previous: Option<PathBuf>,
     },
     /// Validate and sign the current manifest using raw 32-byte key files.
     Sign {
@@ -68,6 +71,9 @@ enum Command {
         /// Unix UTC seconds for historical checks (defaults to the current time).
         #[arg(long)]
         now: Option<u64>,
+        /// Checkout containing the prior published snapshot.
+        #[arg(long)]
+        previous: Option<PathBuf>,
     },
 }
 
@@ -116,14 +122,18 @@ fn run(args: Args) -> Result<()> {
             sequence,
             issued_at,
             expires_at,
-        } => Checkout::load(&root)?.build(Manifest {
-            schema: FORMAT_VERSION,
-            registry,
-            sequence,
-            issued_at,
-            expires_at,
-            packages: Default::default(),
-        }),
+            previous,
+        } => Checkout::load(&root)?.build(
+            Manifest {
+                schema: FORMAT_VERSION,
+                registry,
+                sequence,
+                issued_at,
+                expires_at,
+                packages: Default::default(),
+            },
+            previous.as_deref(),
+        ),
         Command::Sign { root, key } => {
             let checkout = Checkout::load(&root)?;
             let manifest = checkout.check()?;
@@ -148,6 +158,7 @@ fn run(args: Args) -> Result<()> {
             registry,
             trusted_key,
             now,
+            previous,
         } => {
             let checkout = Checkout::load(&root)?;
             let manifest = checkout.check()?;
@@ -173,6 +184,9 @@ fn run(args: Args) -> Result<()> {
                     root.join(dorn_index::MANIFEST_PATH).display()
                 )
                 .into());
+            }
+            if let Some(previous) = previous {
+                checkout.check_previous(&previous, &manifest)?;
             }
             Ok(())
         }

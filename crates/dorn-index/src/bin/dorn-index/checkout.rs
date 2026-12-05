@@ -160,7 +160,7 @@ impl Checkout {
         })
     }
 
-    fn expected(&self, mut manifest: Manifest) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    fn expected(&self, manifest: &mut Manifest) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
         let mut files = BTreeMap::new();
         manifest.packages.clear();
         for (name, bytes) in &self.shards {
@@ -187,23 +187,72 @@ impl Checkout {
             .filter(move |path| *path != signatures && !expected.contains_key(*path))
     }
 
-    pub fn build(&self, manifest: Manifest) -> Result<()> {
+    pub fn check_previous(&self, previous_root: &Path, manifest: &Manifest) -> Result<()> {
+        let path = previous_root.join(MANIFEST_PATH);
+        let previous = at(&path, Manifest::parse(&read(&path)?))?;
+        if *manifest == previous {
+            return Ok(());
+        }
+        if manifest.registry != previous.registry || manifest.sequence <= previous.sequence {
+            return Err(format!(
+                "{}: a changed snapshot requires the same registry identity and a higher sequence",
+                path.display()
+            )
+            .into());
+        }
+        for (name, digest) in &previous.packages {
+            let path = previous_root.join(package_index_path(name));
+            let Some(current) = manifest.packages.get(name) else {
+                return Err(
+                    format!("{}: published package {name} was removed", path.display()).into(),
+                );
+            };
+            if current == digest {
+                continue;
+            }
+            let old = at(&path, previous.verify_package(name, &read(&path)?))?;
+            let new = at(&path, PackageIndex::parse(&self.shards[name]))?;
+            let versions = new
+                .versions
+                .into_iter()
+                .map(|release| (release.version.clone(), release))
+                .collect::<BTreeMap<_, _>>();
+            for mut release in old.versions {
+                let Some(new) = versions.get(&release.version) else {
+                    return Err(format!(
+                        "{}: published version {} was removed",
+                        path.display(),
+                        release.version
+                    )
+                    .into());
+                };
+                release.yanked = new.yanked;
+                if release != *new {
+                    return Err(format!(
+                        "{}: published version {} is immutable except for yanked",
+                        path.display(),
+                        release.version
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn build(&self, mut manifest: Manifest, previous: Option<&Path>) -> Result<()> {
         let path = self.root.join(MANIFEST_PATH);
         let signatures = self.root.join(SIGNATURES_PATH);
-        let expected = self.expected(manifest.clone())?;
+        let expected = self.expected(&mut manifest)?;
         let changed = if self.generated.contains(&path) {
-            let previous = self.manifest()?;
-            let changed = read(&path)? != expected[&path];
-            if changed
-                && (manifest.registry != previous.registry
-                    || manifest.sequence <= previous.sequence)
-            {
-                return Err(format!("{}: a changed snapshot requires the same registry identity and a higher sequence", path.display()).into());
-            }
-            changed
+            self.check_previous(&self.root, &manifest)?;
+            read(&path)? != expected[&path]
         } else {
             true
         };
+        if let Some(previous) = previous {
+            self.check_previous(previous, &manifest)?;
+        }
         if let Some(extra) = self.extras(&expected, &signatures).next() {
             return Err(format!(
                 "{}: extra generated file; remove it explicitly before rebuilding",
@@ -222,7 +271,7 @@ impl Checkout {
 
     pub fn check(&self) -> Result<Manifest> {
         let manifest = self.manifest()?;
-        let expected = self.expected(manifest.clone())?;
+        let expected = self.expected(&mut manifest.clone())?;
         let signatures = self.root.join(SIGNATURES_PATH);
         if let Some(extra) = self.extras(&expected, &signatures).next() {
             return Err(format!("{}: extra generated file", extra.display()).into());

@@ -40,6 +40,12 @@ validates every declared recipe and patch, checks freshness and requires a
 valid signature from an independently supplied pin. Use the same command in
 local checks and CI; no GitHub service is required.
 
+`build` checks an existing generated snapshot before replacing it. Pass
+`--previous PATH` to `build` or `verify` to also check against a separate,
+trusted checkout of the prior published snapshot. This is needed when
+validating a proposed publication after its index has already been rebuilt.
+Published releases cannot be removed or changed except for their yank flag.
+
 Seed files contain exactly 32 **binary** bytes. Generate/store them outside
 the checkout in a private directory restricted to the signer (including
 inherited ACLs on Windows); never put them in arguments or Git. `keygen`

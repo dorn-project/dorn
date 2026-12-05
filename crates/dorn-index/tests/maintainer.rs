@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
-use dorn_index::{MANIFEST_PATH, Manifest, SIGNATURES_PATH, package_index_path};
+use dorn_index::{MANIFEST_PATH, Manifest, PackageIndex, SIGNATURES_PATH, package_index_path};
 
 fn cli(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_dorn-index"))
@@ -12,6 +12,108 @@ fn cli(root: &Path, args: &[&str]) -> Output {
         .args(args)
         .output()
         .unwrap()
+}
+
+#[test]
+fn published_releases_only_allow_yanks_and_additions() {
+    let old = tempfile::tempdir().unwrap();
+    let candidate = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/canonical");
+    let mut shard = PackageIndex::parse(
+        &fs::read(fixture.join("index/v2/packages/demo/wrapper.json")).unwrap(),
+    )
+    .unwrap();
+    let mut second = shard.versions[0].clone();
+    second.version = "1.1.0".parse().unwrap();
+    shard.versions.push(second);
+    for root in [old.path(), candidate.path()] {
+        fs::create_dir_all(root.join("packages/demo/wrapper")).unwrap();
+        fs::write(root.join("test.seed"), [42; 32]).unwrap();
+        fs::write(
+            root.join("test.pin"),
+            include_str!("fixtures/TEST-KEY.txt")
+                .lines()
+                .find_map(|line| line.strip_prefix("pin: "))
+                .unwrap(),
+        )
+        .unwrap();
+    }
+    let input = "packages/demo/wrapper/index.json";
+    let registry = "https://example.test/registry";
+    let build = |sequence| {
+        [
+            "build",
+            "--registry",
+            registry,
+            "--sequence",
+            sequence,
+            "--issued-at",
+            "1735689600",
+            "--expires-at",
+            "1735776000",
+        ]
+    };
+    fs::write(old.path().join(input), shard.canonical_bytes().unwrap()).unwrap();
+    ok(cli(old.path(), &build("1")));
+    ok(cli(old.path(), &["sign", "--key", "test.seed"]));
+    let baseline = shard.clone();
+    let previous = old.path().to_str().unwrap();
+    let verify = [
+        "verify",
+        "--registry",
+        registry,
+        "--trusted-key",
+        "test.pin",
+        "--now",
+        "1735689600",
+        "--previous",
+        previous,
+    ];
+    for (change, error) in [
+        ("rewrite", "immutable except for yanked"),
+        ("drop version", "published version 1.0.0 was removed"),
+        ("drop package", "published package demo/wrapper was removed"),
+    ] {
+        match change {
+            "rewrite" => {
+                shard.versions[0].metadata.homepage = Some("https://example.test/new".into());
+            }
+            "drop version" => {
+                shard.versions.remove(0);
+            }
+            _ => {}
+        }
+        for root in [old.path(), candidate.path()] {
+            if change == "drop package" {
+                fs::remove_file(root.join(input)).unwrap();
+            } else {
+                fs::write(root.join(input), shard.canonical_bytes().unwrap()).unwrap();
+            }
+        }
+        bad(cli(old.path(), &build("2")), error);
+        let mut with_previous = build("2").to_vec();
+        with_previous.extend(["--previous", previous]);
+        bad(cli(candidate.path(), &with_previous), error);
+        ok(cli(candidate.path(), &build("2")));
+        ok(cli(candidate.path(), &["sign", "--key", "test.seed"]));
+        bad(cli(candidate.path(), &verify), error);
+        fs::remove_dir_all(candidate.path().join("index")).unwrap();
+        shard = baseline.clone();
+    }
+    shard.versions[0].yanked = true;
+    let mut third = shard.versions[0].clone();
+    third.version = "1.2.0".parse().unwrap();
+    shard.versions.push(third);
+    fs::write(
+        candidate.path().join(input),
+        shard.canonical_bytes().unwrap(),
+    )
+    .unwrap();
+    let mut with_previous = build("2").to_vec();
+    with_previous.extend(["--previous", previous]);
+    ok(cli(candidate.path(), &with_previous));
+    ok(cli(candidate.path(), &["sign", "--key", "test.seed"]));
+    ok(cli(candidate.path(), &verify));
 }
 
 fn ok(output: Output) {
