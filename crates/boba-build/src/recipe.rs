@@ -8,7 +8,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-use boba_core::{Env, Os};
+use boba_abi::CompilerFamily;
+use boba_core::Os;
 use boba_recipe::{Library, LibraryKind, Recipe, ResolvedRecipe, Step};
 
 use crate::{BuildBackend, BuildContext, Error};
@@ -38,7 +39,10 @@ impl BuildBackend for RecipeBackend {
         }
         let driver = Driver {
             ctx,
-            msvc: ctx.toolchain.target.env == Env::Msvc,
+            msvc: matches!(
+                ctx.toolchain.compiler.family,
+                CompilerFamily::Msvc | CompilerFamily::ClangCl
+            ),
             commands: RefCell::new(Vec::new()),
         };
         let mut libs = BTreeMap::new();
@@ -68,6 +72,7 @@ impl BuildBackend for RecipeBackend {
                 &resolve_links(&recipe, &libs, &exe.link),
                 &output,
                 false,
+                None,
             )?;
         }
         let file = fs::File::create(ctx.build_dir.join("compile_commands.json"))?;
@@ -79,6 +84,7 @@ impl BuildBackend for RecipeBackend {
         let recipe = load(ctx)?;
         let outputs = ctx.build_dir.join("out");
         if outputs.is_dir() {
+            let outputs = outputs.canonicalize()?;
             copy_tree(&outputs, &outputs, &ctx.install_dir)?;
         }
         let root = ctx.source_dir.canonicalize()?;
@@ -296,10 +302,16 @@ fn process(
             }
             Ok(())
         }
-        result => Err(invalid(format!(
-            "{program:?} failed ({result:?}); log: {}",
-            path.display()
-        ))),
+        result => {
+            let bytes = fs::read(&path)?;
+            let text = String::from_utf8_lossy(&bytes);
+            let tail = text.lines().rev().take(8).collect::<Vec<_>>();
+            let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+            Err(invalid(format!(
+                "{program:?} failed ({result:?}); log: {}\n{tail}",
+                path.display()
+            )))
+        }
     }
 }
 
@@ -376,6 +388,45 @@ struct Driver<'a> {
     msvc: bool,
 }
 
+fn msvc_compile_args(
+    object: &Path,
+    debug: bool,
+    cxx: bool,
+    standard: Option<&str>,
+    includes: &[PathBuf],
+    defines: &BTreeMap<String, String>,
+) -> Vec<OsString> {
+    let mut args = vec![
+        "/nologo".into(),
+        "/c".into(),
+        if cxx { "/TP" } else { "/TC" }.into(),
+        if debug { "/Od" } else { "/O2" }.into(),
+        if debug { "/MDd" } else { "/MD" }.into(),
+        prefixed("/Fo", object),
+    ];
+    if debug {
+        args.push("/Z7".into());
+    }
+    if let Some(standard) = standard {
+        args.push(prefixed("/std:", standard));
+    }
+    args.extend(includes.iter().map(|path| prefixed("/I", path)));
+    args.extend(
+        defines
+            .iter()
+            .map(|(name, value)| prefixed("/D", format!("{name}={value}"))),
+    );
+    args
+}
+
+fn msvc_output_args(output: &Path, import_lib: Option<&Path>) -> Vec<OsString> {
+    let mut args = vec!["/nologo".into(), prefixed("/OUT:", output)];
+    if let Some(import_lib) = import_lib {
+        args.extend(["/DLL".into(), prefixed("/IMPLIB:", import_lib)]);
+    }
+    args
+}
+
 impl Driver<'_> {
     fn compiler(&self, cxx: bool) -> Result<&Path, Error> {
         if cxx && !self.msvc {
@@ -405,6 +456,19 @@ impl Driver<'_> {
         recipe: &ResolvedRecipe,
     ) -> Result<(Vec<PathBuf>, bool), Error> {
         let root = self.ctx.source_dir.canonicalize()?;
+        let tool_path = |path: PathBuf| -> Result<PathBuf, Error> {
+            if cfg!(windows) && self.msvc {
+                // cl.exe does not accept verbatim Windows source paths.
+                let relative = path
+                    .strip_prefix(&root)
+                    .map_err(|e| invalid(e.to_string()))?;
+                if relative.as_os_str().is_empty() {
+                    return Ok(".".into());
+                }
+                return Ok(relative.into());
+            }
+            Ok(path)
+        };
         let dir = self.ctx.build_dir.join("obj").join(id.to_string());
         fs::create_dir_all(&dir)?;
         let includes = includes
@@ -415,7 +479,7 @@ impl Driver<'_> {
                     .iter()
                     .flat_map(|lib| &lib.public_include_dirs),
             )
-            .map(|path| checked(&root, &root.join(path)))
+            .map(|path| tool_path(checked(&root, &root.join(path))?))
             .chain(
                 self.ctx
                     .dependency_prefixes
@@ -433,26 +497,17 @@ impl Driver<'_> {
                 _ => return Err(invalid(format!("unsupported source: {}", source.display()))),
             };
             any_cxx |= cxx;
-            let mut args = Vec::<OsString>::new();
+            let standard = standards[usize::from(cxx)];
             let object = dir.join(format!("{i}.{}", if self.msvc { "obj" } else { "o" }));
-            if self.msvc {
-                args.extend(
-                    [
-                        "/nologo",
-                        "/c",
-                        if cxx { "/TP" } else { "/TC" },
-                        if debug { "/Od" } else { "/O2" },
-                        if debug { "/MDd" } else { "/MD" },
-                    ]
-                    .map(OsString::from),
-                );
-                if debug {
-                    args.push("/Z7".into());
-                }
-                args.push(prefixed("/Fo", &object));
+            let mut args = if self.msvc {
+                msvc_compile_args(&object, debug, cxx, standard, &includes, defines)
             } else {
-                args.extend(["-c", if debug { "-O0" } else { "-O2" }, "-o"].map(OsString::from));
-                args.push(object.as_os_str().into());
+                let mut args = vec![
+                    "-c".into(),
+                    if debug { "-O0" } else { "-O2" }.into(),
+                    "-o".into(),
+                    object.as_os_str().into(),
+                ];
                 if debug {
                     args.push("-g".into());
                 }
@@ -463,22 +518,18 @@ impl Driver<'_> {
                     self.ctx.darwin_target(),
                     self.ctx.darwin_sdk_path(),
                 ));
-            }
-            if let Some(standard) = standards[usize::from(cxx)] {
-                args.push(prefixed(
-                    if self.msvc { "/std:" } else { "-std=" },
-                    standard,
-                ));
-            }
-            let include = if self.msvc { "/I" } else { "-I" };
-            let define = if self.msvc { "/D" } else { "-D" };
-            args.extend(includes.iter().map(|path| prefixed(include, path)));
-            args.extend(
-                defines
-                    .iter()
-                    .map(|(name, value)| prefixed(define, format!("{name}={value}"))),
-            );
-            args.push(source.as_os_str().into());
+                if let Some(standard) = standard {
+                    args.push(prefixed("-std=", standard));
+                }
+                args.extend(includes.iter().map(|path| prefixed("-I", path)));
+                args.extend(
+                    defines
+                        .iter()
+                        .map(|(name, value)| prefixed("-D", format!("{name}={value}"))),
+                );
+                args
+            };
+            args.push(tool_path(source.clone())?.into_os_string());
             let compiler = self.compiler(cxx)?;
             process(self.ctx, compiler, &args, None)?;
             let arguments = std::iter::once(compiler.as_os_str())
@@ -512,7 +563,7 @@ impl Driver<'_> {
             })
             .ok_or_else(|| invalid("static library archiver was not found"))?;
         let mut args = if self.msvc {
-            vec!["/nologo".into(), prefixed("/OUT:", output)]
+            msvc_output_args(output, None)
         } else {
             vec!["rcs".into(), output.as_os_str().into()]
         };
@@ -527,17 +578,11 @@ impl Driver<'_> {
         links: &[Link],
         output: &Path,
         shared: bool,
+        import_lib: Option<&Path>,
     ) -> Result<(), Error> {
         let mut args: Vec<OsString> = objects.iter().map(|path| path.as_os_str().into()).collect();
         if self.msvc {
-            args.extend(["/nologo".into(), prefixed("/Fe", output)]);
-            if shared {
-                args.push("/LD".into());
-            }
-            args.push("/link".into());
-            if shared {
-                args.push(prefixed("/IMPLIB:", output.with_extension("lib")));
-            }
+            args.extend(msvc_output_args(output, import_lib));
         } else {
             let darwin = self.ctx.toolchain.target.os == Os::Macos;
             if shared {
@@ -574,11 +619,15 @@ impl Driver<'_> {
                 Link::Local(path, _) => args.push(path.as_os_str().into()),
                 Link::External(name) => {
                     label(name)?;
-                    args.push(if self.msvc {
-                        format!("{name}.lib").into()
-                    } else {
-                        prefixed("-l", name)
-                    });
+                    args.push(
+                        if self.msvc && !name.to_ascii_lowercase().ends_with(".lib") {
+                            format!("{name}.lib").into()
+                        } else if self.msvc {
+                            name.into()
+                        } else {
+                            prefixed("-l", name)
+                        },
+                    );
                 }
             }
         }
@@ -586,7 +635,17 @@ impl Driver<'_> {
             || links
                 .iter()
                 .any(|link| matches!(link, Link::Local(_, true)));
-        process(self.ctx, self.compiler(cxx)?, &args, None)
+        let tool = if self.msvc {
+            self.ctx
+                .toolchain
+                .linker
+                .clone()
+                .or_else(|| self.ctx.env.find_program(Path::new("link.exe")))
+                .ok_or_else(|| invalid("linker was not found"))?
+        } else {
+            self.compiler(cxx)?.to_path_buf()
+        };
+        process(self.ctx, &tool, &args, None)
     }
 }
 
@@ -671,27 +730,30 @@ fn build_library(
         let (dir, filename) = match (lib.kind, driver.msvc, &driver.ctx.toolchain.target.os) {
             (LibraryKind::Static, true, _) => ("lib", format!("{}.lib", lib.name)),
             (LibraryKind::Static, false, _) => ("lib", format!("lib{}.a", lib.name)),
-            (_, true, _) => ("lib", format!("{}.dll", lib.name)),
+            (_, true, _) => ("bin", format!("{}.dll", lib.name)),
             (_, _, Os::Macos) => ("lib", format!("lib{}.dylib", lib.name)),
             (_, _, Os::Windows) => ("bin", format!("{}.dll", lib.name)),
             _ => ("lib", format!("lib{}.so", lib.name)),
         };
-        let mut output = driver.output(dir, &filename)?;
+        let output = driver.output(dir, &filename)?;
         if lib.kind == LibraryKind::Static {
             driver.archive(&objects, &output)?;
+            built.insert(lib.name.clone(), (output, cxx));
         } else {
+            let import_lib = driver
+                .msvc
+                .then(|| driver.output("lib", &format!("{}.lib", lib.name)))
+                .transpose()?;
             driver.link(
                 &objects,
                 cxx,
                 &resolve_links(recipe, built, &lib.link),
                 &output,
                 true,
+                import_lib.as_deref(),
             )?;
-            if driver.msvc {
-                output.set_extension("lib");
-            }
+            built.insert(lib.name.clone(), (import_lib.unwrap_or(output), cxx));
         }
-        built.insert(lib.name.clone(), (output, cxx));
     }
     visiting.remove(&lib.name);
     Ok(())
@@ -700,6 +762,59 @@ fn build_library(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_msvc_compile_archive_and_link_args() {
+        let object = Path::new("obj dir/0.obj");
+        let includes = ["include dir".into()];
+        let defines = [("API_EXPORT".into(), "1".into())].into();
+        assert_eq!(
+            msvc_compile_args(object, false, false, None, &includes, &defines),
+            [
+                "/nologo",
+                "/c",
+                "/TC",
+                "/O2",
+                "/MD",
+                "/Foobj dir/0.obj",
+                "/Iinclude dir",
+                "/DAPI_EXPORT=1"
+            ]
+        );
+        assert_eq!(
+            msvc_compile_args(object, true, true, Some("c++20"), &[], &BTreeMap::new()),
+            [
+                "/nologo",
+                "/c",
+                "/TP",
+                "/Od",
+                "/MDd",
+                "/Foobj dir/0.obj",
+                "/Z7",
+                "/std:c++20"
+            ]
+        );
+        assert_eq!(
+            msvc_output_args(Path::new("bin/app.exe"), None),
+            ["/nologo", "/OUT:bin/app.exe"]
+        );
+        assert_eq!(
+            msvc_output_args(Path::new("lib/static.lib"), None),
+            ["/nologo", "/OUT:lib/static.lib"]
+        );
+        assert_eq!(
+            msvc_output_args(
+                Path::new("bin/shared.dll"),
+                Some(Path::new("lib/shared.lib"))
+            ),
+            [
+                "/nologo",
+                "/OUT:bin/shared.dll",
+                "/DLL",
+                "/IMPLIB:lib/shared.lib"
+            ]
+        );
+    }
 
     #[test]
     fn darwin_driver_flags_include_architecture_and_minimum_os() {

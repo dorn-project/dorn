@@ -1,13 +1,37 @@
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use boba_cache::{BinaryCache, LocalBinaryCache};
 use boba_cas::LocalCas;
-use boba_core::{PackageName, Target};
+use boba_core::{Os, PackageName, Target};
 use boba_install::{InstallRequest, validate_prefix};
 
 use crate::{Error, paths::CachePaths};
 
 use super::{build, lock::project_dir};
+
+fn display_path(path: &Path) -> Cow<'_, str> {
+    let text = path.to_string_lossy();
+    if cfg!(windows)
+        && text.strip_prefix(r"\\?\").is_some_and(|rest| {
+            matches!(
+                rest.as_bytes(),
+                [b'A'..=b'Z' | b'a'..=b'z', b':', b'\\', ..]
+            )
+        })
+    {
+        return match text {
+            Cow::Borrowed(text) => Cow::Borrowed(&text[4..]),
+            Cow::Owned(mut text) => {
+                text.drain(..4);
+                Cow::Owned(text)
+            }
+        };
+    }
+    text
+}
 
 fn prefix(
     manifest: &Path,
@@ -40,6 +64,7 @@ pub(crate) fn run(
         return Ok(());
     }
     let cas = LocalCas::open(&paths.cas)?;
+    let windows = target.os == Os::Windows;
     let _lock = cas.lock(false)?;
     let cache = LocalBinaryCache {
         root: paths.binary_cache.clone(),
@@ -64,12 +89,27 @@ pub(crate) fn run(
         },
     )
     .map_err(Box::new)?;
+    let mut has_dlls = false;
     for receipt in receipts {
+        has_dlls |= windows
+            && receipt.files.iter().any(|file| {
+                file.path.starts_with("bin/")
+                    && Path::new(&file.path)
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+            });
         println!(
             "installed {} {} -> {}",
             receipt.package.name,
             receipt.package.version,
-            prefix.display()
+            display_path(&prefix)
+        );
+    }
+    if has_dlls {
+        println!(
+            "Add to PATH to run programs using these DLLs: {}",
+            display_path(&prefix.join("bin"))
         );
     }
     Ok(())
@@ -87,5 +127,23 @@ pub(crate) fn uninstall(
         Ok(())
     } else {
         Err(Box::new(boba_install::Error::Drift(modified)).into())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_path_only_strips_verbatim_drive_roots() {
+        assert_eq!(display_path(Path::new(r"\\?\C:\prefix")), r"C:\prefix");
+        for path in [
+            "",
+            r"C:\prefix",
+            r"\\?\UNC\server\share",
+            r"\\?\Volume{test}\",
+        ] {
+            assert_eq!(display_path(Path::new(path)), path);
+        }
     }
 }

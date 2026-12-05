@@ -29,13 +29,13 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **T1** Environment probe | toolchain | F1 | Any | Resolve CC/CXX names and paths using the probe environment. |
 | [x] **T2** GCC and upstream Clang | toolchain | F1 | Ubuntu | Discover versioned drivers and compiler targets; CLI lists candidates. |
 | [x] **T3** Apple clang | toolchain | F1 | macOS | `AppleProbe` discovers the macOS SDK and tools via xcrun. Native verification: macOS arm64. |
-| [ ] **T4** MSVC | toolchain | F1 | Windows | Dedicated vswhere and Visual Studio tool selection awaiting PR #2. |
-| [ ] **T5** clang-cl | toolchain | F1 | Windows | Dedicated MSVC-compatible probe awaiting PR #2. |
+| [x] **T4** MSVC | toolchain | F1 | Windows | Discover VC tools via vswhere and derive a build environment. Native x64 host tested; ARM64 host verification pending. |
+| [x] **T5** clang-cl | toolchain | F1 | Windows | Discover MSVC-compatible clang-cl and pair it with the matching MSVC environment. Native x64 host tested; ARM64 host verification pending. |
 | [x] **A1** ABI derivation | abi, toolchain | F1 | Any | Derive `AbiProfile` for known runtimes; test glibc, musl, CRT, and Darwin inputs. |
 | [x] **P1** Cache root | cli | F1 | Any | Compute platform roots and subpaths with CLI and environment overrides. |
 | [x] **K1** Local cache | cache | F1 | Any | Capture staging artifacts in CAS and publish canonical manifests in a no-clobber index. |
 | [x] **P2** Greedy planner | planner | F1 | Any | Project the target graph and select cache hits or source builds in dependency order. |
-| [x] **B1** CMake | build | F1 | Any | Configure, build and stage with per-phase logs; Windows fixture awaits native MSVC detection. |
+| [x] **B1** CMake | build | F1 | Any | Configure, build and stage with per-phase logs; shared zlib fixtures verified on Windows x64 and macOS arm64. |
 | [x] **B2** Meson | build | F1 | Any | Staged setup, compile, and install; pinned inih consumer fixture. Native macOS and Windows validation pending. |
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
@@ -49,15 +49,15 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **I3** Hardlink | install | I2 | Any | Opt-in, read-only, non-relocated files only. Windows falls back to safe copies. |
 | [x] **I4** Reflink | install | I2 | Ubuntu | Verified Linux FICLONE via rustix with fallback to Copy. |
 | [x] **I5** Reflink | install | I2 | macOS | Clone with fclonefileat, verify before publication, and fall back to copy when unsupported. Natively verified on macOS arm64/APFS. |
-| [ ] **I6** Reflink | install | I2 | Windows | ReFS block clone; fall back to Copy on unsupported volumes. |
+| [x] **I6** Reflink | install | I2 | Windows | ReFS/Dev Drive block clone via `reflink-copy`, with verified Copy fallback. NTFS fallback verified; ReFS execution unverified. |
 | [x] **I7** ELF relocation | install | I2 | Ubuntu | Set origin-relative RUNPATH at build time; verify shared zlib consumer. |
 | [x] **I8** Mach-O relocation | install | I2 | macOS | Use dyld-relative paths, check load commands at capture, and preserve signatures on install. Natively verified on macOS arm64. |
-| [ ] **I9** DLL placement | install | I2 | Windows | Stage DLLs beside executables and detect conflicts without symlinks. |
+| [x] **I9** DLL placement | install, cli | I2 | Windows | Install DLLs in prefix `bin/` with a PATH hint; shared zlib consumer verified on x64. |
 | [x] **I10** Verify/uninstall | install | I2 | Any | Detect drift; uninstall only receipt files whose digests still match. |
 | [x] **C1** Lock command | cli | G1, R1 | Any | Resolve local registries; safely replace the universal lock or check it with `--locked`. |
 | [x] **C2** Fetch command | cli | C1, P1 | Any | Project the selected target and fetch against locked digests. |
 | [x] **C3** Build command | cli | A1, B4, C2, T1 | Any | Select the toolchain and profile, plan and execute; zlib fixture checks source build and binary cache reuse. |
-| [x] **C4** Install command | cli | C3, I2 | Any | Build/cache → prefix with receipts. Linux static zlib consumer fixture; native macOS and Windows e2e still to verify. |
+| [x] **C4** Install command | cli | C3, I2 | Any | Build/cache → prefix with receipts. Static zlib consumer fixture on Linux; shared zlib consumer fixtures on macOS arm64 and Windows x64. |
 
 ### Phase 2 — Distribution and richer planning
 
@@ -71,7 +71,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
 | [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; Linux libogg consumer verified, macOS unverified. |
-| [ ] **B6** MSBuild | build | B4, T4 | Windows | Verify configurations on x86-64 and ARM64. |
+| [ ] **B6** MSBuild | build | B4, T4 | Windows | Deferred: project builds have no standard install target. Define explicit artifact/header staging and verify x64 and ARM64 configurations. |
 | [ ] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap isolates filesystem and network; macOS and Windows lack a sandbox and require `--allow-unsandboxed`. |
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |
