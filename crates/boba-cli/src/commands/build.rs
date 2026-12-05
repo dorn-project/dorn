@@ -227,7 +227,7 @@ fn record_backend_options(
             options.insert("boba.darwin-backend-args".into(), "1".into());
         }
         (Os::Windows, "msbuild") => {
-            options.insert("boba.msbuild-driver".into(), "1".into());
+            options.insert("boba.msbuild-driver".into(), "2".into());
         }
         _ => {}
     }
@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn msbuild_revision_only_marks_windows_msbuild_options() {
         for (triple, backend, expected) in [
-            ("x86_64-windows-msvc", "msbuild", Some("1")),
+            ("x86_64-windows-msvc", "msbuild", Some("2")),
             ("x86_64-windows-msvc", "cmake", None),
             ("x86_64-linux-gnu", "msbuild", None),
         ] {

@@ -6,7 +6,7 @@ use std::{
 };
 
 use boba_abi::{CRuntime, CompilerFamily};
-use boba_core::{Arch, Env, Os, Target};
+use boba_core::{Arch, Env, Os, Target, Version};
 
 use crate::{BuildBackend, BuildContext, Error, cmake::run_program};
 
@@ -156,8 +156,22 @@ fn vc_tools(cc: &Path) -> Option<&Path> {
     (vc.file_name() == Some(OsStr::new("VC"))).then_some(tools)
 }
 
+fn msvc_platform_toolset(version: &Version) -> Option<&'static str> {
+    match (version.major, version.minor) {
+        (19, 0..=9) => Some("v140"),
+        (19, 10..=19) => Some("v141"),
+        (19, 20..=29) => Some("v142"),
+        (19, 30..=49) => Some("v143"),
+        (19, 50..=59) => Some("v145"),
+        _ => None,
+    }
+}
+
 fn build_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
     let platform = platform(ctx)?;
+    let version = &ctx.toolchain.compiler.version;
+    let toolset = msvc_platform_toolset(version)
+        .ok_or_else(|| invalid("msbuild", format!("no platform toolset for MSVC {version}")))?;
     let config = if ctx.profile.eq_ignore_ascii_case("debug") {
         "Debug"
     } else {
@@ -173,6 +187,7 @@ fn build_args(ctx: &BuildContext) -> Result<Vec<OsString>, Error> {
         format!("/m:{}", ctx.jobs.max(1)).into(),
         format!("/p:Configuration={config}").into(),
         format!("/p:Platform={platform}").into(),
+        format!("/p:PlatformToolset={toolset}").into(),
         format!("/p:OutDir={out}\\").into(),
     ];
     if !ctx.dependency_prefixes.is_empty() {
@@ -407,6 +422,24 @@ mod tests {
     use crate::cmake::tests::context;
 
     #[test]
+    fn maps_msvc_versions_to_platform_toolsets() {
+        for (minor, toolset) in [
+            (0, "v140"),
+            (16, "v141"),
+            (29, "v142"),
+            (30, "v143"),
+            (44, "v143"),
+            (50, "v145"),
+        ] {
+            assert_eq!(
+                msvc_platform_toolset(&Version::new(19, minor, 0)),
+                Some(toolset)
+            );
+        }
+        assert_eq!(msvc_platform_toolset(&Version::new(20, 0, 0)), None);
+    }
+
+    #[test]
     fn checks_every_coff_archive_member() {
         let mut archive = b"!<arch>\n".to_vec();
         let mut regular = [0; 20];
@@ -553,6 +586,7 @@ mod tests {
             fs::write(
                 ctx.source_dir.join("test.c"),
                 "#include <boba_dependency.h>\n\
+                 #ifdef __clang__\n#error expected MSVC, not clang-cl\n#endif\n\
                  #if !defined(_DLL) || !defined(_DEBUG)\n#error expected the ABI's /MDd\n#endif\n\
                  __declspec(dllexport) int answer(void) { return boba_dependency(); }",
             )
@@ -607,7 +641,7 @@ mod tests {
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>ClangCL</PlatformToolset>
     <UseDebugLibraries>true</UseDebugLibraries>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
