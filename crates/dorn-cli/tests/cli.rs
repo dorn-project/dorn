@@ -817,6 +817,41 @@ fn completions_generates_scripts_for_all_supported_shells() {
             .success()
             .stdout(predicate::str::contains("dorn"));
     }
+    let temp = tempfile::tempdir().unwrap();
+    let invalid = temp.path().join("config.toml");
+    std::fs::write(&invalid, "color = \"nevr\"\n").unwrap();
+    Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+        .env("DORN_CONFIG", &invalid)
+        .env("DORN_OFFLINE", "maybe")
+        .args(["completions", "bash"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("dorn"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stdout_write_failures_are_reported_not_panics() {
+    for args in [
+        &["completions", "bash"][..],
+        &["config"],
+        &["config", "--json"],
+    ] {
+        let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
+            .args(args)
+            .stdout(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap(),
+            )
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("could not write"), "{stderr}");
+        assert!(!stderr.contains("panicked"), "{stderr}");
+    }
 }
 
 #[test]
