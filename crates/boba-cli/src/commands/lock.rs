@@ -14,7 +14,7 @@ use boba_cas::LocalCas;
 use boba_core::{PackageId, RegistryProtocol, SourceId, Target};
 use boba_lockfile::Lockfile;
 use boba_manifest::{Manifest, Workspace};
-use boba_planner::{JointPlanner, PlanRequest};
+use boba_planner::{GreedyPlanner, JointPlanner, PlanRequest};
 use boba_registry::{LocalRegistry, SparseHttpRegistry};
 use boba_resolver::{
     BuildVariant, ExactSolver, ModelFeatures, PubGrubSolver, Registries, ResolveRequest,
@@ -305,7 +305,7 @@ fn optimize(
         }
     };
     for target in targets.values() {
-        lock.graph_for(target)?;
+        GreedyPlanner.validate_build_order(&lock, target)?;
     }
     if let Some(paths) = paths.filter(|_| !versions.is_empty() && lock != *fallback) {
         let cas = LocalCas::open(&paths.cas)?;

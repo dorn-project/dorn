@@ -337,6 +337,56 @@ fn lock_can_prefer_a_cached_compatible_version() {
 }
 
 #[test]
+fn exact_lock_does_not_replace_a_buildable_lock_with_a_cycle() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let target = boba_core::Target::host();
+    fs::write(
+        dir.join("boba.toml"),
+        format!(
+            "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n\
+             [dependencies]\na = {{ version = '*', registry = 'local' }}\n\
+             b = {{ version = '*', registry = 'local' }}\n\
+             [registries.local]\nurl = 'registry'\n"
+        ),
+    )
+    .unwrap();
+    let (_, registry) = publisher(dir);
+    fs::create_dir(registry.join("index")).unwrap();
+    let digest = boba_core::Digest::of(b"offline archive");
+    let release = |version| {
+        format!("[[version]]\nversion = '{version}'\nchecksum = '{digest}'\narchive = 'lib.tar'\n")
+    };
+    for name in ["a", "b"] {
+        fs::write(
+            registry.join(format!("index/{name}.toml")),
+            release("1.0.0"),
+        )
+        .unwrap();
+    }
+    success(boba(dir, &["--offline", "lock"]));
+    let lock_path = dir.join("boba.lock");
+    let baseline = fs::read(&lock_path).unwrap();
+    for (name, other) in [("a", "b"), ("b", "a")] {
+        fs::write(
+            registry.join(format!("index/{name}.toml")),
+            format!(
+                "{}{}[[version.dependency]]\nname = '{other}'\nreq = '=2'\n",
+                release("1.0.0"),
+                release("2.0.0")
+            ),
+        )
+        .unwrap();
+    }
+    let output = success(boba(dir, &["--offline", "lock", "--solver", "exact"]));
+    assert!(
+        output.contains("locked target graph contains a dependency cycle"),
+        "{output}"
+    );
+    assert_eq!(fs::read(lock_path).unwrap(), baseline);
+}
+
+#[test]
 fn offline_lock_solver_modes_are_deterministic_and_fallback_is_explicit() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use boba_abi::AbiProfile;
 use boba_cache::{BinaryCache, BuildKey, BuildKeyInput};
 use boba_core::{PackageId, PackageKey, Target};
-use boba_lockfile::Lockfile;
+use boba_lockfile::{Lockfile, TargetGraph};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -120,21 +120,16 @@ impl JointPlanner {
     }
 }
 
-impl Planner for GreedyPlanner {
-    fn plan(
-        &self,
-        req: &PlanRequest<'_>,
-        cache: &dyn BinaryCache,
-        _cost: &dyn CostModel,
-    ) -> Result<Plan, Error> {
-        let graph = req.lock.graph_for(&req.target)?;
-        if req.target != req.abi.target {
-            return Err(Error::AbiTarget);
-        }
+impl GreedyPlanner {
+    pub fn validate_build_order(&self, lock: &Lockfile, target: &Target) -> Result<(), Error> {
+        Self::build_order(&lock.graph_for(target)?).map(|_| ())
+    }
+
+    fn build_order(graph: &TargetGraph<'_>) -> Result<(Vec<usize>, Vec<Vec<usize>>), Error> {
         let count = graph.packages.len();
         let mut dependencies = vec![Vec::new(); count];
         let mut dependents = vec![Vec::new(); count];
-        for (from, to) in graph.edges {
+        for &(from, to) in &graph.edges {
             dependencies[from].push(to);
             dependents[to].push(from);
         }
@@ -153,9 +148,24 @@ impl Planner for GreedyPlanner {
         if order.len() != count {
             return Err(Error::Cycle);
         }
+        Ok((order, dependencies))
+    }
+}
 
+impl Planner for GreedyPlanner {
+    fn plan(
+        &self,
+        req: &PlanRequest<'_>,
+        cache: &dyn BinaryCache,
+        _cost: &dyn CostModel,
+    ) -> Result<Plan, Error> {
+        let graph = req.lock.graph_for(&req.target)?;
+        if req.target != req.abi.target {
+            return Err(Error::AbiTarget);
+        }
+        let (order, dependencies) = Self::build_order(&graph)?;
         let mut units: Vec<PlannedUnit> = Vec::new();
-        let mut unit_index = vec![None; count];
+        let mut unit_index = vec![None; graph.packages.len()];
         let abi_fingerprint = req.abi.fingerprint();
         for index in order {
             let locked = graph.packages[index];
