@@ -384,10 +384,13 @@ declared step variables. On Linux Boba uses bubblewrap when found on PATH: it is
 network, mounts the source, dependencies, and system toolchain read-only, and gives steps
 writable `BOBA_BUILD_DIR` and `BOBA_INSTALL_DIR`. Temporary files go in the build directory.
 Custom tools and SDKs outside the mounted system roots are not generally available; selected
-compiler, linker, and archiver executables are mounted individually. Step outputs must be
-regular files or directories. Without bubblewrap, or on macOS and Windows, steps require
-`--allow-unsandboxed` and print a warning. If bubblewrap fails, Boba fails the step instead
-of retrying outside the sandbox. This policy covers recipe steps, not upstream build scripts
+compiler, linker, and archiver executables are mounted individually. On macOS Boba uses
+`/usr/bin/sandbox-exec` with a deny-by-default profile: no network, read-only source,
+dependency and toolchain files, and writable build and install directories. Temporary files
+go in the build directory. Step outputs must be regular files or directories. Without a
+platform sandbox (including on Windows), steps require `--allow-unsandboxed` and print a
+warning. If a sandbox fails, Boba fails the step instead of retrying outside the sandbox.
+This policy covers recipe steps, not upstream build scripts
 or cache hits; `--offline` only restricts registry and remote cache requests. Cache metadata
 marks a recipe with declared steps non-hermetic even if none apply to the selected target.
 The embedded recipe's source URL and checksum
@@ -416,8 +419,10 @@ the install prefix, so a compiler invocation alone cannot satisfy the backend co
 ### ADR-18 — Accepted: set ELF RUNPATH at build time
 
 On Linux, CMake defaults `CMAKE_INSTALL_RPATH` to `$ORIGIN/../lib`; Meson adds the same
-linker option through `LDFLAGS`, since Meson has no global `install_rpath` option. A
-project can still set per-target paths or override build options. Artifact capture
+linker option through `LDFLAGS`, since Meson has no global `install_rpath` option.
+The recipe backend links shared libraries with basename SONAMEs and `$ORIGIN` RUNPATH,
+and executables with `$ORIGIN/../lib` RUNPATH. A project using CMake or Meson can
+still set per-target paths or override build options. Artifact capture
 parses ELF dynamic metadata and clears the relocation flag only for a RUNPATH made
 entirely of origin-relative entries and no absolute or relative path in DT_NEEDED.
 Using the build system instead of `patchelf` keeps published bytes immutable. Boba
@@ -735,13 +740,32 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   and `download_url` provenance is captured in v3 locks when available. SHA-256 is
   registry metadata; BLAKE3 remains the digest verified when importing source.
   Time is omitted unless requested.
-- `boba build --compile-commands` merges locally available CMake and native recipe
-  compiler commands under the workspace's `.boba/compile_commands.json`. Legacy
-  cache hits and artifacts imported from a remote may not have machine-local
-  command data. CMake export requires a generator that supports it (Makefiles or
-  Ninja). `.boba/compile_flags.txt` records the default installed-prefix include
-  flag for consumer sources; Boba does not fabricate commands for the consumer.
-  Cross-toolchain IDE integration and Meson/Autotools export are not provided.
+- `boba build [--target <triple>] --compile-commands` merges locally available CMake
+  and native recipe compiler commands for that target into
+  `.boba/targets/<triple>/compile_commands.json`; the host target also refreshes the
+  legacy `.boba/compile_commands.json` and `.boba/compile_flags.txt`. Legacy cache
+  hits and artifacts imported from a remote may not have machine-local command data.
+  CMake export requires a generator that supports it (Makefiles or Ninja). Boba does
+  not fabricate commands for the consumer. Each target directory also gets:
+  - `compile_flags.txt` for consumer sources: for GCC-compatible compilers,
+    `--target=<-dumpmachine>`, `--sysroot` when `-print-sysroot` reports one (or the
+    selected Apple SDK), and `-isystem` entries from the compiler's `-E -v` search
+    list, then `-I` for the default `.boba/prefix/include`. Only the selected host
+    compiler is queried; target binaries never run. MSVC-style compilers get only `-I`.
+  - `toolchain.cmake` with the selected compilers. Cross targets set the CMake system
+    name and processor, an explicit compiler sysroot other than `/`, roots package,
+    library and header lookup in `.boba/prefix`, and clear the emulator; native targets
+    append the prefix to `CMAKE_PREFIX_PATH`.
+  - `CMakePresets.json` (version 4, CMake 3.23+) with configure preset
+    `boba-<triple>`, `toolchainFile` `${fileDir}/toolchain.cmake`, binary dir
+    `${sourceDir}/build/boba-<triple>`, and the build profile.
+
+  `.boba/CMakePresets.json` includes every exported target; consumers include it from
+  their own `CMakeUserPresets.json`. Dependency compiler commands remain the
+  real commands; clangd needs `--query-driver` to read cross GCC system headers from
+  them. The install prefix is shared, so install the matching `--target` (or use a
+  separate prefix) before configuring a consumer preset. Meson/Autotools command
+  export is not provided.
 - `boba publish --registry <local-path> [--signing-key <32-byte-seed>]` packs one
   project. `[package].include` and `exclude` are slash-relative globs; exclude
   wins. By default all regular files are included except the top-level `.boba/`,
@@ -801,9 +825,10 @@ that require running their target binaries during configuration need a cross-bui
 override or recipe. Use a separate install prefix when keeping multiple targets.
 
 X2 remote execution is deferred: matching target ABI alone does not describe a
-remote worker's host tools, SDK/sysroot, environment, or isolation. Define a
-hermetic worker input and trust model before sending builds to workers; signed
-remote cache reuse does not solve that problem.
+remote worker's host tools, SDK/sysroot, environment, or isolation. See
+[docs/remote-execution.md](docs/remote-execution.md) for the proposed threat
+model, worker-input content addressing, per-OS isolation, result trust, cache
+interaction, determinism checks, and open questions before implementation.
 
 ## 9. Open questions
 

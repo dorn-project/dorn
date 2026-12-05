@@ -1195,7 +1195,7 @@ fixture = { url = "registry" }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
-#[ignore = "requires curl, CMake, and the native and aarch64-linux-gnu GNU toolchains"]
+#[ignore = "requires curl, CMake 3.23+, and the native and aarch64-linux-gnu GNU toolchains"]
 fn cross_builds_and_installs_aarch64_zlib_and_lz4() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -1230,7 +1230,7 @@ lz4 = { url = "lz4/registry" }
     run(&["lock"]);
     let host = run(&["build"]);
     let target = "aarch64-linux-gnu";
-    let cross = run(&["build", "--target", target]);
+    let cross = run(&["build", "--target", target, "--compile-commands"]);
     print!("Host builds:\n{host}Cross builds:\n{cross}");
     assert_eq!(cross.lines().count(), 2);
     for package in ["madler/zlib", "lz4/lz4"] {
@@ -1271,6 +1271,44 @@ lz4 = { url = "lz4/registry" }
         }
         println!("{name}: all archive members have ELF e_machine AArch64");
     }
+    let ide = root.join(".boba/targets").join(target);
+    let db: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(ide.join("compile_commands.json")).unwrap()).unwrap();
+    assert!(!db.is_empty());
+    assert!(!root.join(".boba/compile_commands.json").exists());
+    let flags = fs::read_to_string(ide.join("compile_flags.txt")).unwrap();
+    assert!(flags.starts_with("--target=aarch64-linux-gnu\n"), "{flags}");
+    assert!(flags.contains("-isystem\n"), "{flags}");
+    fs::write(root.join("consumer.c"), LZ4_CONSUMER).unwrap();
+    fs::write(
+        root.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.23)\nproject(consumer C)\nfind_package(ZLIB REQUIRED)\nfind_library(LZ4 lz4 REQUIRED)\nfind_path(LZ4_INCLUDE lz4.h REQUIRED)\nadd_executable(consumer consumer.c)\ntarget_include_directories(consumer PRIVATE ${LZ4_INCLUDE})\ntarget_link_libraries(consumer PRIVATE ${LZ4} ZLIB::ZLIB)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("CMakeUserPresets.json"),
+        r#"{"version": 4, "include": [".boba/CMakePresets.json"]}"#,
+    )
+    .unwrap();
+    let preset = format!("boba-{target}");
+    print!(
+        "{}",
+        command_output(
+            Command::new("cmake")
+                .current_dir(root)
+                .args(["--preset", &preset])
+        )
+    );
+    let build = root.join("build").join(&preset);
+    command_output(Command::new("cmake").arg("--build").arg(&build));
+    let elf = fs::read(build.join("consumer")).unwrap();
+    assert_eq!(u16::from_le_bytes([elf[18], elf[19]]), 183);
+    let consumer_db = fs::read_to_string(build.join("compile_commands.json")).unwrap();
+    assert!(
+        consumer_db.contains("aarch64-linux-gnu-gcc"),
+        "{consumer_db}"
+    );
+    println!("consumer configured from {preset} links AArch64 zlib and LZ4");
 }
 
 #[test]
@@ -1436,4 +1474,221 @@ fn lz4_recipe_builds_and_links_without_cmake() {
     let version = run_consumer(&mut Command::new(out), &prefix);
     assert_eq!(version.trim(), "1.10.0");
     print!("consumer LZ4_versionString(): {version}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires native GCC/G++, Clang/Clang++, and readelf"]
+fn elf_recipe_shared_libraries_load_from_a_relocated_prefix() {
+    use boba_cache::BinaryCache;
+
+    for (cc, cxx) in [("gcc", "g++"), ("clang", "clang++")] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let registry = root.join("registry");
+        let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::default(),
+        ));
+        for (path, contents) in [
+            (
+                "probe/recipe.toml",
+                r#"
+recipe = 1
+[package]
+name = "local/probe"
+version = "1.0.0"
+[source]
+url = "https://recipe.fixture.invalid/probe.tar.gz"
+checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+[[library]]
+name = "cpp"
+kind = "shared"
+sources = ["value.cpp"]
+cxx-standard = "c++17"
+[[library]]
+name = "probe"
+kind = "shared"
+sources = ["probe.c"]
+link = ["cpp"]
+[[executable]]
+name = "consumer"
+sources = ["main.c"]
+link = ["probe"]
+"#,
+            ),
+            (
+                "probe/value.cpp",
+                concat!(
+                    "#include <string>\n",
+                    "int bias = 2;\n",
+                    "extern \"C\" int cpp_value(const char *s) { return std::stoi(s) + bias; }\n",
+                ),
+            ),
+            (
+                "probe/probe.c",
+                "int cpp_value(const char *); int probe(void) { return cpp_value(\"40\"); }\n",
+            ),
+            (
+                "probe/main.c",
+                "#include <stdio.h>\nint probe(void); int main(void) { printf(\"%d\\n\", probe()); }\n",
+            ),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_mode(0o644);
+            header.set_size(contents.len() as u64);
+            archive
+                .append_data(&mut header, path, contents.as_bytes())
+                .unwrap();
+        }
+        let archive = archive.into_inner().unwrap().finish().unwrap();
+        let digest = Digest::of(&archive);
+        fs::create_dir_all(registry.join("index/local")).unwrap();
+        fs::write(registry.join("probe.tar.gz"), archive).unwrap();
+        fs::write(
+            registry.join("config.toml"),
+            "index = 1\nprotocol = 'boba'\nurl = 'https://recipe.fixture.invalid/'\n",
+        )
+        .unwrap();
+        fs::write(
+            registry.join("index/local/probe.toml"),
+            format!(
+                r#"
+[[version]]
+version = "1.0.0"
+checksum = "{digest}"
+archive = "probe.tar.gz"
+build = {{ backend = "recipe" }}
+"#
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join("boba.toml"),
+            r#"
+[package]
+name = "consumer"
+version = "1.0.0"
+[registries]
+fixture = { url = "registry" }
+[dependencies]
+"local/probe" = { registry = "fixture", version = "1" }
+"#,
+        )
+        .unwrap();
+
+        let run = |args: &[&str]| {
+            command_output(
+                Command::new(env!("CARGO_BIN_EXE_boba"))
+                    .current_dir(root)
+                    .env("CC", cc)
+                    .env("CXX", cxx)
+                    .env_remove("CXXFLAGS")
+                    .env_remove("LD_LIBRARY_PATH")
+                    .env_remove("LD_PRELOAD")
+                    .args(["--cache-dir", "cache", "--offline"])
+                    .args(args),
+            )
+        };
+        run(&["lock"]);
+        assert!(run(&["build", "--compile-commands"]).starts_with("built local/probe 1.0.0 "));
+        let db: Vec<serde_json::Value> =
+            serde_json::from_slice(&fs::read(root.join(".boba/compile_commands.json")).unwrap())
+                .unwrap();
+        assert_eq!(db.len(), 3);
+        for (entry, (source, compiler)) in
+            db.iter()
+                .zip([("main.c", cc), ("probe.c", cc), ("value.cpp", cxx)])
+        {
+            assert!(Path::new(entry["file"].as_str().unwrap()).ends_with(source));
+            let args = entry["arguments"].as_array().unwrap();
+            assert!(Path::new(args[0].as_str().unwrap()).ends_with(compiler));
+            assert!(args.iter().any(|arg| arg == "-fPIC"), "{args:?}");
+            if compiler == cxx {
+                assert!(args.iter().any(|arg| arg == "-std=c++17"), "{args:?}");
+            }
+        }
+
+        let build_root = root.join("cache/build");
+        let mut builds = fs::read_dir(&build_root).unwrap();
+        let key = builds.next().unwrap().unwrap().file_name();
+        assert!(builds.next().is_none());
+        let key = key.to_str().unwrap().parse().unwrap();
+        let cas = boba_cas::LocalCas::open(root.join("cache/cas")).unwrap();
+        let artifact = boba_cache::LocalBinaryCache {
+            root: root.join("cache/binary-cache"),
+            cas: &cas,
+        }
+        .lookup(&key)
+        .unwrap()
+        .unwrap();
+
+        assert!(run(&["install"]).starts_with("installed local/probe 1.0.0 -> "));
+        let relocated = root.join("relocated");
+        fs::rename(root.join(".boba/prefix"), &relocated).unwrap();
+        fs::remove_dir_all(&build_root).unwrap();
+        let receipt: boba_install::InstallReceipt = toml::from_str(
+            &fs::read_to_string(relocated.join(".boba/receipts/local__probe-1.0.0.toml")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(receipt.files.len(), 3);
+        assert_eq!(artifact.files.len(), 3);
+        for (path, runpath, needed) in [
+            ("lib/libcpp.so", "$ORIGIN", "libstdc++.so.6"),
+            ("lib/libprobe.so", "$ORIGIN", "libcpp.so"),
+            ("bin/consumer", "$ORIGIN/../lib", "libprobe.so"),
+        ] {
+            let image = relocated.join(path);
+            let metadata = command_output(Command::new("readelf").args(["-W", "-d"]).arg(&image));
+            assert!(
+                metadata
+                    .lines()
+                    .any(|line| line.contains("(RUNPATH)")
+                        && line.ends_with(&format!("[{runpath}]"))),
+                "{metadata}"
+            );
+            assert!(!metadata.contains("(RPATH)"), "{metadata}");
+            if path.starts_with("lib/") {
+                let name = image.file_name().unwrap().to_str().unwrap();
+                assert!(
+                    metadata
+                        .lines()
+                        .any(|line| line.contains("(SONAME)")
+                            && line.ends_with(&format!("[{name}]"))),
+                    "{metadata}"
+                );
+            }
+            let names: Vec<_> = metadata
+                .lines()
+                .filter(|line| line.contains("(NEEDED)"))
+                .map(|line| line.split_once('[').unwrap().1.strip_suffix(']').unwrap())
+                .collect();
+            assert!(names.contains(&needed), "{metadata}");
+            assert!(names.iter().all(|name| !name.contains('/')), "{metadata}");
+            let file = artifact
+                .files
+                .iter()
+                .find(|file| file.path == path)
+                .unwrap();
+            assert!(!file.needs_relocation, "{path}");
+            let installed = receipt.files.iter().find(|file| file.path == path).unwrap();
+            assert_eq!(installed.digest, file.digest);
+        }
+        assert_eq!(
+            command_output(
+                Command::new(relocated.join("bin/consumer"))
+                    .current_dir(&relocated)
+                    .env_remove("LD_LIBRARY_PATH")
+                    .env_remove("LD_PRELOAD"),
+            ),
+            "42\n"
+        );
+        run(&[
+            "install",
+            "--verify",
+            "--prefix",
+            relocated.to_str().unwrap(),
+        ]);
+        println!("{cc}/{cxx}: verified ELF metadata, I7 capture, relocated consumer, and receipt");
+    }
 }

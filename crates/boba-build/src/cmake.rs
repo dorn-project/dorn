@@ -8,7 +8,7 @@ use std::{
 
 use boba_abi::CompilerFamily;
 use boba_core::{Arch, Env, Os};
-use boba_toolchain::{ProbeEnv, macos_version};
+use boba_toolchain::{ProbeEnv, Toolchain, macos_version};
 
 use crate::{BuildBackend, BuildContext, Error};
 
@@ -93,31 +93,55 @@ fn define(key: &str, value: impl AsRef<OsStr>) -> OsString {
     arg
 }
 
-fn toolchain_file(ctx: &BuildContext, arch: &str) -> String {
+pub(crate) fn quote(value: &str) -> String {
+    let mut equals = String::new();
+    while value.contains(&format!("]{equals}]")) {
+        equals.push('=');
+    }
+    format!("[{equals}[{value}]{equals}]")
+}
+
+pub(crate) const FIND_ROOT_MODES: &str = concat!(
+    "set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\n",
+    "set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)\n",
+    "set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)\n",
+    "set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)\n",
+    "set(CMAKE_CROSSCOMPILING_EMULATOR \"\")\n",
+);
+
+/// System and compiler settings shared by build and IDE toolchain files.
+pub(crate) fn toolchain_header(toolchain: &Toolchain, cross_arch: Option<&str>) -> String {
     use std::fmt::Write;
 
-    let quote = |value: &str| {
-        let mut equals = String::new();
-        while value.contains(&format!("]{equals}]")) {
-            equals.push('=');
-        }
-        format!("[{equals}[{value}]{equals}]")
-    };
-    let darwin = ctx.toolchain.target.os == Os::Macos;
-    let system = if darwin { "Darwin" } else { "Linux" };
-    let mut text = format!("set(CMAKE_SYSTEM_NAME {system})\nset(CMAKE_SYSTEM_PROCESSOR {arch})\n");
+    let mut text = String::new();
+    if let Some(arch) = cross_arch {
+        let system = if toolchain.target.os == Os::Macos {
+            "Darwin"
+        } else {
+            "Linux"
+        };
+        text = format!("set(CMAKE_SYSTEM_NAME {system})\nset(CMAKE_SYSTEM_PROCESSOR {arch})\n");
+    }
     for (key, path) in [
-        ("CMAKE_C_COMPILER", Some(&ctx.toolchain.cc)),
+        ("CMAKE_C_COMPILER", Some(&toolchain.cc)),
         (
             "CMAKE_CXX_COMPILER",
-            Some(ctx.toolchain.cxx.as_ref().unwrap_or(&ctx.toolchain.cc)),
+            Some(toolchain.cxx.as_ref().unwrap_or(&toolchain.cc)),
         ),
-        ("CMAKE_AR", ctx.toolchain.archiver.as_ref()),
+        ("CMAKE_AR", toolchain.archiver.as_ref()),
     ] {
         if let Some(path) = path {
             writeln!(text, "set({key} {})", quote(&path.to_string_lossy())).unwrap();
         }
     }
+    text
+}
+
+fn toolchain_file(ctx: &BuildContext, arch: &str) -> String {
+    use std::fmt::Write;
+
+    let darwin = ctx.toolchain.target.os == Os::Macos;
+    let mut text = toolchain_header(&ctx.toolchain, Some(arch));
     let mut roots = ctx
         .dependency_prefixes
         .iter()
@@ -133,13 +157,7 @@ fn toolchain_file(ctx: &BuildContext, arch: &str) -> String {
             .join(" ")
     };
     writeln!(text, "set(CMAKE_FIND_ROOT_PATH {roots})").unwrap();
-    text.push_str(concat!(
-        "set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\n",
-        "set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)\n",
-        "set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)\n",
-        "set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)\n",
-        "set(CMAKE_CROSSCOMPILING_EMULATOR \"\")\n",
-    ));
+    text.push_str(FIND_ROOT_MODES);
     if darwin {
         text.push_str("set(PKG_CONFIG_USE_CMAKE_PREFIX_PATH FALSE)\n");
     }

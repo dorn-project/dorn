@@ -36,12 +36,12 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **K1** Local cache | cache | F1 | Any | Capture staging artifacts in CAS and publish canonical manifests in a no-clobber index. |
 | [x] **P2** Greedy planner | planner | F1 | Any | Project the target graph and select cache hits or source builds in dependency order. |
 | [x] **B1** CMake | build | F1 | Any | Configure, build and stage with per-phase logs; shared zlib fixtures verified on Windows x64 and macOS arm64. |
-| [x] **B2** Meson | build | F1 | Any | Staged setup, compile, and install; pinned inih consumer fixture. Native macOS and Windows validation pending. |
+| [x] **B2** Meson | build | F1 | Any | Staged setup, compile, and install; pinned inih consumer verified natively on macOS arm64. macOS x86-64 and Windows validation pending. |
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
 | [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v1 parsing and target tests plus the pinned LZ4 source fixture. |
 | [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; see N6 for isolation. |
-| [ ] **N3** ELF compile driver | build | N2 | Ubuntu | GNU flags implemented; extend native validation beyond the static LZ4 fixture. |
+| [x] **N3** ELF compile driver | build | N2, I7 | Ubuntu | Verified PIC, shared C/C++ recipes, SONAMEs, origin-relative RUNPATH, and a relocated installed consumer on Ubuntu x86-64 with GCC 11 and Clang 14. Linux ARM64, macOS, and Windows unverified. |
 | [x] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang architecture, SDK and deployment flags for compile and link; shared LZ4 and its installed consumer verified on macOS arm64. |
 | [ ] **N5** Windows compile driver | build | N2, T4 | Windows | MSVC/clang-cl flags, libraries, and exports. |
 | [x] **I1** Destination validation | install | F1 | Any | Validate absolute prefixes, cache exclusions, collisions, and package ownership before writes. |
@@ -70,9 +70,9 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [ ] **G6** vcpkg adapter | registry, migrate | G4 | Any | Static project and port migration available; imperative ports still need native review and overlays. |
 | [x] **K2** Remote cache | cache, cas | K1, G3, C3 | Any | Signed HTTPS/file indexes, verified CAS import, explicit push. |
 | [x] **K3** CAS GC | cas, cache | K1, C4 | Any | Mark index and archive roots, protect fresh objects, and verify CAS bytes. |
-| [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; Linux libogg consumer verified, macOS unverified. |
+| [x] **B5** Autotools | build | B4 | Unix | Staged configure/make/install; libogg consumer verified on Linux and macOS arm64. macOS x86-64 unverified. |
 | [ ] **B6** MSBuild | build | B4, T4 | Windows | Deferred: project builds have no standard install target. Define explicit artifact/header staging and verify x64 and ARM64 configurations. |
-| [ ] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap isolates filesystem and network; macOS and Windows lack a sandbox and require `--allow-unsandboxed`. |
+| [x] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap and macOS sandbox-exec isolate filesystem and network. Native macOS arm64 compile and isolation verified; macOS x86-64 unverified and Linux not rechecked for this change. Windows remains opt-in via `--allow-unsandboxed` and was not rechecked. |
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
 | [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |
 | [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |
@@ -135,8 +135,8 @@ A floating-point primal objective alone is not a proof of optimality.
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
 | [x] **X1** Cross-compilation (Linux baseline) | toolchain, build | A1, B1, B2, C4 | Linux | Compiler-managed sysroots; x86-64 → AArch64 verified with zlib and LZ4. Other OSes deferred. |
-| [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Deferred until worker inputs (host tools and sysroots), isolation, and trust are specified. |
+| [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | Deferred; specification drafted in [docs/remote-execution.md](docs/remote-execution.md) (pending owner decisions and implementation). |
 | [x] **S1** SBOM | cli, lockfile | G3, C4 | Any | Deterministic target-specific CycloneDX 1.5 with locked provenance. |
 | [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, atomic index append, and optional signatures. HTTP publishing is deferred. |
 | [x] **G8** Static migration | migrate, cli | G4 | Any | Import Conan and vcpkg metadata into native manifests and reviewed local registry entries; no foreign runtime. |
-| [ ] **E1** IDE output | build, cli | C3, X1 | Any | Local CMake/recipe commands and consumer include flags exported; cross-target integration deferred. |
+| [x] **E1** IDE output | build, cli | C3, X1 | Any | Per-target compile commands, consumer flags (target, sysroot, system headers) and CMake toolchain/presets; x86-64 → AArch64 consumer preset verified on Linux. Windows and macOS unverified; Meson/Autotools command export deferred. Follow-up: per-target default install prefix (targets currently share `.boba/prefix`, so presets need a matching `install --target`). |

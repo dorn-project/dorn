@@ -1,10 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::{self, Write},
-    num::NonZeroUsize,
-    path::Path,
-};
+use std::{collections::BTreeMap, num::NonZeroUsize, path::Path};
 
 use boba_build::{
     AutotoolsBackend, BuildBackend, CMakeBackend, ExecutionContext, MesonBackend, RecipeBackend,
@@ -42,9 +36,16 @@ pub(crate) fn run(
         root: paths.binary_cache.clone(),
         cas: &cas,
     };
-    let units = build(manifest_path, target, profile, paths, &cache, policy)?;
+    let units = build(
+        manifest_path,
+        target.clone(),
+        profile,
+        paths,
+        &cache,
+        policy,
+    )?;
     if compile_commands {
-        export_commands(manifest_path, paths, &units)?;
+        super::ide::export(manifest_path, paths, &target, profile, &units)?;
     }
     for unit in units {
         let action = match unit.action {
@@ -59,58 +60,6 @@ pub(crate) fn run(
         );
     }
     Ok(())
-}
-
-fn export_commands(
-    manifest: &Path,
-    paths: &CachePaths,
-    units: &[PlannedUnit],
-) -> Result<(), Error> {
-    let io_error = |action, path: &Path, source| Error::Io {
-        action,
-        path: path.into(),
-        source,
-    };
-    let mut entries = Vec::new();
-    for unit in units {
-        let path = paths
-            .build
-            .join(unit.key.hex())
-            .join("build/compile_commands.json");
-        match fs::read(&path) {
-            Ok(bytes) => entries.extend(serde_json::from_slice::<Vec<serde_json::Value>>(&bytes)?),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if matches!(unit.action, Action::FetchBinary { .. }) {
-                    eprintln!(
-                        "warning: no local compile commands for {}",
-                        unit.package.name
-                    );
-                }
-            }
-            Err(error) => return Err(io_error("read", &path, error)),
-        }
-    }
-    entries.sort_by_cached_key(|entry| {
-        (
-            entry["file"].as_str().unwrap_or_default().to_owned(),
-            entry.to_string(),
-        )
-    });
-    entries.dedup();
-    let dir = super::lock::project_dir(manifest).join(".boba");
-    fs::create_dir_all(&dir).map_err(|error| io_error("create directory", &dir, error))?;
-    let database = dir.join("compile_commands.json");
-    let mut temp = tempfile::NamedTempFile::new_in(&dir)
-        .map_err(|error| io_error("create", &database, error))?;
-    serde_json::to_writer_pretty(&mut temp, &entries)?;
-    writeln!(temp).map_err(|error| io_error("write", &database, error))?;
-    temp.persist(&database)
-        .map_err(|error| io_error("publish", &database, error.error))?;
-    let include = std::path::absolute(dir.join("prefix/include"))
-        .map_err(|error| io_error("resolve", &dir, error))?;
-    let flags = dir.join("compile_flags.txt");
-    fs::write(&flags, format!("-I\n{}\n", include.display()))
-        .map_err(|error| io_error("write", &flags, error))
 }
 
 pub(super) fn build(
@@ -256,7 +205,7 @@ fn record_backend_options(
     target: &Target,
 ) {
     match (&target.os, backend) {
-        (Os::Linux, "cmake" | "meson") => {
+        (Os::Linux, "cmake" | "meson" | "recipe") => {
             options.insert("boba.elf-rpath".into(), "origin-v1".into());
             if backend == "meson" && host != target {
                 options.insert("boba.meson-cross-pkg-config".into(), "1".into());
@@ -353,6 +302,26 @@ mod tests {
     use boba_core::{Digest, PackageId, SourceId, Version};
 
     use super::*;
+
+    #[test]
+    fn elf_recipe_revision_invalidates_old_cache_keys() {
+        let mut input = BuildKeyInput {
+            package: PackageId {
+                name: "test".parse().unwrap(),
+                version: "1.0.0".parse().unwrap(),
+                source: SourceId::default_registry(),
+            },
+            source_checksum: Digest::of(b"same source"),
+            abi_fingerprint: Digest::of(b"same ABI"),
+            options: BTreeMap::from([("boba.backend".into(), "recipe".into())]),
+            dependency_keys: Vec::new(),
+        };
+        let stale_key = BuildKey::compute(&input);
+        let target = "x86_64-linux-gnu".parse().unwrap();
+        record_backend_options(&mut input.options, "recipe", &target, &target);
+        assert_eq!(input.options["boba.elf-rpath"], "origin-v1");
+        assert_ne!(BuildKey::compute(&input), stale_key);
+    }
 
     #[test]
     fn darwin_backend_revision_invalidates_old_cache_keys() {

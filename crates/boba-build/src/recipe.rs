@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -14,7 +14,8 @@ use boba_recipe::{Library, LibraryKind, Recipe, ResolvedRecipe, Step};
 
 use crate::{BuildBackend, BuildContext, Error};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg_attr(target_os = "macos", path = "recipe/macos_sandbox.rs")]
 mod sandbox;
 
 pub struct RecipeBackend;
@@ -286,13 +287,17 @@ fn process(
         direct_command(ctx, program, vars)
     };
     let path = ctx.build_dir.join("boba-recipe.log");
-    let mut log = OpenOptions::new().create(true).append(true).open(&path)?;
+    let mut log = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&path)?;
     writeln!(log, "{program:?} {args:?}")?;
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
-        .stderr(Stdio::from(log));
+        .stderr(Stdio::from(log.try_clone()?));
     match command.status() {
         Ok(status) if status.success() => {
             if step.is_some() {
@@ -303,7 +308,9 @@ fn process(
             Ok(())
         }
         result => {
-            let bytes = fs::read(&path)?;
+            log.rewind()?;
+            let mut bytes = Vec::new();
+            log.read_to_end(&mut bytes)?;
             let text = String::from_utf8_lossy(&bytes);
             let tail = text.lines().rev().take(8).collect::<Vec<_>>();
             let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
@@ -349,6 +356,10 @@ fn step_command(
     #[cfg(target_os = "linux")]
     if let Some(bwrap) = ctx.env.find_program(Path::new("bwrap")) {
         return sandbox::command(ctx, &bwrap, program, vars);
+    }
+    #[cfg(target_os = "macos")]
+    if Path::new(sandbox::LAUNCHER).try_exists()? {
+        return sandbox::command(ctx, program, vars);
     }
     if !ctx.allow_unsandboxed {
         return Err(Error::SandboxUnavailable);
@@ -584,23 +595,38 @@ impl Driver<'_> {
         if self.msvc {
             args.extend(msvc_output_args(output, import_lib));
         } else {
-            let darwin = self.ctx.toolchain.target.os == Os::Macos;
+            let os = &self.ctx.toolchain.target.os;
+            let darwin = *os == Os::Macos;
+            let elf = *os == Os::Linux;
             if shared {
                 args.push(if darwin { "-dynamiclib" } else { "-shared" }.into());
-                if darwin {
+                if darwin || elf {
                     let filename = output
                         .file_name()
                         .ok_or_else(|| invalid("missing library filename"))?;
-                    args.extend([
-                        "-Xlinker".into(),
-                        "-install_name".into(),
-                        "-Xlinker".into(),
-                        prefixed("@rpath/", filename),
-                    ]);
+                    if darwin {
+                        args.extend([
+                            "-Xlinker".into(),
+                            "-install_name".into(),
+                            "-Xlinker".into(),
+                            prefixed("@rpath/", filename),
+                        ]);
+                    } else {
+                        args.push(prefixed("-Wl,-soname,", filename));
+                    }
                 }
             }
             if darwin {
                 args.push("-Wl,-rpath,@loader_path/../lib".into());
+            } else if elf {
+                args.push(
+                    if shared {
+                        "-Wl,--enable-new-dtags,-rpath,$ORIGIN"
+                    } else {
+                        "-Wl,--enable-new-dtags,-rpath,$ORIGIN/../lib"
+                    }
+                    .into(),
+                );
             }
             args.extend(darwin_args(
                 self.ctx.darwin_target(),
@@ -837,6 +863,86 @@ mod tests {
         assert_eq!(darwin_args(None, None).count(), 0);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn elf_recipe_driver_flags_for_gcc_and_clang() {
+        let noop = boba_toolchain::ProbeEnv::from_process()
+            .find_program(Path::new("true"))
+            .unwrap();
+        for (family, cc, cxx) in [
+            (CompilerFamily::Gcc, "gcc", "g++"),
+            (CompilerFamily::Clang, "clang", "clang++"),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut ctx = crate::cmake::tests::context(temp.path());
+            ctx.toolchain.compiler.family = family;
+            ctx.toolchain.cc = temp.path().join(cc);
+            ctx.toolchain.cxx = Some(temp.path().join(cxx));
+            for tool in [&ctx.toolchain.cc, ctx.toolchain.cxx.as_ref().unwrap()] {
+                std::os::unix::fs::symlink(&noop, tool).unwrap();
+            }
+            fs::create_dir(&ctx.source_dir).unwrap();
+            let recipe_text = r#"
+recipe = 1
+[package]
+name = "test"
+version = "1.0.0"
+[source]
+url = "https://recipe.invalid/source.tar.gz"
+checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+[[library]]
+name = "mixed"
+kind = "shared"
+sources = ["mixed.c", "mixed.cpp"]
+c-standard = "c11"
+cxx-standard = "c++17"
+[[executable]]
+name = "consumer"
+sources = ["main.c"]
+link = ["mixed"]
+"#;
+            fs::write(ctx.source_dir.join("recipe.toml"), recipe_text).unwrap();
+            for source in ["mixed.c", "mixed.cpp", "main.c"] {
+                fs::write(ctx.source_dir.join(source), "").unwrap();
+            }
+            RecipeBackend.configure(&ctx).unwrap();
+            RecipeBackend.build(&ctx).unwrap();
+            let db: Vec<serde_json::Value> = serde_json::from_slice(
+                &fs::read(ctx.build_dir.join("compile_commands.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(db.len(), 3);
+            for (entry, (tool, standard)) in db.iter().zip([
+                (&ctx.toolchain.cc, Some("-std=c11")),
+                (ctx.toolchain.cxx.as_ref().unwrap(), Some("-std=c++17")),
+                (&ctx.toolchain.cc, None),
+            ]) {
+                let args = entry["arguments"].as_array().unwrap();
+                assert_eq!(args[0].as_str(), tool.to_str());
+                assert!(args.iter().any(|arg| arg == "-fPIC"), "{args:?}");
+                assert_eq!(
+                    args.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .find(|arg| arg.starts_with("-std=")),
+                    standard
+                );
+            }
+            let log = fs::read_to_string(ctx.build_dir.join("boba-recipe.log")).unwrap();
+            let lines: Vec<_> = log.lines().collect();
+            let cxx = format!("{:?}", ctx.toolchain.cxx.unwrap());
+            assert_eq!(lines.len(), 5, "{log}");
+            assert!(lines[2].starts_with(&cxx), "{log}");
+            assert!(lines[2].contains(r#""-shared", "-Wl,-soname,libmixed.so", "-Wl,--enable-new-dtags,-rpath,$ORIGIN""#), "{log}");
+            assert!(lines[4].starts_with(&cxx), "{log}");
+            assert!(
+                lines[4].contains(r#""-Wl,--enable-new-dtags,-rpath,$ORIGIN/../lib""#),
+                "{log}"
+            );
+            assert!(!lines[4].contains("-soname"), "{log}");
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn step_without_sandbox_requires_opt_in() {
         let temp = tempfile::tempdir().unwrap();
@@ -853,6 +959,102 @@ mod tests {
                 .get_program(),
             program.as_os_str()
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_recipe_sandbox_compiles_and_denies_host_access_without_fallback() {
+        use std::net::{TcpListener, TcpStream};
+
+        let temp = tempfile::Builder::new()
+            .prefix("boba sandbox \"quoted\"\\")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mut ctx = crate::cmake::tests::context(temp.path());
+        ctx.env = boba_toolchain::ProbeEnv::from_process();
+        ctx.env
+            .vars
+            .insert("BOBA_TEST_AMBIENT".into(), "not-declared".into());
+        ctx.dependency_prefixes = vec![temp.path().join("dependency")];
+        ctx.toolchain.cc = "/usr/bin/cc".into();
+        ctx.toolchain.cxx = None;
+        for dir in [
+            &ctx.source_dir,
+            &ctx.build_dir,
+            &ctx.install_dir,
+            &ctx.dependency_prefixes[0],
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            ctx.source_dir.join("main.c"),
+            "#include <stdio.h>\nint main(void) { puts(\"sandboxed\"); }",
+        )
+        .unwrap();
+        let private = temp.path().join("host-data");
+        fs::write(&private, "outside").unwrap();
+        let step = |program: &str, args: &[&str]| Step {
+            program: program.into(),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
+            env: [("DECLARED".into(), "allowed".into())].into(),
+            cfg: None,
+        };
+        run_step(
+            &ctx,
+            &step(
+                "/bin/sh",
+                &[
+                    "-ec",
+                    r#"
+            test "$DECLARED" = allowed
+            test -z "${BOBA_TEST_AMBIENT+x}"
+            if /bin/cat "$1" || /usr/bin/touch "$2" || /usr/bin/touch readonly; then exit 1; fi
+            /usr/bin/cc main.c -o "$BOBA_BUILD_DIR/hello"
+            "$BOBA_BUILD_DIR/hello" > "$BOBA_INSTALL_DIR/result"
+            /usr/bin/touch "$TMPDIR/temp-output"
+        "#,
+                    "recipe-step",
+                    private.to_str().unwrap(),
+                    ctx.dependency_prefixes[0]
+                        .join("readonly")
+                        .to_str()
+                        .unwrap(),
+                ],
+            ),
+        )
+        .unwrap();
+        assert!(!ctx.source_dir.join("readonly").exists());
+        assert!(!ctx.dependency_prefixes[0].join("readonly").exists());
+        assert!(ctx.build_dir.join("temp-output").is_file());
+        assert_eq!(
+            fs::read_to_string(ctx.install_dir.join("result")).unwrap(),
+            "sandboxed\n"
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let _client = TcpStream::connect(address).unwrap();
+        assert!(
+            run_step(
+                &ctx,
+                &step(
+                    "/usr/bin/nc",
+                    &["-vz", "-w", "1", "127.0.0.1", &address.port().to_string()],
+                ),
+            )
+            .is_err()
+        );
+        let log = fs::read_to_string(ctx.build_dir.join("boba-recipe.log")).unwrap();
+        assert!(
+            log.lines()
+                .any(|line| line.starts_with("nc:") && line.contains("Operation not permitted")),
+            "{log}"
+        );
+
+        let outside = temp.path().join("no-fallback");
+        ctx.allow_unsandboxed = true;
+        assert!(run_step(&ctx, &step("/usr/bin/touch", &[outside.to_str().unwrap()]),).is_err());
+        assert!(!outside.exists());
     }
 
     #[cfg(target_os = "linux")]
