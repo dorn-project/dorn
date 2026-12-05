@@ -120,7 +120,7 @@ enum Command {
         #[arg(long)]
         signing_key: Option<PathBuf>,
     },
-    /// Import a Conan or vcpkg project or package recipe without executing it.
+    /// Import a Conan or vcpkg project, recipe, or directory of recipes without executing them.
     Migrate {
         #[arg(value_enum)]
         ecosystem: MigrationEcosystem,

@@ -32,6 +32,7 @@ pub(crate) fn convert(
     import: &mut Import,
     path: &Path,
     fetch: bool,
+    batch: bool,
 ) -> Result<Vec<(String, Output)>, Error> {
     let port = match import.ecosystem {
         Ecosystem::Conan => conan_port(import, path)?,
@@ -39,6 +40,13 @@ pub(crate) fn convert(
     };
     let mut files = Vec::new();
     let mut entries = Vec::new();
+    let draft = |file: &str| {
+        if batch {
+            format!("drafts/{}/{file}", port.name)
+        } else {
+            file.to_owned()
+        }
+    };
     if port.backend.is_none() {
         import.warn("TODO: describe native library/executable sources, compile settings and install rules in recipe.toml");
         let release = port
@@ -59,12 +67,18 @@ pub(crate) fn convert(
                 Value::Table(table([("url", string(&release.url))])),
             ),
         ]);
-        files.push(("recipe.toml".into(), Output::Text(format!(
+        files.push((draft("recipe.toml"), Output::Text(format!(
             "# TODO: add the BLAKE3 checksum, [[library]]/[[executable]] and [[install]] rules; embed this recipe in the archive.\n{recipe}"
         ))));
     }
     for release in port.versions {
         let url = https(&release.url)?;
+        let ext = archive_extension(&url).ok_or_else(|| {
+            Error::Invalid(format!(
+                "{}: unsupported source archive format (expected .zip, .tar.gz, or .tgz)",
+                release.version
+            ))
+        })?;
         import.warn(format!(
             "Review {} source: {}",
             release.version,
@@ -111,12 +125,12 @@ pub(crate) fn convert(
                 .map_err(|error| Error::Invalid(format!("{url}: {error}")))?;
             let checksum =
                 checked_copy(response.into_body().into_reader(), &mut archive, &release)?;
-            let ext = if url.path().ends_with(".zip") {
-                "zip"
-            } else {
-                "tar.gz"
-            };
-            let relative = format!("archives/{}-{}.{ext}", release.version, checksum.hex());
+            let relative = format!(
+                "archives/{}/{}-{}.{ext}",
+                port.name,
+                release.version,
+                checksum.hex()
+            );
             files.push((format!("registry/{relative}"), Output::Archive(archive)));
             entry.insert("archive".into(), string(relative));
             entry.insert("checksum".into(), string(checksum));
@@ -133,22 +147,6 @@ pub(crate) fn convert(
     }
     let index = table([("version", Value::Array(entries))]).to_string();
     if fetch && port.backend.is_some() {
-        let registry = table([
-            ("index", Value::Integer(1)),
-            ("protocol", string("boba")),
-            (
-                "url",
-                string(format!(
-                    "https://migration.invalid/{}/{}/",
-                    import.ecosystem.name(),
-                    port.name
-                )),
-            ),
-        ]);
-        files.push((
-            "registry/config.toml".into(),
-            Output::Text(registry.to_string()),
-        ));
         files.push((
             format!("registry/index/{}.toml", port.name),
             Output::Text(index),
@@ -157,7 +155,7 @@ pub(crate) fn convert(
         if !fetch {
             import.warn("checksum-pending: run with --fetch in a new output directory to verify sources and derive BLAKE3");
         }
-        files.push(("index-draft.toml".into(), Output::Text(index)));
+        files.push((draft("index-draft.toml"), Output::Text(index)));
     }
     Ok(files)
 }
@@ -230,8 +228,15 @@ struct ConanData {
 
 #[derive(Deserialize)]
 struct ConanSource {
-    url: String,
+    url: ConanUrls,
     sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ConanUrls {
+    Single(String),
+    Mirrors(Vec<String>),
 }
 
 fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
@@ -263,9 +268,23 @@ fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
             import.warn(format!("{version}: Conan patches were not applied"));
         }
         if conan::attribute(&text, "version").is_none_or(|pin| pin == version.to_string()) {
+            let url = match source.url {
+                ConanUrls::Single(url) => url,
+                ConanUrls::Mirrors(urls) => {
+                    let mut urls = urls.into_iter();
+                    let first = urls.next().ok_or_else(|| {
+                        Error::Invalid(format!("{version}: empty Conan source URL list"))
+                    })?;
+                    for mirror in urls {
+                        let mirror = https(&mirror)?;
+                        import.warn(format!("{version}: unused Conan source mirror: {mirror}"));
+                    }
+                    first
+                }
+            };
             versions.push(Release {
                 version,
-                url: source.url,
+                url,
                 checksum: source.sha256,
                 sha512: false,
             });
@@ -344,17 +363,15 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                     get("URLS").map(substitute)
                 };
                 let checksum = get("SHA512").filter(|sum| hex(sum, 128));
-                if let Some(release) = url
-                    .filter(|url| {
-                        !url.contains('$') && (command == "vcpkg_from_github" || is_archive(url))
-                    })
-                    .zip(checksum)
-                    .map(|(url, checksum)| Release {
-                        version: version.clone(),
-                        url,
-                        checksum: checksum.into(),
-                        sha512: true,
-                    })
+                if let Some(release) =
+                    url.filter(|url| !url.contains('$'))
+                        .zip(checksum)
+                        .map(|(url, checksum)| Release {
+                            version: version.clone(),
+                            url,
+                            checksum: checksum.into(),
+                            sha512: true,
+                        })
                 {
                     let slot = if command == "vcpkg_from_github" {
                         &mut upstream
@@ -437,22 +454,66 @@ fn hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn is_archive(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|url| {
-        [".zip", ".tar.gz", ".tgz"]
-            .iter()
-            .any(|ext| url.path().ends_with(ext))
+fn archive_extension(url: &Url) -> Option<&'static str> {
+    ["zip", "tar.gz", "tgz"].into_iter().find(|ext| {
+        url.path()
+            .strip_suffix(ext)
+            .is_some_and(|stem| stem.ends_with('.'))
     })
 }
 
+fn bracket_length(text: &str) -> Option<usize> {
+    let after_open = text.strip_prefix('[')?;
+    let equals = after_open.bytes().take_while(|&byte| byte == b'=').count();
+    let body = after_open[equals..].strip_prefix('[')?;
+    let close = format!("]{}]", &after_open[..equals]);
+    Some(
+        body.find(&close)
+            .map_or(text.len(), |offset| equals + 2 + offset + close.len()),
+    )
+}
+
+fn without_cmake_comments(text: &str) -> String {
+    let mut output = String::new();
+    let mut chars = text.char_indices().peekable();
+    let mut quoted = false;
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '\\' => {
+                output.push(ch);
+                if let Some((_, next)) = chars.next() {
+                    output.push(next);
+                }
+            }
+            '"' => {
+                quoted = !quoted;
+                output.push(ch);
+            }
+            '#' if !quoted => {
+                if let Some(length) = bracket_length(&text[index + 1..]) {
+                    while chars.next_if(|&(i, _)| i < index + 1 + length).is_some() {}
+                } else {
+                    while chars.next_if(|&(_, ch)| ch != '\n').is_some() {}
+                }
+                output.push(' ');
+            }
+            '[' if !quoted => {
+                let end = index + bracket_length(&text[index..]).unwrap_or(1);
+                while chars.next_if(|&(i, _)| i < end).is_some() {}
+                output.push_str(&text[index..end]);
+            }
+            _ => output.push(ch),
+        }
+    }
+    output
+}
+
 fn commands(text: &str) -> Vec<(String, Vec<String>)> {
-    let text = text.replace("\r\n", "\n");
+    let text = without_cmake_comments(&text.replace("\r\n", "\n"));
     let mut commands = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
-        if ch == '#' {
-            while chars.next_if(|&(_, ch)| ch != '\n').is_some() {}
-        } else if ch.is_ascii_alphabetic() || ch == '_' {
+        if ch.is_ascii_alphabetic() || ch == '_' {
             while chars
                 .next_if(|&(_, ch)| ch.is_ascii_alphanumeric() || ch == '_')
                 .is_some()
@@ -470,7 +531,6 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
                         chars.next();
                     }
                     '"' => quoted = !quoted,
-                    '#' if !quoted => while chars.next_if(|&(_, ch)| ch != '\n').is_some() {},
                     '(' if !quoted => depth += 1,
                     ')' if !quoted => {
                         depth -= 1;
@@ -491,6 +551,81 @@ fn commands(text: &str) -> Vec<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conan_source_mirrors_use_first_url_and_report_alternatives() {
+        let dir = tempfile::tempdir().unwrap();
+        let recipe = dir.path().join("conanfile.py");
+        let out = dir.path().join("out");
+        fs::write(&recipe, "name = 'demo'\ncmake_layout(self)\n").unwrap();
+        let data = dir.path().join("conandata.yml");
+        let write_urls = |urls| {
+            fs::write(
+                &data,
+                format!(
+                    "sources:\n  1.0.0:\n    url: {urls}\n    sha256: '{}'\n",
+                    "0".repeat(64)
+                ),
+            )
+            .unwrap();
+        };
+        write_urls("[https://example.com/source.zip, https://mirror.example.com/source.zip]");
+        crate::run(Ecosystem::Conan, &recipe, &out, None, None, false).unwrap();
+        let draft = fs::read_to_string(out.join("index-draft.toml")).unwrap();
+        assert!(draft.contains("https://example.com/source.zip"));
+        assert!(!draft.contains("mirror.example.com"));
+        assert!(
+            fs::read_to_string(out.join("MIGRATION.md"))
+                .unwrap()
+                .contains("https://mirror.example.com/source.zip")
+        );
+        write_urls("[]");
+        let error = crate::run(Ecosystem::Conan, &recipe, &out, None, None, false).unwrap_err();
+        assert!(error.to_string().contains("empty Conan source URL list"));
+    }
+
+    #[test]
+    fn unsupported_conan_archive_is_rejected_before_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let recipe = dir.path().join("conanfile.py");
+        fs::write(&recipe, "name = 'demo'\ncmake_layout(self)\n").unwrap();
+        fs::write(
+            dir.path().join("conandata.yml"),
+            format!(
+                "sources:\n  1.0.0:\n    url: https://example.com/source.tar.xz\n    sha256: '{}'\n",
+                "0".repeat(64)
+            ),
+        )
+        .unwrap();
+        let error = crate::run(
+            Ecosystem::Conan,
+            &recipe,
+            &dir.path().join("out"),
+            None,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unsupported source archive format")
+        );
+        assert_eq!(
+            archive_extension(&https("https://example.com/z.tgz?token=x").unwrap()),
+            Some("tgz")
+        );
+    }
+
+    #[test]
+    fn cmake_comments_do_not_supply_commands_or_options() {
+        assert_eq!(
+            commands(
+                "#[=[\nfake(hidden)\n]=]\n# fake(line)\nreal(\"#literal\"\n#[[ junk ) ]] -Dlive=ON # hidden\n)"
+            ),
+            vec![("real".into(), vec!["#literal".into(), "-Dlive=ON".into()])]
+        );
+    }
 
     #[test]
     fn parses_portfile_commands_with_either_line_ending() {
