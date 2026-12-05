@@ -308,7 +308,12 @@ def host_info(commands, tools_dir, scratch):
             if result.returncode == 0 and result.stdout:
                 info[tool] = result.stdout.splitlines()[0]
     for tool in ("vcpkg", "spack", "cci"):
-        checkout = tools_dir / tool
+        if tool == "vcpkg":
+            if not commands.get(tool):
+                continue
+            checkout = Path(commands[tool][0]).resolve().parent
+        else:
+            checkout = tools_dir / tool
         if (checkout / ".git").exists() and shutil.which("git"):
             info[f"{tool}_checkout"] = subprocess.check_output(
                 ["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
