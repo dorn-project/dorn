@@ -23,10 +23,25 @@ PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
   bench/compare/run.py --suite resolve --repeat 5 \
   --tools-dir /path/to/tools --results bench/results/compare
 
+# 2b. Run the real-ecosystem solution-quality suite (5 repeats, vcpkg + ConanCenter 40-pkg graphs)
+PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
+  bench/compare/run.py --suite ecosystem --repeat 5 \
+  --tools-dir /path/to/tools --results bench/results/compare
+
 # 3. Run the comparative real-package build suite (3 repeats, all 4 tools)
 PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
   bench/compare/run.py --suite build --repeat 3 \
   --tools-dir /path/to/tools --results bench/results/compare
+
+# 3b. Run the scaled 20-package deep-graph build suite (all 4 tools)
+PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
+  bench/compare/run.py --suite build-large --repeat 1 \
+  --tools-dir /path/to/tools --results bench/results/compare
+
+# 3c. Run the Git-registry suite against a local checkout of dorn-project/registry (5 repeats)
+PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
+  bench/compare/run.py --suite git-registry --tools dorn --repeat 5 \
+  --registry-repo /path/to/registry --tools-dir /path/to/tools --results bench/results/compare
 
 # 4. Run Criterion microbenchmarks for CAS, cache, install, and staging hot paths
 cargo bench --locked --bench cas --bench graph --bench cache --bench install \
@@ -54,9 +69,24 @@ Host: Ubuntu Linux x86-64, 8-core Intel Xeon, 31 GiB RAM. Raw JSON: [`bench/resu
 | large / bounded | vcpkg | — | — | — | — | skipped: no upper bounds |
 | large / bounded | spack | 19.026 [18.601, 20.320] | 874.86 | 64 | 6 | ok |
 
+### Real-Ecosystem Solution Quality (40-package graphs, 5 repeats)
+
+Extracted via seeded BFS from pinned vcpkg (`ce613c41372b`, lower-only) and Conan Center Index (`81d301e3de9c`, bounded) metadata and solved with each tool's production CLI.
+
+| Workload | Tool | Wall (s) | Peak RSS (MiB) | Packages | Version distance | Status |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| vcpkg (40 pkgs, lower-only) | **dorn** | **0.007** [0.007, 0.007] | **10.13** | 40 | 0 | ok |
+| vcpkg (40 pkgs, lower-only) | conan | 0.435 [0.374, 0.524] | 45.05 | 40 | 0 | ok |
+| vcpkg (40 pkgs, lower-only) | vcpkg | 7.072 [6.955, 7.884] | 21.32 | 40 | 0 | ok |
+| vcpkg (40 pkgs, lower-only) | spack | 15.990 [15.686, 16.431] | 829.98 | 40 | 0 | ok |
+| conan_center_index (40 pkgs, bounded) | **dorn** | **0.012** [0.011, 0.027] | **11.25** | 40 | 5 | ok |
+| conan_center_index (40 pkgs, bounded) | conan | 0.455 [0.423, 0.520] | 45.05 | — | — | rejected satisfiable graph |
+| conan_center_index (40 pkgs, bounded) | vcpkg | — | — | — | — | skipped: no upper bounds |
+| conan_center_index (40 pkgs, bounded) | spack | 20.886 [19.314, 22.711] | 867.84 | 40 | 5 | ok |
+
 ### Real-Package Build, Cache Reuse, Install, and Storage (3 repeats)
 
-Workload: `zlib 1.3.1` + `fmt 11.1.4` + `lz4 1.10.0`, static release build, plus consumer C++ compilation and link.
+Workload: `zlib 1.3.1` + `fmt 11.0.2` + `lz4 1.10.0`, static release build, plus consumer C++ compilation and link.
 
 | Tool | Cold build (s) | Binary reuse (s) | Install/deploy (s) | Cold RSS (MiB) | Cache/store (MiB) | Prefix (MiB) | Consumer compile (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -64,6 +94,30 @@ Workload: `zlib 1.3.1` + `fmt 11.1.4` + `lz4 1.10.0`, static release build, plus
 | conan | 11.174 [10.903, 12.897] | 0.333 [0.314, 0.374] | 0.331 [0.331, 0.457] | 205.66 | 26.02 | 1.39 | 0.997 |
 | vcpkg | 13.508 [13.360, 14.042] | 1.790 [1.607, 1.868] | — | 205.82 | 34.87 | 4.72 | 0.832 |
 | spack | 27.174 [26.597, 28.206] | 1.921 [1.896, 1.989] | 1.239 [1.111, 1.256] | 760.98 | 62.49 | 1.95 | 0.813 |
+
+### Scaled 20-Package Deep-Graph Build, Cache Reuse, Install, and Storage
+
+Workload: 20 real C/C++ packages (`zlib`, `fmt`, `spdlog`, `lz4`, `zstd`, `expat`, `libpng`, `freetype`, `brotli`, `nlohmann-json`, `yaml-cpp`, `pugixml`, `pcre2`, `libuv`, `sqlite3`, `abseil`, `libjpeg-turbo`, `cjson`, `snappy`, `libogg`), including multi-level chains (`freetype -> libpng -> zlib`, `spdlog -> fmt`). Identical pinned versions in Dorn, Conan 2, and Spack; shallow vcpkg uses its `2025.04.09` baseline for the same 20 ports.
+
+| Tool | Builds | Cold build (s) | Binary reuse (s) | Install/deploy (s) | Cold RSS (MiB) | Cache/store (MiB) | Prefix (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **dorn** | **20** | **54.740** | **0.063** | **0.143** | **397.59** | 255.66 | 28.67 |
+| conan | 23 | 133.581 | 0.468 | 0.556 | 403.44 | 312.97 | 26.81 |
+| vcpkg | 23 | 141.037 | 2.770 | — | 427.51 | 76.97 | 133.79 |
+| spack | 30 | 309.346 | 4.348 | 8.827 | 922.60 | 345.02 | 68.04 |
+
+Per-package Dorn cold compile times (sequential sum `81.107 s`) are recorded in `bench/results/compare/2026-12-05-linux-x86_64.md`.
+
+### Native Git Registry Benchmarks (`dorn-project/registry`, 5 repeats)
+
+Measured against local bare mirrors of real signed `dorn-project/registry` commits (`85a6d22` sequence 1 with 651 packages -> `99757f1` sequence 2 with 834 packages), using release `dorn lock` / `dorn --offline lock`.
+
+| Workload | Wall (s) | Peak RSS (MiB) | Locked pkgs | Cache (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| `cold-clone-1pkg (834-pkg index)` | **0.165** [0.159, 0.194] | **10.25** | 3 | 1.39 |
+| `cold-clone-20pkg (834-pkg index)` | **0.239** [0.236, 0.254] | **10.88** | 29 | 1.39 |
+| `incremental-sync-20pkg (651->834 pkgs)` | **0.260** [0.241, 0.305] | **11.00** | 29 | 1.82 |
+| `offline-lock-20pkg (834-pkg index)` | **0.123** [0.122, 0.132] | **11.00** | 29 | 1.39 |
 
 ## Measured Hot-Path Optimizations
 
@@ -76,7 +130,5 @@ Workload: `zlib 1.3.1` + `fmt 11.1.4` + `lz4 1.10.0`, static release build, plus
    - `install/verify/50_files`: `1.09 ms` → `871.4 µs` (-14.2%)
 2. **Parallel recipe compilation and independent build-graph waves** (PR #37, `bench/compare/run.py --suite build`):
    - `dorn` cold build (`zlib` + `fmt` + `lz4`): `9.279 s` → `3.594–4.168 s` (~2.2–2.6× faster).
-
-## Planned: Native Git Registry Benchmarks
-
-Once the native Git registry client lands in `dorn-registry`, this suite will add large-scale Git-registry benchmarks covering cold clone, incremental sync, and offline lock latency and memory.
+3. **Dynamic wave-worker concurrency to prevent large-package starvation** (PR #66, `bench/compare/run.py --suite build-large`):
+   - `dorn` 20-package cold build: `78.399 s` → `54.740 s` (-30.2%).
