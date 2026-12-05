@@ -455,6 +455,38 @@ fn exact_does_not_replace_a_locked_release_with_an_unsupported_backend() {
 }
 
 #[test]
+fn hybrid_does_not_increase_build_count_with_an_empty_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (_, registry) = publisher(dir);
+    fs::create_dir(registry.join("index")).unwrap();
+    let target = boba_core::Target::host();
+    fs::write(dir.join("boba.toml"), format!("[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n[dependencies]\na = {{ version = '*', registry = 'local' }}\n[registries.local]\nurl = 'registry'\n")).unwrap();
+    let digest = boba_core::Digest::of(b"offline archive");
+    let release = |version| {
+        format!("[[version]]\nversion = '{version}'\nchecksum = '{digest}'\narchive = 'lib.tar'\n")
+    };
+    let index = registry.join("index/a.toml");
+    let first = release("1.0.0");
+    fs::write(&index, &first).unwrap();
+    fs::write(registry.join("index/b.toml"), release("1.0.0")).unwrap();
+    success(boba(dir, &["--offline", "lock"]));
+    let lock = dir.join("boba.lock");
+    let baseline = fs::read(&lock).unwrap();
+    fs::write(
+        &index,
+        first + &release("2.0.0") + "[[version.dependency]]\nname = 'b'\nreq = '*'\n",
+    )
+    .unwrap();
+    let output = success(boba(dir, &["--offline", "lock", "--solver", "hybrid"]));
+    assert!(
+        output.contains("pubgrub fallback") && output.contains("increased compile-miss cost"),
+        "{output}"
+    );
+    assert_eq!(fs::read(lock).unwrap(), baseline);
+}
+
+#[test]
 fn hybrid_locks_a_pinned_prerelease() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

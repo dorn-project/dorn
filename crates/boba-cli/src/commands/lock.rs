@@ -275,6 +275,11 @@ fn optimize(
     };
     for target in targets.values() {
         GreedyPlanner.validate_build_order(&lock, target)?;
+        if versions.is_empty() && source_count(&lock, target)? > source_count(fallback, target)? {
+            return Err(
+                format!("{mode} candidate increased compile-miss cost for {target}").into(),
+            );
+        }
     }
     if lock != *fallback {
         let prior: BTreeSet<_> = fallback
@@ -323,6 +328,15 @@ fn optimize(
         }
     }
     Ok((lock, mode, reason))
+}
+
+fn source_count(lock: &Lockfile, target: &Target) -> Result<usize, boba_lockfile::Error> {
+    Ok(lock
+        .graph_for(target)?
+        .packages
+        .into_iter()
+        .filter(|p| !lock.roots.iter().any(|root| root.source == p.source))
+        .count())
 }
 
 fn same_target_plan(
