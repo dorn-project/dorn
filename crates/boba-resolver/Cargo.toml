@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 boba-core.workspace = true
+boba-abi.workspace = true
 boba-registry.workspace = true
 boba-lockfile.workspace = true
 thiserror.workspace = true

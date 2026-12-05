@@ -4,7 +4,7 @@ mod exact;
 #[cfg(test)]
 mod tests;
 
-pub use exact::ExactSolver;
+pub use exact::{BuildVariant, ExactSolver, SelectedVariant};
 
 use std::{
     cell::RefCell,
@@ -374,7 +374,7 @@ impl Solver for PubGrubSolver {
 fn solve(
     req: &ResolveRequest,
     registries: &Registries,
-    exact: Option<&ExactSolver<'_>>,
+    mut exact: Option<(&ExactSolver<'_>, &mut Vec<SelectedVariant>)>,
 ) -> Result<Lockfile, Error> {
     if req
         .roots
@@ -440,8 +440,8 @@ fn solve(
                 .collect(),
         };
         let mut enabled = BTreeMap::<_, BTreeSet<_>>::new();
-        let selected: Selection = if let Some(exact) = exact {
-            exact.select(&provider)?
+        let selected: Selection = if let Some((solver, variants)) = exact.as_mut() {
+            solver.select(&provider, variants)?
         } else {
             let resolved = pubgrub::resolve(&provider, Node::Root, Version::new(0, 0, 0)).map_err(
                 |error| match error {

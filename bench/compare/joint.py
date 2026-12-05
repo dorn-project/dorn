@@ -4,6 +4,7 @@
 import argparse
 from datetime import date, datetime, timezone
 from itertools import product
+import json
 import platform
 from pathlib import Path
 import random
@@ -14,10 +15,21 @@ from run import ARCH, HERE, PINS, REPO, SYSTEM, TARGETS, Session, describe
 import universe
 
 
-def objective(model, costs, chosen):
+def variant_cost(variant):
+    profiles = variant["cached_abis"]
+    if "exact" in profiles:
+        return 0, 0
+    if variant["c_only"] and "alternate_cxx" in profiles:
+        return 0, 1
+    return variant["cost"], 0
+
+
+def objective(model, costs, chosen, variants):
     quality = check.validate(model, chosen)
-    return [sum(costs[name][v]["cost"] for name, v in chosen.items()
-                if not costs[name][v]["cached"]), quality["version_distance"]]
+    scores = [variant_cost(next(entry for entry in costs[name][v] if entry["name"] == variants[name]))
+              for name, v in chosen.items()]
+    return [sum(score[0] for score in scores), sum(score[1] for score in scores),
+            quality["version_distance"]]
 
 
 def brute_force(model, costs):
@@ -25,13 +37,31 @@ def brute_force(model, costs):
     names = list(model["packages"])
     best = None
     for versions in product(*(model["packages"][name] for name in names)):
+        chosen = dict(zip(names, versions))
+        variants = {name: min(costs[name][v], key=variant_cost)["name"]
+                    for name, v in chosen.items()}
         try:
-            score = objective(model, costs, dict(zip(names, versions)))
+            score = objective(model, costs, chosen, variants)
         except ValueError:
             continue
         if best is None or score < best:
             best = score
     return best
+
+
+def generate_costs(model, seed, size):
+    rng = random.Random(f"{seed}:joint-abi:{size}")
+    profiles = ("exact", "alternate_cxx", "incompatible_compiler")
+    costs = {}
+    for name, versions in model["packages"].items():
+        c_only = rng.randrange(2) == 0
+        costs[name] = {
+            version: [{"name": variant, "c_only": c_only, "cost": rng.randint(1, 100),
+                       "cached_abis": [abi for abi in profiles if rng.randrange(8) == 0]}
+                      for variant in ("default", "tuned")]
+            for version in versions
+        }
+    return costs
 
 
 def main():
@@ -50,16 +80,14 @@ def main():
     seed = PINS["baseline"]["seed"]
     entries = []
     lines = ["# Exact joint optimization", "", f"Linux-first benchmark: {platform.platform()}.",
-             f"{args.repeat} measured processes per row; median [min, max]. Objective is (miss cost, version distance).",
+             f"{args.repeat} measured processes per row; median [min, max]. Objective is (miss cost, ABI relaxations, version distance).",
              "", "| Workload | Solver | Solve + plan (ms) | Wall (s) | Peak RSS (MiB) | Objective |",
              "|---|---|---|---|---|---|"]
     for size in universe.SIZES:
         for bounded in (False, True):
             label = f"{size} / {'bounded' if bounded else 'lower-only'}"
             model = universe.generate(size, seed, bounded)
-            rng = random.Random(f"{seed}:joint:{size}")
-            costs = {name: {v: {"cached": rng.randrange(4) == 0, "cost": rng.randint(1, 100)}
-                            for v in versions} for name, versions in model["packages"].items()}
+            costs = generate_costs(model, seed, size)
             optimum = brute_force(model, costs) if size == "small" else None
             work = scratch / f"{size}-{int(bounded)}"
             universe.boba(work, model, f"{ARCH}-{TARGETS[SYSTEM]}")
@@ -68,18 +96,24 @@ def main():
             for solver in ("pubgrub", "exact"):
                 print(f"{label}: {solver}", flush=True)
                 session = Session(solver, [str(args.exe.resolve())], work / solver)
-                _, _, warm_lock = session.call([solver], cwd=work).partition("\n")
+                _, _, warm_plan = session.call([solver], cwd=work).partition("\n")
                 samples = []
                 for _ in range(args.repeat):
                     output, sample = session.call([solver], measured=True, cwd=work)
-                    nanos, _, lock = output.partition("\n")
-                    assert lock == warm_lock
+                    nanos, _, plan = output.partition("\n")
+                    assert plan == warm_plan
+                    variant_json, _, lock = plan.partition("\n")
                     packages = tomllib.loads(lock)["package"]
                     chosen = {p["name"]: p["version"] for p in packages if p["name"] != universe.ROOT}
                     if len(chosen) != len(packages) - 1:
                         raise ValueError("lock contains duplicate versions or omitted root")
+                    variants = json.loads(variant_json)
+                    if solver == "pubgrub":
+                        variants = {name: "default" for name in chosen}
+                    if set(variants) != set(chosen):
+                        raise ValueError("build variants do not match locked packages")
                     samples.append(sample | {"solve_nanoseconds": int(nanos),
-                                             "objective": objective(model, costs, chosen)})
+                                             "objective": objective(model, costs, chosen, variants)})
                 score = samples[0]["objective"]
                 assert all(s["objective"] == score for s in samples)
                 if optimum is not None and solver == "exact":
@@ -94,7 +128,7 @@ def main():
                 print(row, flush=True)
                 entries.append({"workload": label, "solver": solver, "brute_force_optimum": optimum,
                                 "samples": samples})
-    stem = args.results / f"{date.today()}-{SYSTEM}-{ARCH}-joint"
+    stem = args.results / f"{date.today()}-{SYSTEM}-{ARCH}-joint-abi"
     universe.save(stem.with_suffix(".json"), {"platform": platform.platform(), "seed": seed,
                   "repeat": args.repeat, "entries": entries})
     universe.dump(stem.with_suffix(".md"), "\n".join(lines) + "\n")

@@ -235,11 +235,19 @@ eligible versions for a fresh lock.
 The exact solver experiment is a separate `Solver` path, exercised by
 `bench/compare/joint.py` rather than by the production CLI. For each target,
 it uses binary version variables, at-most-one constraints and implications
-for active required dependencies. Per-version estimates are fixed for that
-target: a modeled cache hit costs zero, otherwise the estimated compile cost
-applies. The objective minimizes their total and then ordinal version distance.
-This experiment does not model feature selection, ABI compatibility, build
-variants, or dependency-key-sensitive cache hits.
+for active required dependencies. Each version has a set of build-option
+variants with source compile costs and cached producer ABI profiles. Cache
+entries are scoped to package identity (including version) and exact build
+options. Given a target's consumer ABI, the solver prefers an exact ABI hit
+and uses `boba-abi::AbiProfile::compatible_for_language` for relaxed hits,
+including the planner's C-only convention. The objective is lexicographic:
+total compile cost of misses, count of relaxed ABI hits, then ordinal version
+distance. Because variant choices do not affect dependencies or other costs in
+this model, the solver can eliminate worse variants of each version before
+optimization; equal-scoring variants use sorted option maps as a tie-break.
+`solve_with_variants` returns target-specific options alongside the unchanged
+version lock. Feature selection, cross-package variant constraints, and
+dependency-key-sensitive cache hits remain outside this experiment.
 
 ### ADR-16 — Accepted: declarative-first recipes
 

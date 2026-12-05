@@ -48,8 +48,23 @@ def optimum(universe, costs):
             for dependency, bounds in dependencies.items():
                 model.add_bool_or(allowed(dependency, bounds)).only_enforce_if(choices[name][version])
 
-    miss_cost = sum(costs[name][v]["cost"] * var for name, versions in choices.items()
-                    for v, var in versions.items() if not costs[name][v]["cached"])
+    misses = []
+    relaxed = []
+    for name, versions in choices.items():
+        for version, selected in versions.items():
+            variants = []
+            for entry in costs[name][version]:
+                variant = model.new_bool_var(f"{name}@{version}:{entry['name']}")
+                variants.append(variant)
+                profiles = entry["cached_abis"]
+                # Fixture oracle: alternate_cxx differs only in C++ standard;
+                # incompatible_compiler is never reusable.
+                if "exact" not in profiles:
+                    if entry["c_only"] and "alternate_cxx" in profiles:
+                        relaxed.append(variant)
+                    else:
+                        misses.append(entry["cost"] * variant)
+            model.add(sum(variants) == selected)
     distance = sum(rank * versions[v] for versions in choices.values()
                    for rank, v in enumerate(sorted(versions, key=version_key, reverse=True)))
     solver = cp_model.CpSolver()
@@ -62,9 +77,11 @@ def optimum(universe, costs):
             raise ValueError(f"CP-SAT did not prove optimality: {solver.status_name(status)}")
         return solver.value(expression)
 
-    minimum_cost = minimize(miss_cost)
-    model.add(miss_cost == minimum_cost)
-    return minimum_cost, minimize(distance)
+    minimum_cost = minimize(sum(misses))
+    model.add(sum(misses) == minimum_cost)
+    minimum_relaxations = minimize(sum(relaxed))
+    model.add(sum(relaxed) == minimum_relaxations)
+    return minimum_cost, minimum_relaxations, minimize(distance)
 
 
 def load(path):

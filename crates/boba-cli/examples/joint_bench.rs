@@ -4,20 +4,74 @@ use boba_abi::{AbiProfile, CRuntime, CompilerFamily, CompilerId, CxxStdlib};
 use boba_cache::{ArtifactManifest, BinaryCache, BuildKey, BuildKeyInput};
 use boba_core::{PackageId, SourceId, Version};
 use boba_manifest::Manifest;
-use boba_planner::{CostModel, JointPlanner, PlanRequest, PlannedUnit};
+use boba_planner::{BuildConfig, CostModel, JointPlanner, PlanRequest, PlannedUnit};
 use boba_registry::LocalRegistry;
 use boba_resolver::{
-    ExactSolver, PubGrubSolver, Registries, ResolveRequest, ResolveRoot, Solver, VersionPolicy,
+    BuildVariant, ExactSolver, PubGrubSolver, Registries, ResolveRequest, ResolveRoot, Solver,
+    VersionPolicy,
 };
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct Entry {
-    cached: bool,
+    name: String,
+    c_only: bool,
     cost: u32,
+    cached_abis: Vec<Profile>,
 }
 
-struct Model(BTreeMap<String, BTreeMap<Version, Entry>>);
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Profile {
+    Exact,
+    AlternateCxx,
+    IncompatibleCompiler,
+}
+
+impl Entry {
+    fn options(&self) -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("variant".into(), self.name.clone()),
+            (
+                "boba.language".into(),
+                if self.c_only { "c" } else { "c++" }.into(),
+            ),
+        ])
+    }
+
+    fn variant(&self, abi: &AbiProfile) -> BuildVariant {
+        BuildVariant {
+            options: self.options(),
+            compile_cost: self.cost,
+            cached_abis: self
+                .cached_abis
+                .iter()
+                .map(|profile| {
+                    let mut provided = abi.clone();
+                    match profile {
+                        Profile::Exact => {}
+                        Profile::AlternateCxx => provided.cxx_standard = Some("17".into()),
+                        Profile::IncompatibleCompiler => {
+                            provided.compiler.version = Version::new(12, 0, 0)
+                        }
+                    }
+                    provided
+                })
+                .collect(),
+        }
+    }
+}
+
+struct Model(BTreeMap<String, BTreeMap<Version, Vec<Entry>>>);
+
+impl Model {
+    fn entries(&self, package: &PackageId) -> &[Entry] {
+        self.0
+            .get(&package.name.to_string())
+            .and_then(|versions| versions.get(&package.version))
+            .map_or(&[], Vec::as_slice)
+    }
+}
 
 impl BinaryCache for Model {
     fn lookup(&self, _: &BuildKey) -> Result<Option<ArtifactManifest>, boba_cache::Error> {
@@ -31,14 +85,22 @@ impl BinaryCache for Model {
     fn compatible_key(
         &self,
         input: &BuildKeyInput,
-        _: &AbiProfile,
+        abi: &AbiProfile,
         _: bool,
     ) -> Result<Option<BuildKey>, boba_cache::Error> {
-        Ok(
-            self.0[&input.package.name.to_string()][&input.package.version]
-                .cached
-                .then(|| BuildKey::compute(input)),
-        )
+        let Some(entry) = self
+            .entries(&input.package)
+            .iter()
+            .find(|entry| input.options.get("option.variant") == Some(&entry.name))
+        else {
+            return Ok(None);
+        };
+        let variant = entry.variant(abi);
+        Ok(variant.cached_abi(abi).map(|producer| {
+            let mut cached = input.clone();
+            cached.abi_fingerprint = producer.fingerprint();
+            BuildKey::compute(&cached)
+        }))
     }
 }
 
@@ -75,72 +137,110 @@ fn main() -> Result<(), Box<dyn Error>> {
         policy: VersionPolicy::Newest,
     };
     let model = Model(serde_json::from_slice(&fs::read("costs.json")?)?);
+    let abi = AbiProfile {
+        target: target.clone(),
+        compiler: CompilerId {
+            family: CompilerFamily::Gcc,
+            version: Version::new(11, 4, 0),
+        },
+        cxx_stdlib: CxxStdlib::Libstdcxx,
+        c_runtime: CRuntime::Glibc {
+            min: Version::new(2, 35, 0),
+        },
+        cxx_standard: Some("20".into()),
+        build_profile: "release".into(),
+        flags: BTreeMap::new(),
+    };
     let started = Instant::now();
-    let lock = match mode.as_str() {
+    let (lock, variants) = match mode.as_str() {
         "pubgrub" => {
             let newest = PubGrubSolver.solve(&request, &registries)?;
-            let preferences = model
-                .0
-                .iter()
-                .map(|(name, entries)| {
-                    let key = PackageId {
-                        name: name.parse()?,
-                        source: source.clone(),
-                        version: Version::new(0, 0, 0),
-                    }
-                    .key();
-                    let versions = entries
+            let mut preferences = BTreeMap::new();
+            let mut configs = BTreeMap::new();
+            for (name, entries) in &model.0 {
+                let key = PackageId {
+                    name: name.parse()?,
+                    source: source.clone(),
+                    version: Version::new(0, 0, 0),
+                }
+                .key();
+                preferences.insert(
+                    key.clone(),
+                    entries
                         .iter()
-                        .filter(|(_, e)| e.cached)
+                        .filter(|(_, variants)| {
+                            variants.iter().any(|entry| !entry.cached_abis.is_empty())
+                        })
                         .map(|(v, _)| v.clone())
-                        .collect();
-                    Ok::<_, boba_core::Error>((key, versions))
-                })
-                .collect::<Result<_, _>>()?;
+                        .collect(),
+                );
+                let default = entries
+                    .values()
+                    .next()
+                    .and_then(|v| v.first())
+                    .ok_or("no default variant")?;
+                configs.insert(
+                    key,
+                    vec![BuildConfig {
+                        profile: "release".into(),
+                        options: default.options(),
+                    }],
+                );
+            }
             request.policy = VersionPolicy::PreferVersions(preferences);
             let cached = PubGrubSolver.solve(&request, &registries)?;
-            if newest == cached {
+            let lock = if newest == cached {
                 newest
             } else {
-                let abi = AbiProfile {
-                    target: target.clone(),
-                    compiler: CompilerId {
-                        family: CompilerFamily::Gcc,
-                        version: Version::new(11, 4, 0),
-                    },
-                    cxx_stdlib: CxxStdlib::Libstdcxx,
-                    c_runtime: CRuntime::Glibc {
-                        min: Version::new(2, 35, 0),
-                    },
-                    cxx_standard: None,
-                    build_profile: "release".into(),
-                    flags: BTreeMap::new(),
-                };
                 JointPlanner
                     .choose(
                         [&newest, &cached].map(|lock| PlanRequest {
                             lock,
                             target: target.clone(),
                             abi: abi.clone(),
-                            configs: BTreeMap::new(),
+                            configs: configs.clone(),
                         }),
                         &model,
                         &UnitCost,
                     )?
                     .ok_or("no candidate")?
                     .clone()
+            };
+            (lock, BTreeMap::new())
+        }
+        "exact" => {
+            let (lock, variants) = ExactSolver {
+                abis: std::slice::from_ref(&abi),
+                variants: &|_, id| {
+                    model
+                        .entries(id)
+                        .iter()
+                        .map(|entry| entry.variant(&abi))
+                        .collect()
+                },
             }
+            .solve_with_variants(&request, &registries)?;
+            (
+                lock,
+                variants
+                    .into_iter()
+                    .map(|choice| {
+                        Ok((
+                            choice.package.name.to_string(),
+                            choice
+                                .options
+                                .get("variant")
+                                .ok_or("missing variant name")?
+                                .clone(),
+                        ))
+                    })
+                    .collect::<Result<_, Box<dyn Error>>>()?,
+            )
         }
-        "exact" => ExactSolver {
-            miss_cost: &|_, id| {
-                let entry = &model.0[&id.name.to_string()][&id.version];
-                if entry.cached { 0 } else { entry.cost }
-            },
-        }
-        .solve(&request, &registries)?,
         _ => return Err("expected pubgrub or exact".into()),
     };
     println!("{}", started.elapsed().as_nanos());
+    println!("{}", serde_json::to_string(&variants)?);
     print!("{}", lock.to_string()?);
     Ok(())
 }

@@ -1,12 +1,42 @@
+use boba_abi::AbiProfile;
 use microlp::{ComparisonOp, OptimizationDirection, Problem, Variable};
 
 use super::*;
 
 /// Experimental target-local optimizer for feature-free dependency graphs.
-/// The callback supplies the cost of a cache miss, or zero for a known hit.
-/// It must not depend on the other selected versions.
+/// Variant estimates are independent of the other selected versions.
 pub struct ExactSolver<'a> {
-    pub miss_cost: &'a dyn Fn(&Target, &PackageId) -> u32,
+    pub abis: &'a [AbiProfile],
+    pub variants: &'a dyn Fn(&Target, &PackageId) -> Vec<BuildVariant>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BuildVariant {
+    pub options: BTreeMap<String, String>,
+    pub compile_cost: u32,
+    /// Producer profiles available for this package ID and these exact options.
+    pub cached_abis: Vec<AbiProfile>,
+}
+
+impl BuildVariant {
+    pub fn cached_abi(&self, consumer: &AbiProfile) -> Option<&AbiProfile> {
+        let c_only = self.options.get("boba.language").is_some_and(|v| v == "c");
+        self.cached_abis
+            .iter()
+            .find(|abi| *abi == consumer)
+            .or_else(|| {
+                self.cached_abis
+                    .iter()
+                    .find(|abi| consumer.compatible_for_language(abi, c_only))
+            })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SelectedVariant {
+    pub target: Target,
+    pub package: PackageId,
+    pub options: BTreeMap<String, String>,
 }
 
 impl Solver for ExactSolver<'_> {
@@ -15,12 +45,27 @@ impl Solver for ExactSolver<'_> {
     }
 
     fn solve(&self, req: &ResolveRequest, registries: &Registries) -> Result<Lockfile, Error> {
-        solve(req, registries, Some(self))
+        Ok(self.solve_with_variants(req, registries)?.0)
     }
 }
 
 impl ExactSolver<'_> {
-    pub(super) fn select(&self, provider: &Provider<'_>) -> Result<Selection, Error> {
+    /// Return the chosen options alongside the version lock, without changing its format.
+    pub fn solve_with_variants(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+    ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
+        let mut variants = Vec::new();
+        let lock = solve(req, registries, Some((self, &mut variants)))?;
+        Ok((lock, variants))
+    }
+
+    pub(super) fn select(
+        &self,
+        provider: &Provider<'_>,
+        selected_variants: &mut Vec<SelectedVariant>,
+    ) -> Result<Selection, Error> {
         let target = provider.target;
         let mandatory = |dep: &&DependencySpec| !dep.optional;
         let roots: Vec<_> = provider
@@ -60,19 +105,44 @@ impl ExactSolver<'_> {
             return Ok(Selection::new());
         }
 
-        let weight = 1 + graph
+        let mut abis = self.abis.iter().filter(|abi| &abi.target == target);
+        let abi = abis
+            .next()
+            .ok_or(Error::Request("exact solver requires an ABI per target"))?;
+        if abis.next().is_some() {
+            return Err(Error::Request("exact solver requires one ABI per target"));
+        }
+        let distance_weight = 1 + graph
             .values()
             .map(|v| v.len().saturating_sub(1) as u64)
             .sum::<u64>();
+        let compile_weight = distance_weight.saturating_mul(1 + graph.len() as u64);
         let mut problem = Problem::new(OptimizationDirection::Minimize);
         let mut variables = BTreeMap::<_, BTreeMap<_, Variable>>::new();
+        let mut options = BTreeMap::new();
         let mut bound = 0u64;
         for (key, versions) in &graph {
             let mut choices = BTreeMap::new();
             let mut max = 0;
             for (rank, (version, summary)) in versions.iter().rev().enumerate() {
-                let cost = u64::from((self.miss_cost)(target, &summary.id))
-                    .saturating_mul(weight)
+                // Only versions affect the graph, so a worse variant cannot improve the solution.
+                let (miss, relaxed, config) = (self.variants)(target, &summary.id)
+                    .into_iter()
+                    .map(|variant| {
+                        let (miss, relaxed) = match variant.cached_abi(abi) {
+                            Some(hit) => (0, u64::from(hit != abi)),
+                            None => (u64::from(variant.compile_cost), 0),
+                        };
+                        (miss, relaxed, variant.options)
+                    })
+                    .min()
+                    .ok_or(Error::Request(
+                        "exact solver requires at least one build variant per version",
+                    ))?;
+                options.insert(&summary.id, config);
+                let cost = miss
+                    .saturating_mul(compile_weight)
+                    .saturating_add(relaxed.saturating_mul(distance_weight))
                     .saturating_add(rank as u64);
                 max = max.max(cost);
                 choices.insert(version.clone(), problem.add_binary_var(cost as f64));
@@ -145,8 +215,16 @@ impl ExactSolver<'_> {
                 .filter(|version| dep.req.matches(version))
                 .ok_or(Error::Request("exact solver omitted an active dependency"))?;
             if selected.insert(key.clone(), version.clone()).is_none() {
-                pending
-                    .extend(active(&graph[&key][version].dependencies, target).filter(mandatory));
+                let summary = &graph[&key][version];
+                let options = options
+                    .remove(&summary.id)
+                    .ok_or(Error::Request("exact solver omitted build options"))?;
+                selected_variants.push(SelectedVariant {
+                    target: target.clone(),
+                    package: summary.id.clone(),
+                    options,
+                });
+                pending.extend(active(&summary.dependencies, target).filter(mandatory));
             }
         }
         Ok(selected)

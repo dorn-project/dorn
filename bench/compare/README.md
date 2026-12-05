@@ -94,14 +94,17 @@ python3 bench/compare/joint.py --repeat 5
 ```
 
 This reuses all six seeded graphs and the independent solution checker. A
-separate deterministic stream per size assigns a 25% hit probability and
-integer compile costs in [1, 100] to every version. Bounded and lower-only
-graphs of the same size use the same cost and cache assignments. The
-benchmark's cache treats a hit as independent of dependency versions and ABI
-for both paths; it is not a measurement against a real artifact store.
+deterministic stream per size assigns C or C++ to each package, compile costs
+in [1, 100] to two options per version (default and tuned), and each of three
+cached producer profiles independently with probability 1/8. These profiles
+are exact, an alternate C++ standard, and an incompatible compiler version.
+Bounded and lower-only graphs of the same size share the same assignments.
+Both paths use the real ABI rules but omit dependency keys from synthetic cache
+membership; this is not a measurement against a real artifact store.
 The baseline uses the two `--prefer-cached` candidate policies and the real
-`JointPlanner` with its usual unit compile cost. Both resulting locks are
-scored against the synthetic estimates, not the planner's unit model.
+`JointPlanner` with its usual unit compile cost and default options. Both
+paths are scored against the synthetic estimates. New runs write
+`*-joint-abi.{json,md}`, leaving the earlier version-only measurements intact.
 
 Wall time is for a fresh process, including manifest/index reads,
 solve/planning and lock serialization but excluding generation and validation.
@@ -124,6 +127,8 @@ python3 -m venv /path/outside/repo/exact-verify-venv
 ```
 
 The verifier reads only `universe.json` and `costs.json` for each workload. It
-requires CP-SAT to prove minimum miss cost, fixes that cost, then requires a
-proof of minimum version distance. The report supplies the ExactSolver scores
-for comparison, not inputs to the optimization.
+requires CP-SAT to prove minimum miss cost, then minimum ABI relaxations, then
+minimum version distance, fixing each proven value before optimizing the next
+objective. It uses the expected compatibility of the three synthetic profiles
+and explicit version/variant variables; it does not import Boba code or use the
+ExactSolver scores as optimization inputs.

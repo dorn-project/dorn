@@ -73,6 +73,32 @@ fn graph_version(lock: &Lockfile, target: &Target, name: &str) -> Option<Version
         .map(|pkg| pkg.version.clone())
 }
 
+fn exact_abi(target: &Target) -> boba_abi::AbiProfile {
+    use boba_abi::{AbiProfile, CRuntime, CompilerFamily, CompilerId, CxxStdlib};
+    AbiProfile {
+        target: target.clone(),
+        compiler: CompilerId {
+            family: CompilerFamily::Gcc,
+            version: version("11.4.0"),
+        },
+        cxx_stdlib: CxxStdlib::Libstdcxx,
+        c_runtime: CRuntime::Glibc {
+            min: version("2.35.0"),
+        },
+        cxx_standard: Some("20".into()),
+        build_profile: "release".into(),
+        flags: BTreeMap::new(),
+    }
+}
+
+fn from_source(compile_cost: u32) -> BuildVariant {
+    BuildVariant {
+        options: BTreeMap::new(),
+        compile_cost,
+        cached_abis: Vec::new(),
+    }
+}
+
 #[test]
 fn exact_minimizes_miss_cost_before_version_distance() {
     let source = SourceId::default_registry();
@@ -90,8 +116,10 @@ fn exact_minimizes_miss_cost_before_version_distance() {
     let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
     let req = request(vec![dep("top", "*")]);
     let target = &req.roots[0].targets[0];
+    let abis: Vec<_> = req.roots[0].targets.iter().map(exact_abi).collect();
     let solver = ExactSolver {
-        miss_cost: &|_, id| u32::from(id.name.to_string() == "leaf"),
+        abis: &abis,
+        variants: &|_, id| vec![from_source(u32::from(id.name.to_string() == "leaf"))],
     };
     let lock = solver.solve(&req, &registries).unwrap();
     assert_eq!(graph_version(&lock, target, "top"), Some(version("2.0.0")));
@@ -107,13 +135,67 @@ fn exact_minimizes_miss_cost_before_version_distance() {
 }
 
 #[test]
+fn exact_optimizes_variants_and_abi_relaxations_before_version_distance() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("exact");
+    for v in ["1.0.0", "2.0.0", "3.0.0"] {
+        add(&mut registry, &source, "top", v, vec![]);
+    }
+    let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let mut req = request(vec![dep("top", "*")]);
+    req.roots[0].targets.truncate(1);
+    let target = &req.roots[0].targets[0];
+    let abi = exact_abi(target);
+    let mut relaxed = abi.clone();
+    relaxed.cxx_standard = Some("17".into());
+    let mut incompatible = relaxed.clone();
+    incompatible.compiler.version = version("12.0.0");
+    let cached = |producer, language: &str| BuildVariant {
+        options: BTreeMap::from([
+            ("variant".into(), "tuned".into()),
+            ("boba.language".into(), language.into()),
+        ]),
+        compile_cost: 9,
+        cached_abis: vec![producer],
+    };
+    assert!(cached(relaxed.clone(), "c++").cached_abi(&abi).is_none());
+    assert!(cached(incompatible.clone(), "c").cached_abi(&abi).is_none());
+    let variants = |_: &Target, id: &PackageId| {
+        let producer = match id.version.major {
+            1 => abi.clone(),
+            2 => relaxed.clone(),
+            _ => incompatible.clone(),
+        };
+        vec![from_source(1), cached(producer, "c")]
+    };
+    let solver = ExactSolver {
+        abis: std::slice::from_ref(&abi),
+        variants: &variants,
+    };
+    let (lock, selected) = solver.solve_with_variants(&req, &registries).unwrap();
+    assert_eq!(graph_version(&lock, target, "top"), Some(version("1.0.0")));
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].target, *target);
+    assert_eq!(selected[0].options["variant"], "tuned");
+
+    let mut bounded = req.clone();
+    bounded.roots[0].dependencies = vec![dep("top", ">=2")];
+    let (lock, selected) = solver.solve_with_variants(&bounded, &registries).unwrap();
+    assert_eq!(graph_version(&lock, target, "top"), Some(version("2.0.0")));
+    assert_eq!(selected[0].options["variant"], "tuned");
+}
+
+#[test]
 fn exact_handles_empty_conflicting_and_unsupported_requests() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("exact");
     add(&mut registry, &source, "top", "1.0.0", vec![]);
     let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let req = request(vec![dep("top", "*")]);
+    let abis: Vec<_> = req.roots[0].targets.iter().map(exact_abi).collect();
     let solver = ExactSolver {
-        miss_cost: &|_, _| 0,
+        abis: &abis,
+        variants: &|_, _| vec![from_source(0)],
     };
     assert_eq!(
         solver
@@ -132,6 +214,24 @@ fn exact_handles_empty_conflicting_and_unsupported_requests() {
     assert!(matches!(
         solver.solve(&request(vec![dependency]), &registries),
         Err(Error::Unimplemented(_))
+    ));
+    assert!(matches!(
+        ExactSolver {
+            abis: &[],
+            ..solver
+        }
+        .solve(&req, &registries),
+        Err(Error::Request("exact solver requires an ABI per target"))
+    ));
+    assert!(matches!(
+        ExactSolver {
+            variants: &|_, _| vec![],
+            ..solver
+        }
+        .solve(&req, &registries),
+        Err(Error::Request(
+            "exact solver requires at least one build variant per version"
+        ))
     ));
 }
 
