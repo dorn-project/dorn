@@ -149,6 +149,9 @@ fn strip_chain(
 /// content. `git apply` rejects paths outside the tree, through symlinks, and any hunk
 /// that does not match exactly.
 pub fn apply_patches(dir: &Path, patches: &[Vec<u8>]) -> Result<(), Error> {
+    // A fresh private directory, so archive content can never name these paths.
+    let private = tempfile::tempdir()?;
+    let missing = private.path().join("missing");
     for (index, patch) in patches.iter().enumerate() {
         let mut child = Command::new("git")
             // Without --unidiff-zero, context-free hunks anchor to the file start or end.
@@ -156,9 +159,9 @@ pub fn apply_patches(dir: &Path, patches: &[Vec<u8>]) -> Result<(), Error> {
             .current_dir(dir)
             // A missing GIT_DIR runs `git apply` outside any repository, so a `.git` shipped
             // in the archive never supplies config (e.g. `core.fsmonitor` commands).
-            .env("GIT_DIR", dir.with_extension("no-repository"))
+            .env("GIT_DIR", &missing)
             // User config such as `apply.ignoreWhitespace` must not loosen matching.
-            .env("GIT_CONFIG_GLOBAL", dir.with_extension("no-config"))
+            .env("GIT_CONFIG_GLOBAL", &missing)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("GIT_WORK_TREE")
             .stdin(Stdio::piped())
