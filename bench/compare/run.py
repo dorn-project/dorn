@@ -154,7 +154,7 @@ def command_for(tool, tools_dir):
         command = [installed]
     if tool == "spack" and len(command) == 2 and not Path(command[1]).is_file():
         return None
-    return command
+    return [os.path.abspath(command[0]), *command[1:]]
 
 
 def normalize(tool, text, model, work):
