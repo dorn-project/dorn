@@ -369,6 +369,7 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
                 Some(items) if items.trim().is_empty() => Some(Vec::new()),
                 items => items
                     .unwrap_or(&value)
+                    .trim_end()
                     .trim_end_matches(',')
                     .split(',')
                     .map(|item| literal(item.trim()))
@@ -439,6 +440,12 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requires_allows_a_spaced_trailing_comma() {
+        assert_eq!(parse("requires = ('fmt/1.0', )").0.len(), 1);
+        assert_eq!(parse("requires = ['zlib/1.0', ]").0.len(), 1);
+    }
 
     #[test]
     fn txt_keeps_revision_pinned_version_and_reports_revision() {
