@@ -52,6 +52,7 @@ pub struct ModelFeatures {
 
 struct CandidateGraph<'a> {
     roots: Vec<&'a DependencySpec>,
+    required: BTreeSet<PackageKey>,
     graph: BTreeMap<PackageKey, Versions>,
     visited: BTreeSet<PackageId>,
     unsupported: BTreeSet<PackageId>,
@@ -75,7 +76,17 @@ impl ExactSolver<'_> {
         req: &ResolveRequest,
         registries: &Registries,
     ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
-        self.solve_mode(req, registries, false)
+        self.solve_mode(req, registries, false, &BTreeSet::new())
+    }
+
+    /// Require packages to be selected without adding a SemVer constraint.
+    pub fn solve_requiring(
+        &self,
+        req: &ResolveRequest,
+        registries: &Registries,
+        required: &BTreeSet<PackageKey>,
+    ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
+        self.solve_mode(req, registries, false, required)
     }
 
     /// Solve independent target-local components separately, with the same additive objective.
@@ -84,7 +95,7 @@ impl ExactSolver<'_> {
         req: &ResolveRequest,
         registries: &Registries,
     ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
-        self.solve_mode(req, registries, true)
+        self.solve_mode(req, registries, true, &BTreeSet::new())
     }
 
     fn solve_mode(
@@ -92,10 +103,12 @@ impl ExactSolver<'_> {
         req: &ResolveRequest,
         registries: &Registries,
         decompose: bool,
+        required: &BTreeSet<PackageKey>,
     ) -> Result<(Lockfile, Vec<SelectedVariant>), Error> {
         let mut variants = Vec::new();
         let lock = solve(req, registries, |provider| {
-            let model = CandidateGraph::load(provider.target, &provider.roots, provider.catalog)?;
+            let model =
+                CandidateGraph::load(provider.target, &provider.roots, provider.catalog, required)?;
             if !decompose || !model.unsupported.is_empty() || !model.missing_registries.is_empty() {
                 return self.select(provider.target, model, &mut variants).map(Some);
             }
@@ -137,7 +150,7 @@ impl ExactSolver<'_> {
                 .iter()
                 .filter(|root| root.targets.contains(target))
                 .collect();
-            let model = CandidateGraph::load(target, &roots, &catalog)?;
+            let model = CandidateGraph::load(target, &roots, &catalog, &BTreeSet::new())?;
             result.variables += model.visited.len();
             result.edges += model.roots.len();
             for summary in model.graph.values().flat_map(BTreeMap::values) {
@@ -178,12 +191,13 @@ impl ExactSolver<'_> {
     ) -> Result<Selection, Error> {
         let CandidateGraph {
             roots,
+            required,
             graph,
             mut visited,
             unsupported,
             missing_registries,
         } = model;
-        if roots.is_empty() {
+        if required.is_empty() {
             return Ok(Selection::new());
         }
         let mandatory = |dep: &&DependencySpec| !dep.optional;
@@ -198,7 +212,7 @@ impl ExactSolver<'_> {
             .sum::<u64>();
         let compile_weight = distance_weight.saturating_mul(1 + graph.len() as u64);
         if unsupported.is_empty() && missing_registries.is_empty() {
-            reduce_required_domains(target, &roots, &graph, &mut visited)?;
+            reduce_required_domains(target, &required, &graph, &mut visited)?;
         }
         let mut problem = Problem::new(OptimizationDirection::Minimize);
         let mut variables = BTreeMap::<_, BTreeMap<_, Variable>>::new();
@@ -274,6 +288,15 @@ impl ExactSolver<'_> {
                 .filter_map(|(version, &var)| dep.req.matches(version).then_some(var))
                 .collect::<BTreeSet<_>>()
         };
+        for key in &required {
+            if !roots.iter().any(|dep| dep_key(dep) == *key) {
+                problem.add_constraint(
+                    variables[key].values().map(|&var| (var, 1.0)),
+                    ComparisonOp::Ge,
+                    1.0,
+                );
+            }
+        }
         for dep in &roots {
             problem.add_constraint(
                 allowed(dep).into_iter().map(|var| (var, 1.0)),
@@ -325,13 +348,8 @@ impl ExactSolver<'_> {
             }
         }
         if !blocked.is_empty() {
-            let reachable = reachable_issue(
-                problem.clone(),
-                roots.iter().map(|dep| dep_key(dep)).collect(),
-                edges,
-                &blocked,
-            )
-            .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
+            let reachable = reachable_issue(problem.clone(), required.clone(), edges, &blocked)
+                .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
             if let Some(index) = reachable {
                 return Err(blocked.swap_remove(index).2);
             }
@@ -346,13 +364,11 @@ impl ExactSolver<'_> {
             .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
         // Zero-cost, newest versions may be selected even if not needed. Keep only the root closure.
         let mut selected = Selection::new();
-        let mut pending = roots;
-        while let Some(dep) = pending.pop() {
-            let key = dep_key(dep);
+        let mut pending: Vec<_> = required.into_iter().collect();
+        while let Some(key) = pending.pop() {
             let version = variables[&key]
                 .iter()
                 .find_map(|(version, &var)| (solution[var] > 0.5).then_some(version))
-                .filter(|version| dep.req.matches(version))
                 .ok_or(Error::Request("exact solver omitted an active dependency"))?;
             if selected.insert(key.clone(), version.clone()).is_none() {
                 let summary = &graph[&key][version];
@@ -364,7 +380,11 @@ impl ExactSolver<'_> {
                     package: summary.id.clone(),
                     options,
                 });
-                pending.extend(active(&summary.dependencies, target).filter(mandatory));
+                pending.extend(
+                    active(&summary.dependencies, target)
+                        .filter(mandatory)
+                        .map(dep_key),
+                );
             }
         }
         Ok(selected)
@@ -380,11 +400,11 @@ fn mandatory_dependencies<'a>(
 
 fn reduce_required_domains(
     target: &Target,
-    roots: &[&DependencySpec],
+    required: &BTreeSet<PackageKey>,
     graph: &BTreeMap<PackageKey, Versions>,
     visited: &mut BTreeSet<PackageId>,
 ) -> Result<(), Error> {
-    let mut required: BTreeSet<_> = roots.iter().map(|dep| dep_key(dep)).collect();
+    let mut required = required.clone();
     loop {
         let mut next = required.clone();
         let mut removed = false;
@@ -445,6 +465,7 @@ impl<'a> CandidateGraph<'a> {
         target: &'a Target,
         roots: &[&'a ResolveRoot],
         catalog: &Catalog<'_>,
+        required: &BTreeSet<PackageKey>,
     ) -> Result<Self, Error> {
         let roots: Vec<_> = roots
             .iter()
@@ -453,13 +474,17 @@ impl<'a> CandidateGraph<'a> {
         if roots.iter().any(|dep| !dep.features.is_empty()) {
             return Err(Error::Unimplemented("exact resolution with features"));
         }
-        let mut pending: Vec<_> = roots.iter().map(|dep| (*dep).clone()).collect();
+        let mut pending: Vec<_> = required.iter().cloned().map(|key| (key, None)).collect();
+        pending.extend(
+            roots
+                .iter()
+                .map(|dep| (dep_key(dep), Some(dep.req.clone()))),
+        );
         let mut graph = BTreeMap::new();
         let mut visited = BTreeSet::new();
         let mut unsupported = BTreeSet::new();
         let mut missing_registries = BTreeSet::new();
-        while let Some(dep) = pending.pop() {
-            let key = dep_key(&dep);
+        while let Some((key, req)) = pending.pop() {
             if missing_registries.contains(&key.source) {
                 continue;
             }
@@ -467,7 +492,8 @@ impl<'a> CandidateGraph<'a> {
                 match catalog.with_versions(&key, Clone::clone) {
                     Ok(versions) => entry.insert(versions),
                     Err(Error::MissingRegistry(source))
-                        if !roots.iter().any(|dep| dep.source == source) =>
+                        if !roots.iter().any(|dep| dep.source == source)
+                            && !required.iter().any(|key| key.source == source) =>
                     {
                         missing_registries.insert(source);
                         continue;
@@ -476,7 +502,7 @@ impl<'a> CandidateGraph<'a> {
                 };
             }
             for (version, summary) in &graph[&key] {
-                if !dep.req.matches(version)
+                if req.as_ref().is_some_and(|req| !req.matches(version))
                     || roots
                         .iter()
                         .any(|root| dep_key(root) == key && !root.req.matches(version))
@@ -491,11 +517,16 @@ impl<'a> CandidateGraph<'a> {
                     if !child.features.is_empty() {
                         unsupported.insert(summary.id.clone());
                     }
-                    pending.push(child.clone());
+                    pending.push((dep_key(child), Some(child.req.clone())));
                 }
             }
         }
         Ok(Self {
+            required: roots
+                .iter()
+                .map(|dep| dep_key(dep))
+                .chain(required.iter().cloned())
+                .collect(),
             roots,
             graph,
             visited,
@@ -564,6 +595,7 @@ impl<'a> CandidateGraph<'a> {
                     .collect();
                 Self {
                     roots,
+                    required: self.required.intersection(&keys).cloned().collect(),
                     graph,
                     visited,
                     unsupported: BTreeSet::new(),

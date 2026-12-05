@@ -427,6 +427,39 @@ fn exact_and_auto_lock_default_targets_without_a_toolchain() {
 }
 
 #[test]
+fn hybrid_locks_a_pinned_prerelease() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (_, registry) = publisher(dir);
+    fs::create_dir(registry.join("index")).unwrap();
+    let target = boba_core::Target::host();
+    let digest = boba_core::Digest::of(b"offline archive");
+    fs::write(
+        dir.join("boba.toml"),
+        format!(
+            "[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n\
+             [dependencies]\na = {{ version = '=1.0.0-beta.1', registry = 'local' }}\n\
+             [registries.local]\nurl = 'registry'\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        registry.join("index/a.toml"),
+        format!(
+            "[[version]]\nversion = '1.0.0-beta.1'\nchecksum = '{digest}'\narchive = 'lib.tar'\n"
+        ),
+    )
+    .unwrap();
+    let output = success(boba(dir, &["--offline", "lock", "--solver", "hybrid"]));
+    assert!(output.contains("solver: hybrid ("), "{output}");
+    assert!(
+        fs::read_to_string(dir.join("boba.lock"))
+            .unwrap()
+            .contains("1.0.0-beta.1")
+    );
+}
+
+#[test]
 fn hybrid_ignores_out_of_range_releases() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

@@ -9,7 +9,7 @@ use std::{
 
 use boba_abi::AbiProfile;
 use boba_core::{
-    DependencySpec, Digest, PackageId, PackageName, PackageSummary, Version, VersionReq,
+    DependencySpec, Digest, PackageId, PackageKey, PackageName, PackageSummary, Version,
 };
 use boba_lockfile::{LockedDependency, Lockfile};
 use boba_registry::MemoryRegistry;
@@ -260,13 +260,17 @@ pub fn search(
             let worker_abi = abi.clone();
             let (tx, rx) = mpsc::sync_channel(1);
             let source = releases[center][&incumbent[center].0].id.source.clone();
+            let required = free
+                .iter()
+                .map(|name| releases[name][&incumbent[name].0].id.key())
+                .collect::<BTreeSet<PackageKey>>();
             thread::spawn(move || {
                 let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
                 let result = ExactSolver {
                     abis: std::slice::from_ref(&worker_abi),
                     variants: &|_, id| entries[id].clone(),
                 }
-                .solve_with_variants(&request, &registries)
+                .solve_requiring(&request, &registries, &required)
                 .map(|(_, variants)| variants);
                 let _ = tx.send(result);
             });
@@ -356,16 +360,15 @@ fn project(
     subroot.dependencies.retain(|dep| free.contains(&dep.name));
     for name in free {
         let source = releases[name][&incumbent[name].0].id.source.clone();
-        let any = DependencySpec {
+        let impossible = DependencySpec {
             name: name.clone(),
             source,
             cfg: None,
-            req: VersionReq::STAR,
+            req: "<0.0.0".parse()?,
             features: vec![],
             optional: false,
             default_features: false,
         };
-        subroot.dependencies.push(any.clone());
         for parent in parents
             .get(name)
             .into_iter()
@@ -397,10 +400,7 @@ fn project(
             });
             if !feasible {
                 // Keep the impossible release in the ordering so ranks do not change.
-                s.dependencies.push(DependencySpec {
-                    req: "<0.0.0".parse()?,
-                    ..any.clone()
-                });
+                s.dependencies.push(impossible.clone());
             }
             s.checksum = Digest::of(b"");
             registry.add(s, Vec::new())?;
