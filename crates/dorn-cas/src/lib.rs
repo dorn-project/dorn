@@ -136,7 +136,13 @@ impl LocalCas {
     }
 
     pub fn put_bytes(&self, bytes: &[u8]) -> Result<Digest, Error> {
-        self.put_reader(bytes)
+        let digest = Digest::of(bytes);
+        if self.contains(&digest) {
+            return Ok(digest);
+        }
+        let mut temp = tempfile::NamedTempFile::new_in(self.root.join("tmp"))?;
+        io::Write::write_all(&mut temp, bytes)?;
+        self.publish(temp, digest)
     }
 
     pub fn put_reader(&self, reader: impl Read) -> Result<Digest, Error> {
@@ -159,6 +165,10 @@ impl LocalCas {
                 });
             }
         }
+        self.publish(temp, digest)
+    }
+
+    fn publish(&self, temp: tempfile::NamedTempFile, digest: Digest) -> Result<Digest, Error> {
         let hex = digest.hex();
         let (shard, name) = hex.split_at(2);
         let dir = self.root.join("objects").join(shard);

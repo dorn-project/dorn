@@ -267,7 +267,7 @@ impl Digest {
     /// Copy bytes while computing the digest of the copied content.
     pub fn copy(mut reader: impl Read, mut writer: impl Write) -> io::Result<Self> {
         let mut hasher = blake3::Hasher::new();
-        let mut buffer = [0; 8192];
+        let mut buffer = [0; 16 * 1024];
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) => return Ok(Self(*hasher.finalize().as_bytes())),

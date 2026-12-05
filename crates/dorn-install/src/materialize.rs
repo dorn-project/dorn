@@ -224,6 +224,7 @@ pub fn install(cas: &LocalCas, req: &InstallRequest) -> Result<Vec<InstallReceip
     drop(owners);
 
     let mut output = Vec::new();
+    let mut created_dirs = BTreeSet::new();
     for (package, manifest) in &req.packages {
         let mut receipt = installed
             .remove(&receipt_name(package).to_ascii_lowercase())
@@ -240,7 +241,9 @@ pub fn install(cas: &LocalCas, req: &InstallRequest) -> Result<Vec<InstallReceip
         for file in &manifest.files {
             let path = prefix.join(&file.path);
             let parent = path.parent().ok_or_else(|| Error::Path(path.clone()))?;
-            fs::create_dir_all(parent)?;
+            if created_dirs.insert(parent.to_path_buf()) {
+                fs::create_dir_all(parent)?;
+            }
             staged.push((
                 path.clone(),
                 stage(cas, manifest, file, &prefix, parent, &req.strategies)?,
