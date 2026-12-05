@@ -404,16 +404,20 @@ fn staging(ctx: &BuildContext) -> Result<Vec<StagedFile<'_>>, Error> {
         }
         let (from, to) = (Path::new(source), Path::new(destination));
         if !header
-            && from.file_name() != to.file_name()
             && [from, to].iter().any(|path| {
                 path.extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
             })
         {
-            return Err(invalid(
-                option,
-                format!("cannot rename a DLL from {source} to {destination}"),
-            ));
+            if from.file_name() != to.file_name() {
+                return Err(invalid(
+                    option,
+                    format!("cannot rename a DLL from {source} to {destination}"),
+                ));
+            }
+            if to.parent() != Some(Path::new("bin")) {
+                return Err(invalid(option, "DLLs must be staged directly under bin/"));
+            }
         }
         if !destinations.insert(destination.to_lowercase()) {
             return Err(invalid(option, "duplicate destination"));
@@ -523,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn dll_staging_can_move_but_not_rename_the_file() {
+    fn dll_staging_preserves_the_file_name() {
         let mut ctx = context(Path::new("unused"));
         for (destination, source) in [
             ("bin/renamed.dll", "build/test.dll"),
@@ -541,6 +545,21 @@ mod tests {
             "build/test.dll".into(),
         );
         assert!(staging(&ctx).is_ok());
+    }
+
+    #[test]
+    fn dll_staging_requires_the_bin_root() {
+        let mut ctx = context(Path::new("unused"));
+        for destination in ["bin/drivers/test.DLL", "lib/test.DLL"] {
+            let option = format!("msbuild.artifact.{destination}");
+            ctx.options.insert(option.clone(), "build/test.DLL".into());
+            let error = staging(&ctx).unwrap_err().to_string();
+            assert!(
+                error.contains("DLLs must be staged directly under bin/"),
+                "{error}"
+            );
+            ctx.options.remove(&option);
+        }
     }
 
     #[cfg(windows)]

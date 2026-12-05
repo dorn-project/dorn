@@ -425,8 +425,9 @@ options in its build context:
 Declare at least one artifact or header. Paths must be relative, slash-separated
 and contained in their respective roots. The backend copies only the listed regular
 files, fails if a file is missing, and does not overwrite existing staged files.
-DLLs may move to a different directory but must keep their file names because
-their import libraries refer to those names.
+DLLs must be staged directly under `bin/` (the directory added to PATH) and
+must keep their original file names because their import libraries refer to
+those names.
 It invokes the MSVC installation's MSBuild (or finds `MSBuild.exe` on PATH) with
 `OutDir` set to the build's `out/`, `Platform` set to `x64` or `ARM64` from
 the selected target, and `Configuration` set to `Debug` or `Release` from the
