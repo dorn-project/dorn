@@ -20,13 +20,13 @@ fn boba(dir: &Path, args: &[&str]) -> Output {
 fn success(output: Output) -> String {
     assert!(
         output.status.success(),
-        "{}",
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap()
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires GitHub, curl, CMake, and a native C++ compiler"]
 fn migrates_upstream_ports_and_builds_a_fmt_consumer() {
@@ -111,22 +111,61 @@ url = "./fmt-output/registry"
         "{installed}"
     );
     fs::write(dir.join("main.cc"), "#include <fmt/format.h>\nint main() { return fmt::format(\"{} + {}\", 2, 3) == \"2 + 3\" ? 0 : 1; }\n").unwrap();
-    success(
-        Command::new("c++")
-            .current_dir(dir)
-            .args([
-                "-std=c++17",
-                "-I.boba/prefix/include",
-                "main.cc",
-                "-L.boba/prefix/lib",
-                "-lfmt",
-                "-o",
-                "consumer",
-            ])
-            .output()
-            .unwrap(),
-    );
-    success(Command::new(dir.join("consumer")).output().unwrap());
+    #[cfg(windows)]
+    let consumer = {
+        let env = boba_toolchain::ProbeEnv::from_process();
+        let toolchain = boba_toolchain::detect(&env)
+            .0
+            .into_iter()
+            .find(|tc| {
+                tc.target == boba_core::Target::host()
+                    && tc.compiler.family == boba_abi::CompilerFamily::Msvc
+            })
+            .expect("native MSVC compiler");
+        let env = boba_toolchain::msvc_build_env(env, &toolchain).unwrap();
+        let consumer = "consumer.exe";
+        success(
+            Command::new(toolchain.cc)
+                .current_dir(dir)
+                .env_clear()
+                .envs(env.vars)
+                .env("PATH", std::env::join_paths(env.path_dirs).unwrap())
+                .args([
+                    "/nologo",
+                    "/std:c++17",
+                    "/utf-8",
+                    "/EHsc",
+                    "/MD",
+                    "/I.boba/prefix/include",
+                    "main.cc",
+                    ".boba/prefix/lib/fmt.lib",
+                    "/Fe:consumer.exe",
+                ])
+                .output()
+                .unwrap(),
+        );
+        consumer
+    };
+    #[cfg(not(windows))]
+    let consumer = {
+        success(
+            Command::new("c++")
+                .current_dir(dir)
+                .args([
+                    "-std=c++17",
+                    "-I.boba/prefix/include",
+                    "main.cc",
+                    "-L.boba/prefix/lib",
+                    "-lfmt",
+                    "-o",
+                    "consumer",
+                ])
+                .output()
+                .unwrap(),
+        );
+        "consumer"
+    };
+    success(Command::new(dir.join(consumer)).output().unwrap());
     println!("{built}{cached}{installed}fmt consumer passed");
 }
 
