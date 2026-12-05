@@ -1,0 +1,18 @@
+[package]
+name = "example/app"
+version = "0.1.0"
+targets = [
+    "x86_64-linux-gnu",
+    "aarch64-linux-gnu",
+    "x86_64-macos",
+    "aarch64-macos",
+    "x86_64-windows-msvc",
+]
+
+[registries.local]
+protocol = "dorn"
+url = "https://example.invalid/"
+index = "registry"
+
+[dependencies]
+"example/greet" = { version = "^1", registry = "local" }

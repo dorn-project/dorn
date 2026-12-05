@@ -59,10 +59,26 @@ The [offline example](examples/offline/README.md) resolves a dependency from
 the local index, writes `dorn.lock`, and exports the locked graph. Its index is
 a metadata fixture; it does not ship a buildable source archive.
 
-For a project with buildable dependencies, `dorn init` creates a manifest.
-After declaring a registry and dependencies, run `dorn install`. It creates a
-missing lock, builds or reuses artifacts, and installs to `.dorn/prefix` for
-the host target by default. Commit the project's manifest and lock together.
+For a complete offline C library publish, build, install, link, verify, and
+uninstall walkthrough (requiring only a C compiler), see the
+[C recipe example](examples/c-recipe/README.md).
+
+For a new project, `dorn init` creates a manifest. After declaring a registry
+and dependencies, run `dorn install`. It creates a missing lock, builds or
+reuses artifacts, and installs to `.dorn/prefix` for the host target by
+default. Commit the project's manifest and lock together.
+
+## Documentation
+
+- [Getting started](docs/getting-started.md) — installation, quickstarts, and shell completions (`dorn completions`)
+- [Core concepts](docs/concepts.md) — universal locks, CAS, ABI fingerprints, build keys, and receipts
+- [Manifest and lockfile reference](docs/manifest-and-lock.md) — `dorn.toml`, `dorn.lock`, and `recipe.toml`
+- [Configuration and environment](docs/configuration.md) — `config.toml`, precedence, `dorn config`, and exit codes
+- [Registries and binary caches](docs/registries.md) — local/sparse registries, key pinning, publishing, and cache commands
+- [Migrating from Conan or vcpkg](docs/migration.md) — static project and recipe import (`dorn migrate`)
+- [Troubleshooting](docs/troubleshooting.md) — common errors and recovery steps
+- [Security and threat model](docs/security.md) and [SECURITY.md](SECURITY.md) — trust boundaries and vulnerability reporting
+- [Architecture](ARCHITECTURE.md) — subsystem contracts and encoding versions
 
 ## Architecture
 
