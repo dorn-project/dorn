@@ -377,6 +377,12 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
                         ">={version}, <{}.0.0",
                         version.major.checked_add(1)?
                     ))
+                } else if op == "^" && version.major == 0 && version.minor == 0 {
+                    match number {
+                        "0" => Some(">=0.0.0, <1.0.0".into()),
+                        "0.0" => Some(">=0.0.0, <0.1.0".into()),
+                        _ => Some(format!("{op}{version}")),
+                    }
                 } else {
                     Some(format!("{op}{version}"))
                 }
@@ -392,6 +398,25 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_carets_use_the_last_specified_zero_component() {
+        assert_eq!(requirement("[^0]").unwrap().to_string(), ">=0.0.0, <1.0.0");
+        assert_eq!(
+            requirement("[^0.0]").unwrap().to_string(),
+            ">=0.0.0, <0.1.0"
+        );
+        assert!(
+            requirement("[^0.2]")
+                .unwrap()
+                .matches(&"0.2.9".parse().unwrap())
+        );
+        assert!(
+            !requirement("[^0.0.0]")
+                .unwrap()
+                .matches(&"0.0.1".parse().unwrap())
+        );
+    }
 
     #[test]
     fn txt_accepts_inline_comments() {
