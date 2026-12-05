@@ -109,6 +109,21 @@ An in-process timer separately measures the resolver (including index reads)
 and baseline candidate planning, excluding setup and final serialization.
 One untimed process warms filesystem metadata before each series. RSS uses
 the same platform-specific measurement as the comparative baseline.
-The two small objectives are checked by enumerating all 3^8 assignments;
-larger workloads use the independent validity and objective checker only.
+The two small objectives are also checked by enumerating all 3^8 assignments.
 The exact path is experimental and is not wired into `boba lock`.
+
+To verify the optima of all six workloads with independent integer CP-SAT,
+install the pinned solver in a disposable venv outside the repository and pass
+the scratch directory printed by `joint.py` and the JSON report from that run:
+
+```sh
+python3 -m venv /path/outside/repo/exact-verify-venv
+/path/outside/repo/exact-verify-venv/bin/python -m pip install ortools==9.12.4544
+/path/outside/repo/exact-verify-venv/bin/python bench/compare/verify_exact.py \
+    /path/to/joint-scratch /path/to/joint-report.json
+```
+
+The verifier reads only `universe.json` and `costs.json` for each workload. It
+requires CP-SAT to prove minimum miss cost, fixes that cost, then requires a
+proof of minimum version distance. The report supplies the ExactSolver scores
+for comparison, not inputs to the optimization.

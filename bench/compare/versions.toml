@@ -3,6 +3,7 @@ conan = "2.17.1"
 python = "3.12.16"
 blake3 = "1.0.8"
 clingo = "5.7.1"
+ortools = "9.12.4544"
 
 [vcpkg]
 tag = "2025.04.09"
