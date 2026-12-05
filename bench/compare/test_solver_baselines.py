@@ -6,11 +6,28 @@ import json
 import sys
 import unittest
 
-from solver_baselines import ADAPTERS, add_resolvo, add_spack, measure, summarize
+from solver_baselines import ADAPTERS, add_resolvo, add_spack, measure, measure_process, summarize
 from spack_joint import cache_entries, decode
 
 
 class BaselinesTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux /proc and GNU time")
+    def test_deadline_finishes_late_fallback_but_caps_optimization(self):
+        with TemporaryDirectory() as scratch:
+            path = Path(scratch)
+            late = "import time; time.sleep(.3); print('fallback {}', flush=True)"
+            ready = "import time; print('fallback {}', flush=True); time.sleep(5)"
+            status, _, _ = measure_process([sys.executable, "-c", late], path / "late", .1,
+                                            finish_baseline=True)
+            self.assertEqual(status, 0)
+            self.assertEqual((path / "late" / "events").read_text(), "fallback {}\n")
+            status, _, _ = measure_process([sys.executable, "-c", ready], path / "ready", 1,
+                                            finish_baseline=True)
+            self.assertEqual(status, 137)
+            status, _, _ = measure_process([sys.executable, "-c", "raise SystemExit(3)"],
+                                            path / "error", 1, finish_baseline=True)
+            self.assertEqual(status, 3)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux /proc and GNU time")
     def test_joint_encodings(self):
         a, b, c = "1.0.0", "2.0.0", "3.0.0"

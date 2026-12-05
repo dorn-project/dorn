@@ -192,7 +192,6 @@ pub fn search(
         .started
         .checked_add(duration - reserve)
         .ok_or("invalid LNS wall budget")?;
-    let mut work_left = budget.seconds.saturating_mul(180_000);
     let deterministic = budget.deterministic;
     let [target] = root.targets.as_slice() else {
         return Err("hybrid requires one target".into());
@@ -401,8 +400,20 @@ pub fn search(
     };
     let mut attempted = BTreeSet::new();
     let mut changed = false;
+    let mut work_left =
+        if deterministic && matches!(strategy, Strategy::Core | Strategy::CostGuided) {
+            neighborhood_work_budget(
+                budget.seconds,
+                models.len() as u64,
+                root.dependencies.len() as u64,
+            )
+        } else {
+            budget.seconds.saturating_mul(180_000)
+        };
+    let root_dependencies = index_root_dependencies(root);
     if profile {
         eprintln!("neighborhood setup {:.6}s", prepare.elapsed().as_secs_f64());
+        eprintln!("neighborhood work budget {work_left}");
     }
     'search: loop {
         if Instant::now() >= deadline {
@@ -526,8 +537,15 @@ pub fn search(
             };
             work_left = remaining;
             let round = Instant::now();
-            let (request, registry) =
-                project(root, &releases, &parents, &incumbent, &free, &reachable)?;
+            let (request, registry) = project(
+                root,
+                &root_dependencies,
+                &releases,
+                &parents,
+                &incumbent,
+                &free,
+                &reachable,
+            )?;
             let entries: BTreeMap<_, _> = free
                 .iter()
                 .flat_map(|name| releases[name].values())
@@ -616,6 +634,27 @@ fn unsupported(dep: &DependencySpec) -> bool {
     dep.optional || dep.cfg.is_some() || !dep.features.is_empty()
 }
 
+fn neighborhood_work_budget(seconds: u64, releases: u64, root_dependencies: u64) -> u64 {
+    let setup_and_reserve_ms = 750
+        + releases
+            .saturating_mul(40)
+            .saturating_add(root_dependencies.saturating_mul(50))
+            / 1_000;
+    seconds
+        .saturating_mul(1_000)
+        .saturating_sub(setup_and_reserve_ms)
+        .saturating_mul(320)
+        .min(seconds.saturating_mul(180_000))
+}
+
+fn index_root_dependencies(root: &ResolveRoot) -> BTreeMap<&PackageName, Vec<usize>> {
+    let mut by_name = BTreeMap::<_, Vec<_>>::new();
+    for (index, dep) in root.dependencies.iter().enumerate() {
+        by_name.entry(&dep.name).or_default().push(index);
+    }
+    by_name
+}
+
 fn rank_centers(order: &mut [PackageName], costs: &BTreeMap<PackageName, u64>) {
     order.sort_by(|a, b| (Reverse(costs[a]), a).cmp(&(Reverse(costs[b]), b)));
 }
@@ -702,6 +741,7 @@ fn sized_neighborhood<'a>(
 
 fn project(
     root: &ResolveRoot,
+    root_dependencies: &BTreeMap<&PackageName, Vec<usize>>,
     releases: &Releases,
     parents: &BTreeMap<PackageName, BTreeSet<PackageName>>,
     incumbent: &Choices,
@@ -709,8 +749,21 @@ fn project(
     reachable: &BTreeSet<PackageId>,
 ) -> Result<(ResolveRequest, MemoryRegistry), Box<dyn Error>> {
     let mut registry = MemoryRegistry::new("LNS neighborhood");
-    let mut subroot = root.clone();
-    subroot.dependencies.retain(|dep| free.contains(&dep.name));
+    let mut indices: Vec<_> = free
+        .iter()
+        .filter_map(|name| root_dependencies.get(name))
+        .flatten()
+        .copied()
+        .collect();
+    indices.sort_unstable();
+    let mut subroot = ResolveRoot {
+        package: root.package.clone(),
+        dependencies: indices
+            .into_iter()
+            .map(|i| root.dependencies[i].clone())
+            .collect(),
+        targets: root.targets.clone(),
+    };
     for name in free {
         let source = releases[name][&incumbent[name].0].id.source.clone();
         let impossible = DependencySpec {
@@ -884,6 +937,16 @@ mod tests {
     use boba_resolver::{PubGrubSolver, Solver};
 
     use super::*;
+
+    #[test]
+    fn neighborhood_work_reserves_time_for_large_release_catalogs() {
+        assert_eq!(neighborhood_work_budget(5, 0, 0), 900_000);
+        assert_eq!(neighborhood_work_budget(5, 32_000, 1), 900_000);
+        assert_eq!(neighborhood_work_budget(5, 32_000, 3_778), 890_240);
+        assert_eq!(neighborhood_work_budget(1, 32_000, 1), 0);
+        assert_eq!(neighborhood_work_budget(0, 0, 0), 0);
+        assert_eq!(neighborhood_work_budget(5, u64::MAX, u64::MAX), 0);
+    }
 
     #[test]
     fn fallback_seed_does_not_fetch_dependencies_of_unused_releases() {
@@ -1133,7 +1196,7 @@ mod tests {
                 version: v1.clone(),
                 source: SourceId::path(".").unwrap(),
             },
-            dependencies: vec![dep(&a, "*")],
+            dependencies: vec![dep(&b, ">=1"), dep(&a, "*"), dep(&b, "<=3")],
             targets: vec!["x86_64-linux-gnu".parse::<Target>().unwrap()],
         };
         let releases = BTreeMap::from([
@@ -1198,6 +1261,7 @@ mod tests {
             .collect();
         let (empty, _) = project(
             &root,
+            &index_root_dependencies(&root),
             &releases,
             &parents,
             &incumbent,
@@ -1209,6 +1273,7 @@ mod tests {
 
         let (request, registry) = project(
             &root,
+            &index_root_dependencies(&root),
             &releases,
             &parents,
             &incumbent,
@@ -1219,6 +1284,10 @@ mod tests {
         use boba_registry::Registry;
         let releases = registry.versions(&b).unwrap();
         assert_eq!(releases.len(), 3);
+        assert_eq!(
+            &request.roots[0].dependencies[..2],
+            &[root.dependencies[0].clone(), root.dependencies[2].clone()]
+        );
         assert!(
             request.roots[0]
                 .dependencies

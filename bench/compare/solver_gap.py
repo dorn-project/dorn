@@ -41,9 +41,11 @@ def score(model, costs, variants, lock, default):
 
 def rust_trial(exe, work, output, model, costs, solver, budget):
     argv = [str(exe), solver]
-    if solver in ("hybrid", "auto", "auto-guided", "core", "warm", "lp"):
+    finish_baseline = solver in ("hybrid", "auto", "auto-guided", "core", "warm", "lp")
+    if finish_baseline:
         argv.append(str(budget))
-    code, wall, rss = measure_process(argv, output, budget, cwd=work)
+    code, wall, rss = measure_process(argv, output, budget, cwd=work,
+                                      finish_baseline=finish_baseline)
     row = dict(status="timeout" if code == 137 else "error" if code else "feasible",
                wall_seconds=wall, peak_rss_bytes=rss, proven_optimal=False)
     lines = (output / "events").read_text().splitlines(keepends=True)
@@ -64,7 +66,7 @@ def rust_trial(exe, work, output, model, costs, solver, budget):
             row["fallback_reason"] = json.loads(data)
     if code and code != 137:
         row["error"] = (output / "errors").read_text().strip()
-    elif code == 0 and wall <= budget:
+    elif code == 0 and wall <= budget and lines:
         timing, variants, *lock = lines
         row["solver_seconds"] = int(timing.split()[0]) / 1e9
         row["objective"] = score(model, costs, json.loads(variants), "".join(lock),
@@ -76,8 +78,8 @@ def rust_trial(exe, work, output, model, costs, solver, budget):
         elif solver == "lp" and row["objective"][0] == row.get("certified_miss_bound"):
             row.update(status="miss-optimal", proven_miss_optimal=True)
     elif fallback is not None:
-        row.update(status="fallback", fallback_reason="external safety deadline",
-                   objective=score(model, costs, {}, fallback, True))
+        row.update(status="fallback", objective=score(model, costs, {}, fallback, True))
+        row.setdefault("fallback_reason", "external safety deadline")
     elif code == 0:
         row["status"] = "timeout"
     return row

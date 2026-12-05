@@ -300,9 +300,17 @@ The neighborhood runner reproduces the retained blocker operator but not the
 discarded adaptive prototype. The incremental runner pins selected direct
 dependencies to the prior lock's versions, then compares a cold hybrid seed
 to a PubGrub-revalidated prior lock under the same budget.
-The process deadline includes startup and I/O; timed-out hybrid/auto trials
-can only return a fallback if the worker completed that lock before the deadline.
-Native solver cancellation can reserve time inside the process deadline.
+The process deadline includes startup and I/O. Budgeted Rust optimizer trials
+let an unfinished baseline finish and report its lock even if it exceeds the
+optimization deadline, like the CLI. The worker skips optimization in that
+case, and the harness keeps a separate watchdog for a stuck baseline.
+The independent solvers still use a hard process deadline. Native solver
+cancellation can reserve time inside the process deadline.
+
+The [short-budget follow-up](results/2026-12-05-linux-x86_64-solver-short-budget.md)
+uses `--solver auto --sizes 4000` with `--cell GRAPH:1 --cell GRAPH:5` for
+each family (vcpkg and Spack use 1,000 packages), five repeats for hubs and
+three for the others. Set `BOBA_BENCH_PROFILE=1` for phase timings.
 
 Use the vcpkg and Spack checkouts pinned in `versions.toml` (override their
 parent with `--tools`). Prepare vcpkg's Git history before running: a shallow

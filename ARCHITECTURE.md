@@ -294,7 +294,10 @@ the fallback rather than starting optimization. Guided search visits
 neighborhoods in deterministic order, admits at most 128 release variables and
 768 dependency-edge visits per neighborhood, and charges a deterministic work
 budget based on squared release variables and boundary/constraint work. It
-accepts only strict lexicographic improvements. Wall time is a safety cap, not an iteration
+limits guided and blocker work further by reserving estimated setup time based
+on the release and root dependency counts, plus time for finishing the lock.
+The work allowance does not depend on elapsed time. Search accepts only strict lexicographic
+improvements. Wall time is a safety cap, not an iteration
 selector: crossing it discards the optimizer result and returns the baseline,
 so machines that hit the cap can differ from machines that complete the work.
 Unsupported inputs, errors, and a zero budget also explicitly fall back.

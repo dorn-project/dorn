@@ -4,7 +4,7 @@ use std::{
     error::Error,
     fs,
     io::{self, Write},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use boba_abi::{AbiProfile, CRuntime, CompilerFamily, CompilerId, CxxStdlib};
@@ -370,6 +370,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 io::stdout().flush()?;
                 if profile {
                     eprintln!("baseline {:.6}s", baseline.elapsed().as_secs_f64());
+                }
+                if started.elapsed() >= Duration::from_secs(seconds) {
+                    println!("fallback-reason \"baseline exhausted the optimization budget\"");
+                    return Ok(());
                 }
                 let exact = ExactSolver {
                     abis: std::slice::from_ref(&abi),

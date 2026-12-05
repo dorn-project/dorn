@@ -80,3 +80,6 @@ no longer needs on this workload.
 A probe forced blocker hybrid after the same feature pass and validated seed
 at 5 s. It did not finish neighborhood setup in any of three attempts; the
 fallback miss gap was 74,450 each time. That routing change was discarded.
+
+The [short-budget follow-up](2026-12-05-linux-x86_64-solver-short-budget.md)
+revisits the hubs wall-cap miss and tests fallback delivery at 1 s.

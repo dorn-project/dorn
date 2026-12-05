@@ -109,6 +109,8 @@ feature, multi-target, and prior-version cases for the fallback.
 The [dense-conflicts rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-dense.md)
 measures indexed required-domain propagation and skipping the integer solver
 when all reduced domains are singletons.
+The [short-budget rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-short-budget.md)
+measures hybrid work limits and fallback delivery at 1 and 5 s.
 Test warm starts with invalidated incumbents and real manifest edits; the
 lock-compatible prototype improved quality but not re-lock latency or RSS.
 Evaluate reducing or deferring the separate LP certification solve before

@@ -94,10 +94,11 @@ def measure(inputs, solver, output, seconds):
     return result
 
 
-def measure_process(argv, output, seconds, *, cwd=None):
+def measure_process(argv, output, seconds, *, cwd=None, finish_baseline=False):
     output.mkdir(parents=True, exist_ok=True)
     argv = ["/usr/bin/time", "-f", "%M", "-o", str(output / "rss"), *argv]
-    with (output / "events").open("w") as stream, (output / "errors").open("w") as errors:
+    events = output / "events"
+    with events.open("w") as stream, (output / "errors").open("w") as errors:
         started = time.perf_counter()
         process = subprocess.Popen(argv, cwd=cwd or output, stdout=stream, stderr=errors)
 
@@ -113,14 +114,27 @@ def measure_process(argv, output, seconds, *, cwd=None):
                 except ProcessLookupError:
                     pass
 
-        timer = Timer(max(0, seconds - (time.perf_counter() - started)), stop)
-        timer.start()
+        def deadline():
+            if finish_baseline:
+                with events.open("rb") as output_stream:
+                    first = output_stream.readline()
+                if not (first.startswith(b"fallback ") and first.endswith(b"\n")):
+                    return
+            stop()
+
+        timers = [Timer(max(0, seconds - (time.perf_counter() - started)), deadline)]
+        if finish_baseline:
+            timers.append(Timer(seconds + 60, stop))
+        for timer in timers:
+            timer.start()
         try:
             status = process.wait()
             elapsed = time.perf_counter() - started
         finally:
-            timer.cancel()
-            timer.join()
+            for timer in timers:
+                timer.cancel()
+            for timer in timers:
+                timer.join()
     rss = int((output / "rss").read_text().splitlines()[-1]) * 1024
     return status, elapsed, rss
 
