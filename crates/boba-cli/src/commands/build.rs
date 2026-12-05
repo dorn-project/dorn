@@ -131,8 +131,9 @@ pub(super) fn build(
     let env = ProbeEnv::from_process();
     let toolchain = toolchain(&env, &target)?;
     let abi = toolchain.abi_profile(profile, None)?;
-    let mut configs = std::collections::BTreeMap::new();
-    let mut backends = std::collections::BTreeMap::<_, &dyn BuildBackend>::new();
+    let (env, msvc_toolset) = boba_toolchain::msvc_build_env_with_identity(env, &toolchain)?;
+    let mut configs = BTreeMap::new();
+    let mut backends = BTreeMap::<_, &dyn BuildBackend>::new();
     for (package, checksum) in &sources {
         let summary = project.registry(package)?.package(package)?;
         if summary.checksum != *checksum {
@@ -157,7 +158,12 @@ pub(super) fn build(
         backends.insert(package.clone(), backend);
         configs.insert(
             package.key(),
-            vec![build_config(summary, &toolchain, profile)],
+            vec![build_config(
+                summary,
+                &toolchain,
+                profile,
+                msvc_toolset.as_deref(),
+            )],
         );
     }
     let remote = project
@@ -207,6 +213,41 @@ pub(super) fn build(
     Ok(plan.units)
 }
 
+fn record_msvc_toolset(options: &mut BTreeMap<String, String>, identity: Option<&str>) {
+    const KEY: &str = "boba.msvc-toolset";
+    if let Some(identity) = identity {
+        options.insert(KEY.into(), identity.into());
+    } else {
+        options.remove(KEY);
+    }
+}
+
+fn select_toolchain(
+    candidates: Vec<Toolchain>,
+    target: &Target,
+    env: &ProbeEnv,
+) -> Option<Toolchain> {
+    let msvc = target.env == boba_core::Env::Msvc;
+    let requested = if msvc {
+        env.vars
+            .iter()
+            .find(|(key, value)| key.eq_ignore_ascii_case("CC") && !value.is_empty())
+            .and_then(|(_, value)| env.find_program(Path::new(value)))
+            .and_then(|path| path.canonicalize().ok())
+    } else {
+        None
+    };
+    candidates
+        .into_iter()
+        .filter(|toolchain| toolchain.target == *target)
+        .min_by_key(|toolchain| {
+            let is_requested = requested
+                .as_ref()
+                .is_some_and(|path| toolchain.cc.canonicalize().is_ok_and(|cc| cc == *path));
+            (msvc && toolchain.runtime.is_none(), !is_requested)
+        })
+}
+
 fn record_sdk_options(options: &mut BTreeMap<String, String>, os: &Os, sdk: Option<&AppleSdk>) {
     options.remove("boba.apple-sdk-path");
     options.remove("boba.apple-sdk-version");
@@ -252,23 +293,21 @@ fn record_backend_options(
 
 pub(super) fn toolchain(env: &ProbeEnv, target: &Target) -> Result<Toolchain, Error> {
     let (candidates, errors) = boba_toolchain::detect(env);
-    candidates
-        .into_iter()
-        .find(|toolchain| &toolchain.target == target)
-        .ok_or_else(|| Error::NoToolchain {
-            target: target.clone(),
-            details: errors
-                .into_iter()
-                .filter(|err| !matches!(err, boba_toolchain::Error::Unimplemented(_)))
-                .map(|err| format!("; {err}"))
-                .collect(),
-        })
+    select_toolchain(candidates, target, env).ok_or_else(|| Error::NoToolchain {
+        target: target.clone(),
+        details: errors
+            .into_iter()
+            .filter(|err| !matches!(err, boba_toolchain::Error::Unimplemented(_)))
+            .map(|err| format!("; {err}"))
+            .collect(),
+    })
 }
 
 pub(super) fn build_config(
     summary: PackageSummary,
     toolchain: &Toolchain,
     profile: &str,
+    msvc_toolset: Option<&str>,
 ) -> BuildConfig {
     let mut options = summary.build.options;
     options.remove("boba.language");
@@ -286,6 +325,7 @@ pub(super) fn build_config(
         &toolchain.target.os,
         toolchain.apple_sdk.as_ref(),
     );
+    record_msvc_toolset(&mut options, msvc_toolset);
     options.insert("boba.backend".into(), summary.build.backend);
     BuildConfig {
         profile: profile.into(),
@@ -303,8 +343,9 @@ impl CostModel for UnitCompileCost {
 
 #[cfg(test)]
 mod tests {
+    use boba_abi::{CRuntime, CompilerFamily, CompilerId};
     use boba_cache::{BuildKey, BuildKeyInput};
-    use boba_core::{Digest, PackageId, SourceId};
+    use boba_core::{Digest, PackageId, SourceId, Version};
 
     use super::*;
 
@@ -355,5 +396,75 @@ mod tests {
         assert_ne!(options, previous);
         record_sdk_options(&mut options, &Os::Macos, None);
         assert!(options.is_empty());
+    }
+    #[test]
+    fn different_windows_toolsets_have_different_build_keys() {
+        let key = |identity| {
+            let mut options = BTreeMap::new();
+            record_msvc_toolset(&mut options, identity);
+            BuildKey::compute(&BuildKeyInput {
+                package: PackageId {
+                    name: "example".parse().unwrap(),
+                    version: Version::new(1, 0, 0),
+                    source: SourceId::default_registry(),
+                },
+                source_checksum: Digest::of(b"source"),
+                abi_fingerprint: Digest::of(b"same ABI"),
+                options,
+                dependency_keys: Vec::new(),
+            })
+        };
+        let baseline = key(Some("vc=14.40.0;sdk=10.0.22621.0"));
+        assert_ne!(baseline, key(Some("vc=14.40.0;sdk=10.0.22622.0")));
+        assert_ne!(baseline, key(Some("vc=14.41.0;sdk=10.0.22621.0")));
+        assert_ne!(baseline, key(Some("vc=14.40.0;sdk=none")));
+        assert_ne!(baseline, key(None));
+    }
+
+    #[test]
+    fn prefers_discovered_clang_cl_when_requested_by_cc() {
+        let dir = tempfile::tempdir().unwrap();
+        let target: Target = "x86_64-windows-msvc".parse().unwrap();
+        let candidate = |family, name| Toolchain {
+            compiler: CompilerId {
+                family,
+                version: Version::new(20, 0, 0),
+            },
+            cc: dir.path().join(name),
+            cxx: None,
+            linker: None,
+            archiver: None,
+            target: target.clone(),
+            runtime: Some(CRuntime::Msvcrt {
+                static_link: false,
+                debug: false,
+            }),
+            cxx_stdlib: None,
+            apple_sdk: None,
+        };
+        let msvc = candidate(CompilerFamily::Msvc, "cl.exe");
+        let clang_cl = candidate(CompilerFamily::ClangCl, "clang-cl.exe");
+        std::fs::write(&clang_cl.cc, []).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&clang_cl.cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut unidentified = clang_cl.clone();
+        unidentified.runtime = None;
+        let candidates = [unidentified, msvc.clone(), clang_cl.clone()];
+        let mut env = ProbeEnv {
+            path_dirs: vec![dir.path().into()],
+            ..ProbeEnv::default()
+        };
+        assert_eq!(
+            select_toolchain(candidates.to_vec(), &target, &env),
+            Some(msvc)
+        );
+        env.vars.insert("CC".into(), "clang-cl.exe".into());
+        assert_eq!(
+            select_toolchain(candidates.to_vec(), &target, &env),
+            Some(clang_cl)
+        );
     }
 }
