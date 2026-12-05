@@ -52,7 +52,24 @@ pub(crate) fn project(import: &mut Import, path: &Path) -> Result<Project, Error
 
 pub(crate) fn attribute<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines()
-        .find_map(|line| literal(assignment(line.trim(), key)?))
+        .find_map(|line| literal(assignment(without_comment(line).trim(), key)?))
+}
+
+fn without_comment(line: &str) -> &str {
+    let mut quote = None;
+    let mut chars = line.char_indices();
+    while let Some((index, ch)) = chars.next() {
+        match quote {
+            Some(end) if ch == end => quote = None,
+            Some(_) if ch == '\\' => {
+                chars.next();
+            }
+            None if matches!(ch, '"' | '\'') => quote = Some(ch),
+            None if ch == '#' => return &line[..index],
+            _ => {}
+        }
+    }
+    line
 }
 
 fn assignment<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -123,7 +140,7 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
         if requirements_indent.is_some() && body_indent.is_none() {
             body_indent = Some(indent);
         }
-        let line = line.split(" #").next().unwrap_or(line).trim_end();
+        let line = without_comment(line).trim_end();
         if let Some(value) = assignment(line, "requires") {
             let mut value = value.to_owned();
             let delimited = value.starts_with('(') || value.starts_with('[');
@@ -134,7 +151,7 @@ pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec
                     else {
                         break;
                     };
-                    value.push_str(next.trim());
+                    value.push_str(without_comment(next).trim());
                 }
             }
             let sequence = value
@@ -190,5 +207,18 @@ fn requirement(value: &str) -> Option<semver::VersionReq> {
     } else {
         let version = crate::numeric_semver(value)?;
         format!("={version}").parse().ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conan_literal_attributes_allow_inline_comments() {
+        let text = "    name = 'foo#bar'# comment\n    version = \"1.2.3\"  # comment\n";
+        assert_eq!(attribute(text, "name"), Some("foo#bar"));
+        assert_eq!(attribute(text, "version"), Some("1.2.3"));
+        assert_eq!(attribute("name = 'foo' + suffix # review", "name"), None);
     }
 }
