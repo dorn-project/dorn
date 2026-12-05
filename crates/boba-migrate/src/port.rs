@@ -1,0 +1,529 @@
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Read},
+    path::Path,
+};
+
+use boba_core::{Digest, PackageName};
+use serde::Deserialize;
+use sha2::{Sha256, Sha512};
+use toml::{Table, Value};
+use url::Url;
+
+use crate::{Ecosystem, Error, Import, Output, conan, project::Dependency, string, table, vcpkg};
+
+struct Port {
+    name: PackageName,
+    versions: Vec<Release>,
+    deps: Vec<Dependency>,
+    backend: Option<&'static str>,
+    options: Table,
+}
+
+struct Release {
+    version: semver::Version,
+    url: String,
+    checksum: String,
+    sha512: bool,
+}
+
+pub(crate) fn convert(
+    import: &mut Import,
+    path: &Path,
+    fetch: bool,
+) -> Result<Vec<(String, Output)>, Error> {
+    let port = match import.ecosystem {
+        Ecosystem::Conan => conan_port(import, path)?,
+        Ecosystem::Vcpkg => vcpkg_port(import, path)?,
+    };
+    let mut files = Vec::new();
+    let mut entries = Vec::new();
+    if port.backend.is_none() {
+        import.warn("TODO: describe native library/executable sources, compile settings and install rules in recipe.toml");
+        let release = port
+            .versions
+            .last()
+            .ok_or_else(|| Error::Invalid("no convertible source versions".into()))?;
+        let recipe = table([
+            ("recipe", Value::Integer(1)),
+            (
+                "package",
+                Value::Table(table([
+                    ("name", string(&port.name)),
+                    ("version", string(&release.version)),
+                ])),
+            ),
+            (
+                "source",
+                Value::Table(table([("url", string(&release.url))])),
+            ),
+        ]);
+        files.push(("recipe.toml".into(), Output::Text(format!(
+            "# TODO: add the BLAKE3 checksum, [[library]]/[[executable]] and [[install]] rules; embed this recipe in the archive.\n{recipe}"
+        ))));
+    }
+    for release in port.versions {
+        let url = https(&release.url)?;
+        import.warn(format!(
+            "Review {} source: {}",
+            release.version,
+            url.as_str()
+        ));
+        let mut entry = table([
+            ("version", string(&release.version)),
+            ("archive", string(&url)),
+        ]);
+        if !release.sha512 {
+            entry.insert("sha256".into(), string(&release.checksum));
+        }
+        let dependencies = port
+            .deps
+            .iter()
+            .map(|dep| {
+                let mut data = dep.data("req");
+                data.insert("name".into(), string(&dep.name));
+                if let Some(cfg) = &dep.cfg {
+                    data.insert("cfg".into(), string(cfg));
+                }
+                Value::Table(data)
+            })
+            .collect::<Vec<_>>();
+        if !dependencies.is_empty() {
+            entry.insert("dependency".into(), Value::Array(dependencies));
+        }
+        entry.insert(
+            "build".into(),
+            Value::Table(table([
+                ("backend", string(port.backend.unwrap_or("recipe"))),
+                ("options", Value::Table(port.options.clone())),
+            ])),
+        );
+        if fetch {
+            let mut archive = tempfile::tempfile()?;
+            let response = ureq::Agent::config_builder()
+                .https_only(true)
+                .timeout_global(Some(std::time::Duration::from_secs(120)))
+                .build()
+                .new_agent()
+                .get(url.as_str())
+                .call()
+                .map_err(|error| Error::Invalid(format!("{url}: {error}")))?;
+            let checksum =
+                checked_copy(response.into_body().into_reader(), &mut archive, &release)?;
+            let ext = if url.path().ends_with(".zip") {
+                "zip"
+            } else {
+                "tar.gz"
+            };
+            let relative = format!("archives/{}-{}.{ext}", release.version, checksum.hex());
+            files.push((format!("registry/{relative}"), Output::Archive(archive)));
+            entry.insert("archive".into(), string(relative));
+            entry.insert("checksum".into(), string(checksum));
+        } else {
+            entry.insert("checksum-pending".into(), string("blake3"));
+            if release.sha512 {
+                entry.insert("sha512".into(), string(&release.checksum));
+            }
+        }
+        entries.push(Value::Table(entry));
+    }
+    if entries.is_empty() {
+        return Err(Error::Invalid("no convertible source versions".into()));
+    }
+    let index = table([("version", Value::Array(entries))]).to_string();
+    if fetch && port.backend.is_some() {
+        let registry = table([
+            ("index", Value::Integer(1)),
+            ("protocol", string("boba")),
+            (
+                "url",
+                string(format!(
+                    "https://migration.invalid/{}/{}/",
+                    import.ecosystem.name(),
+                    port.name
+                )),
+            ),
+        ]);
+        files.push((
+            "registry/config.toml".into(),
+            Output::Text(registry.to_string()),
+        ));
+        files.push((
+            format!("registry/index/{}.toml", port.name),
+            Output::Text(index),
+        ));
+    } else {
+        if !fetch {
+            import.warn("checksum-pending: run with --fetch in a new output directory to verify sources and derive BLAKE3");
+        }
+        files.push(("index-draft.toml".into(), Output::Text(index)));
+    }
+    Ok(files)
+}
+
+fn https(value: &str) -> Result<Url, Error> {
+    let url = Url::parse(value).ok().filter(|u| {
+        u.scheme() == "https"
+            && u.host().is_some()
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.fragment().is_none()
+    });
+    url.ok_or_else(|| {
+        Error::Invalid("source must be an HTTPS URL without userinfo or fragment".into())
+    })
+}
+
+fn checked_copy(
+    mut source: impl Read,
+    sink: &mut fs::File,
+    release: &Release,
+) -> Result<Digest, Error> {
+    fn copy<H: sha2::Digest>(
+        mut source: impl Read,
+        sink: &mut fs::File,
+    ) -> io::Result<(Digest, String)> {
+        let mut hash = H::new();
+        let reader = |buf: &mut [u8]| {
+            let count = source.read(buf)?;
+            hash.update(&buf[..count]);
+            Ok(count)
+        };
+        struct Reader<F>(F);
+        impl<F: FnMut(&mut [u8]) -> io::Result<usize>> Read for Reader<F> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                (self.0)(buf)
+            }
+        }
+        let digest = Digest::copy(Reader(reader), sink)?;
+        Ok((
+            digest,
+            hash.finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        ))
+    }
+    let (digest, actual) = if release.sha512 {
+        copy::<Sha512>(&mut source, sink)?
+    } else {
+        copy::<Sha256>(&mut source, sink)?
+    };
+    if !actual.eq_ignore_ascii_case(&release.checksum) {
+        return Err(Error::Invalid(format!(
+            "{}: SHA-{} mismatch (expected {}, got {actual})",
+            release.version,
+            if release.sha512 { 512 } else { 256 },
+            release.checksum
+        )));
+    }
+    Ok(digest)
+}
+
+#[derive(Deserialize)]
+struct ConanData {
+    sources: BTreeMap<String, ConanSource>,
+    #[serde(default)]
+    patches: BTreeMap<String, serde_yaml_ng::Value>,
+}
+
+#[derive(Deserialize)]
+struct ConanSource {
+    url: String,
+    sha256: String,
+}
+
+fn conan_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
+    let text = fs::read_to_string(path)?;
+    let data: ConanData =
+        serde_yaml_ng::from_str(&fs::read_to_string(path.with_file_name("conandata.yml"))?)?;
+    let name = import.mapped(
+        conan::attribute(&text, "name")
+            .ok_or_else(|| Error::Invalid("missing literal Conan recipe name".into()))?,
+    )?;
+    let backend = if text.contains("CMake(") || text.contains("cmake_layout(") {
+        Some("cmake")
+    } else if text.contains("Meson(") || text.contains("meson_layout(") {
+        Some("meson")
+    } else {
+        None
+    };
+    import.warn("Conan Python was not executed; review options, generators, toolchain and packaging behavior");
+    let mut versions = Vec::new();
+    for (version, source) in data.sources {
+        let Ok(version) = version.parse::<semver::Version>() else {
+            import.warn(format!("skipped non-SemVer Conan recipe version {version}"));
+            continue;
+        };
+        if !hex(&source.sha256, 64) {
+            return Err(Error::Invalid(format!("{version}: invalid SHA-256")));
+        }
+        if data.patches.contains_key(&version.to_string()) {
+            import.warn(format!("{version}: Conan patches were not applied"));
+        }
+        if conan::attribute(&text, "version").is_none_or(|pin| pin == version.to_string()) {
+            versions.push(Release {
+                version,
+                url: source.url,
+                checksum: source.sha256,
+                sha512: false,
+            });
+        }
+    }
+    versions.sort_by(|a, b| a.version.cmp(&b.version));
+    Ok(Port {
+        name,
+        versions,
+        deps: conan::dependencies(import, &text, true),
+        backend,
+        options: Table::new(),
+    })
+}
+
+fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
+    let meta = vcpkg::Metadata::read(path)?;
+    let old_name = meta
+        .name
+        .as_deref()
+        .ok_or_else(|| Error::Invalid("missing vcpkg port name".into()))?;
+    let name = import.mapped(old_name)?;
+    let version = meta
+        .version()
+        .ok_or_else(|| Error::Invalid("vcpkg port requires a SemVer version".into()))?;
+    let raw_version = meta.raw_version().expect("version was parsed");
+    if raw_version != version.to_string() {
+        import.warn(format!(
+            "normalized vcpkg version {raw_version} to {version}"
+        ));
+    }
+    if meta.port_version > 0 {
+        import.warn(format!(
+            "port-version {} was not folded into the native version",
+            meta.port_version
+        ));
+    }
+    let text = fs::read_to_string(path.with_file_name("portfile.cmake"))?;
+    let mut upstream = None;
+    let mut distfile = None;
+    let mut backend = None;
+    let mut options = Table::new();
+    let mut conditions = 0usize;
+    for (command, args) in commands(&text) {
+        let get = |key| {
+            args.iter()
+                .position(|arg| arg == key)
+                .and_then(|i| args.get(i + 1))
+                .map(String::as_str)
+        };
+        match command.as_str() {
+            "endif" | "endfunction" | "endforeach" | "endmacro" | "endwhile" => {
+                conditions = conditions.saturating_sub(1);
+            }
+            "if" | "function" | "foreach" | "macro" | "while" => {
+                conditions += 1;
+                import.warn(format!(
+                    "review conditional/dynamic portfile command {command}"
+                ));
+            }
+            "vcpkg_from_github" | "vcpkg_download_distfile" if conditions == 0 => {
+                let substitute = |value: &str| {
+                    value
+                        .replace("${VERSION}", raw_version)
+                        .replace("${PORT}", old_name)
+                };
+                let url = if command == "vcpkg_from_github" {
+                    get("REPO").zip(get("REF")).map(|(repo, reference)| {
+                        format!(
+                            "https://github.com/{}/archive/{}.tar.gz",
+                            substitute(repo),
+                            substitute(reference)
+                        )
+                    })
+                } else {
+                    get("URLS").map(substitute)
+                };
+                let checksum = get("SHA512").filter(|sum| hex(sum, 128));
+                if let Some(release) = url
+                    .filter(|url| {
+                        !url.contains('$') && (command == "vcpkg_from_github" || is_archive(url))
+                    })
+                    .zip(checksum)
+                    .map(|(url, checksum)| Release {
+                        version: version.clone(),
+                        url,
+                        checksum: checksum.into(),
+                        sha512: true,
+                    })
+                {
+                    let slot = if command == "vcpkg_from_github" {
+                        &mut upstream
+                    } else {
+                        &mut distfile
+                    };
+                    if slot.is_some() {
+                        import.warn(format!(
+                            "ignoring additional source in {command}; review overlays and mirrors"
+                        ));
+                    } else {
+                        *slot = Some(release);
+                    }
+                } else {
+                    import.warn(format!("could not translate source in {command} (patch, non-archive, or dynamic source)"));
+                }
+                if get("PATCHES").is_some()
+                    || (command == "vcpkg_download_distfile"
+                        && get("URLS").is_some()
+                        && args
+                            .iter()
+                            .filter(|arg| arg.starts_with("https://"))
+                            .count()
+                            > 1)
+                {
+                    import.warn(format!(
+                        "review patches or mirrors in {command}; they were not imported"
+                    ));
+                }
+            }
+            "vcpkg_cmake_configure" | "vcpkg_configure_meson"
+                if conditions == 0 && backend.is_none() =>
+            {
+                let kind = if command == "vcpkg_cmake_configure" {
+                    "cmake"
+                } else {
+                    "meson"
+                };
+                backend = Some(kind);
+                if let Some(start) = args.iter().position(|arg| arg == "OPTIONS") {
+                    for option in args.iter().skip(start + 1).take_while(|arg| {
+                        !matches!(
+                            arg.as_str(),
+                            "OPTIONS_DEBUG" | "OPTIONS_RELEASE" | "MAYBE_UNUSED_VARIABLES"
+                        )
+                    }) {
+                        match option.strip_prefix("-D").and_then(|s| s.split_once('=')) {
+                            Some((key, val)) if !key.is_empty() && !option.contains('$') => {
+                                options.insert(format!("{kind}.{key}"), string(val));
+                            }
+                            _ => {
+                                import.warn(format!("review unsupported {kind} option {option:?}"))
+                            }
+                        }
+                    }
+                }
+                if args
+                    .iter()
+                    .any(|arg| matches!(arg.as_str(), "OPTIONS_DEBUG" | "OPTIONS_RELEASE"))
+                {
+                    import.warn(format!("review profile-specific options in {command}"));
+                }
+            }
+            _ => import.warn(format!("review untranslated portfile command {command}")),
+        }
+    }
+    let release = upstream
+        .or(distfile)
+        .ok_or_else(|| Error::Invalid("no literal vcpkg source URL with SHA-512".into()))?;
+    Ok(Port {
+        name,
+        versions: vec![release],
+        deps: meta.dependencies(import),
+        backend,
+        options,
+    })
+}
+
+fn hex(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn is_archive(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| {
+        [".zip", ".tar.gz", ".tgz"]
+            .iter()
+            .any(|ext| url.path().ends_with(ext))
+    })
+}
+
+fn commands(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut commands = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, ch)) = chars.next() {
+        if ch == '#' {
+            while chars.next_if(|&(_, ch)| ch != '\n').is_some() {}
+        } else if ch.is_ascii_alphabetic() || ch == '_' {
+            while chars
+                .next_if(|&(_, ch)| ch.is_ascii_alphanumeric() || ch == '_')
+                .is_some()
+            {}
+            let end = chars.peek().map_or(text.len(), |&(i, _)| i);
+            while chars.next_if(|&(_, ch)| ch.is_whitespace()).is_some() {}
+            let Some((open, _)) = chars.next_if(|&(_, ch)| ch == '(') else {
+                continue;
+            };
+            let mut depth = 1usize;
+            let mut quoted = false;
+            while let Some((i, ch)) = chars.next() {
+                match ch {
+                    '\\' => {
+                        chars.next();
+                    }
+                    '"' => quoted = !quoted,
+                    '#' if !quoted => while chars.next_if(|&(_, ch)| ch != '\n').is_some() {},
+                    '(' if !quoted => depth += 1,
+                    ')' if !quoted => {
+                        depth -= 1;
+                        if depth == 0 {
+                            let args = shlex::split(&text[open + 1..i]).unwrap_or_default();
+                            commands.push((text[start..end].to_ascii_lowercase(), args));
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    commands
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_pin_is_checked_before_returning_blake3() {
+        let bytes = b"test archive";
+        for (sha512, checksum) in [
+            (
+                false,
+                format!("{:x}", <Sha256 as sha2::Digest>::digest(bytes)),
+            ),
+            (
+                true,
+                format!("{:x}", <Sha512 as sha2::Digest>::digest(bytes)),
+            ),
+        ] {
+            let mut release = Release {
+                version: "1.0.0".parse().unwrap(),
+                url: String::new(),
+                checksum,
+                sha512,
+            };
+            let mut archive = tempfile::tempfile().unwrap();
+            assert_eq!(
+                checked_copy(bytes.as_slice(), &mut archive, &release).unwrap(),
+                Digest::of(bytes)
+            );
+            release.checksum.replace_range(..2, "xx");
+            assert!(
+                checked_copy(bytes.as_slice(), &mut archive, &release)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("mismatch")
+            );
+        }
+        assert!(https("http://example.com/archive").is_err());
+        assert!(https("https://name:pass@example.com/archive").is_err());
+    }
+}

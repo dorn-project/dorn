@@ -59,6 +59,8 @@ pub enum Error {
     Install(#[from] Box<boba_install::Error>),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Migration(#[from] boba_migrate::Error),
 }
 
 #[derive(Parser)]
@@ -118,6 +120,21 @@ enum Command {
         #[arg(long)]
         signing_key: Option<PathBuf>,
     },
+    /// Import a Conan or vcpkg project or package recipe without executing it.
+    Migrate {
+        #[arg(value_enum)]
+        ecosystem: MigrationEcosystem,
+        path: PathBuf,
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+        #[arg(long)]
+        registry: Option<String>,
+        #[arg(long)]
+        map: Option<PathBuf>,
+        /// Download recipe sources and verify their pinned checksums.
+        #[arg(long)]
+        fetch: bool,
+    },
     /// Build the project's locked dependencies.
     Build {
         #[arg(long, value_enum, default_value_t = Profile::Release)]
@@ -167,6 +184,12 @@ enum SbomFormat {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum MigrationEcosystem {
+    Conan,
+    Vcpkg,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum Profile {
     Release,
     Debug,
@@ -210,6 +233,34 @@ pub fn run() -> ExitCode {
             registry,
             signing_key,
         } => commands::publish::run(&cli.manifest_path, &registry, signing_key.as_deref()),
+        Command::Migrate {
+            ecosystem,
+            path,
+            out,
+            registry,
+            map,
+            fetch,
+        } => {
+            if cli.offline && fetch {
+                Err(
+                    boba_migrate::Error::Invalid("--fetch cannot be used with --offline".into())
+                        .into(),
+                )
+            } else {
+                boba_migrate::run(
+                    match ecosystem {
+                        MigrationEcosystem::Conan => boba_migrate::Ecosystem::Conan,
+                        MigrationEcosystem::Vcpkg => boba_migrate::Ecosystem::Vcpkg,
+                    },
+                    &path,
+                    &out,
+                    registry.as_deref(),
+                    map.as_deref(),
+                    fetch,
+                )
+                .map_err(Into::into)
+            }
+        }
         Command::Sbom {
             format: SbomFormat::CyclonedxJson,
             timestamp,

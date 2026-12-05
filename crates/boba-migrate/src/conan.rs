@@ -1,0 +1,194 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use crate::{
+    Error, Import,
+    project::{Dependency, Project},
+};
+
+pub(crate) fn locate(path: &Path) -> Result<(PathBuf, bool), Error> {
+    let path = if path.is_dir() {
+        let txt = path.join("conanfile.txt");
+        if txt.is_file() {
+            txt
+        } else {
+            path.join("conanfile.py")
+        }
+    } else {
+        path.to_owned()
+    };
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some("conanfile.txt") => Ok((path, false)),
+        Some("conanfile.py") => {
+            let recipe = path.with_file_name("conandata.yml").is_file();
+            Ok((path, recipe))
+        }
+        _ => Err(Error::Invalid(
+            "expected conanfile.txt, conanfile.py, or their directory".into(),
+        )),
+    }
+}
+
+pub(crate) fn project(import: &mut Import, path: &Path) -> Result<Project, Error> {
+    let text = fs::read_to_string(path)?;
+    let python = path.extension().is_some_and(|ext| ext == "py");
+    let name = python
+        .then(|| attribute(&text, "name"))
+        .flatten()
+        .unwrap_or("migrated-project")
+        .parse()?;
+    let version = match python.then(|| attribute(&text, "version")).flatten() {
+        Some(raw) => raw.parse()?,
+        None => semver::Version::new(0, 0, 0),
+    };
+    Ok(Project {
+        name,
+        version,
+        deps: dependencies(import, &text, python),
+    })
+}
+
+pub(crate) fn attribute<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .find_map(|line| literal(assignment(line.trim(), key)?))
+}
+
+fn assignment<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let (name, value) = line.split_once('=')?;
+    (name.trim() == key).then(|| value.trim())
+}
+
+fn literal(text: &str) -> Option<&str> {
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (value, rest) = text[1..].split_once(quote)?;
+    (rest.trim().is_empty() && !value.contains('\\')).then_some(value)
+}
+
+pub(crate) fn dependencies(import: &mut Import, text: &str, python: bool) -> Vec<Dependency> {
+    let mut deps = Vec::<Dependency>::new();
+    let mut add = |import: &mut Import, line: usize, reference: &str| match reference
+        .split_once('/')
+        .and_then(|(name, value)| {
+            Some(Dependency {
+                name: import.mapped(name).ok()?,
+                req: requirement(value)?,
+                cfg: None,
+                features: vec![],
+                default_features: true,
+            })
+        }) {
+        Some(dep) if !deps.iter().any(|given| given.name == dep.name) => deps.push(dep),
+        _ => import.warn(format!(
+            "line {line}: unsupported or repeated Conan reference {reference:?}"
+        )),
+    };
+    let mut section = "";
+    let mut requirements_indent = None;
+    let mut body_indent = None;
+    let mut lines = text.lines().enumerate().peekable();
+    while let Some((index, raw)) = lines.next() {
+        let line = raw.trim();
+        let number = index + 1;
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        if !python {
+            if let Some(heading) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                section = heading;
+            } else {
+                match section {
+                    "requires" => add(import, number, line),
+                    "tool_requires" | "build_requires" => {
+                        import.warn(format!("line {number}: skipped tool dependency {line}"))
+                    }
+                    "options" => import.warn(format!(
+                        "line {number}: translate Conan option {line:?} into native build options"
+                    )),
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start().len();
+        if requirements_indent.is_some_and(|depth| indent <= depth) {
+            requirements_indent = None;
+            body_indent = None;
+        }
+        if line == "def requirements(self):" {
+            requirements_indent = Some(indent);
+            continue;
+        }
+        if requirements_indent.is_some() && body_indent.is_none() {
+            body_indent = Some(indent);
+        }
+        let line = line.split(" #").next().unwrap_or(line).trim_end();
+        if let Some(value) = assignment(line, "requires") {
+            let mut value = value.to_owned();
+            let delimited = value.starts_with('(') || value.starts_with('[');
+            if delimited {
+                while !(value.ends_with(')') || value.ends_with(']')) {
+                    let Some((_, next)) = lines
+                        .next_if(|(_, next)| next.trim_start().starts_with(['"', '\'', ')', ']']))
+                    else {
+                        break;
+                    };
+                    value.push_str(next.trim());
+                }
+            }
+            let sequence = value
+                .strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .or_else(|| value.strip_prefix('[').and_then(|s| s.strip_suffix(']')));
+            let refs = match sequence {
+                Some(items) if items.trim().is_empty() => Some(Vec::new()),
+                Some(items) => items
+                    .trim_end_matches(',')
+                    .split(',')
+                    .map(|item| literal(item.trim()))
+                    .collect::<Option<Vec<_>>>(),
+                None => literal(&value).map(|s| vec![s]),
+            };
+            if let Some(refs) = refs {
+                for reference in refs {
+                    add(import, number, reference);
+                }
+            } else {
+                import.warn(format!(
+                    "line {number}: review dynamic Conan requires assignment"
+                ));
+            }
+        } else if line.contains("requires") || line.contains("requirements") {
+            let reference = line
+                .strip_prefix("self.requires(")
+                .and_then(|s| s.strip_suffix(')'))
+                .and_then(literal);
+            if let (Some(reference), true) = (reference, body_indent == Some(indent)) {
+                add(import, number, reference);
+            } else {
+                import.warn(format!(
+                    "line {number}: review Conan requirements statement: {line}"
+                ));
+            }
+        }
+    }
+    deps
+}
+
+fn requirement(value: &str) -> Option<semver::VersionReq> {
+    if let Some(range) = value.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let parts = range.split_whitespace().collect::<Vec<_>>();
+        if parts.is_empty()
+            || parts
+                .iter()
+                .any(|part| !part.starts_with(['>', '<', '=', '~', '^']))
+        {
+            return None;
+        }
+        parts.join(", ").parse().ok()
+    } else {
+        let version = crate::numeric_semver(value)?;
+        format!("={version}").parse().ok()
+    }
+}

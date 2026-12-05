@@ -23,6 +23,7 @@ boba-recipe = { path = "crates/boba-recipe" }
 boba-cache = { path = "crates/boba-cache" }
 boba-build = { path = "crates/boba-build" }
 boba-install = { path = "crates/boba-install" }
+boba-migrate = { path = "crates/boba-migrate" }
 assert_cmd = "2"
 base64 = "0.22"
 blake3 = "1"
