@@ -93,6 +93,11 @@ class Demo(ConanFile):
     let out = dir.path().join("empty");
     run(Vcpkg, &empty, &out, None, None, false).unwrap();
     assert!(
+        !fs::read_to_string(out.join("boba.toml"))
+            .unwrap()
+            .contains("[registries.")
+    );
+    assert!(
         Manifest::from_path(out.join("boba.toml"))
             .unwrap()
             .dependencies()

@@ -21,22 +21,22 @@ pub(crate) struct Project {
 
 impl Project {
     pub fn manifest(self, import: &Import) -> Table {
-        let mut root = table([
-            (
-                "package",
-                Value::Table(table([
-                    ("name", string(self.name)),
-                    ("version", string(self.version)),
-                ])),
-            ),
-            (
-                "registries",
+        let mut root = table([(
+            "package",
+            Value::Table(table([
+                ("name", string(self.name)),
+                ("version", string(self.version)),
+            ])),
+        )]);
+        if !self.deps.is_empty() {
+            root.insert(
+                "registries".into(),
                 Value::Table(table([(
                     &import.registry,
                     Value::Table(table([("url", string("./registry"))])),
                 )])),
-            ),
-        ]);
+            );
+        }
         let mut groups = BTreeMap::<_, Table>::new();
         for dep in self.deps {
             let mut data = dep.data("version");

@@ -614,7 +614,8 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   the pair until both replacements finish. HTTP publication is deferred.
 - `boba migrate conan|vcpkg <path> [--out <dir>] [--registry <alias>] [--map <file.toml>] [--fetch]`
   writes new files only. Project inputs produce `boba.toml` and `MIGRATION.md`.
-  The selected alias points at a placeholder `./registry`; populate it or edit the URL.
+  Projects with imported dependencies point the selected alias at a placeholder
+  `./registry`; populate it or edit the URL. Empty projects omit the registry.
   A mapping file is a flat TOML table, e.g. `"conan:fmt" = "vendor/fmt"`.
   Unmapped names fall back to their ecosystem namespace, except the built-in
   mappings for zlib, fmt, and spdlog. Conan exact references stay exact; simple
