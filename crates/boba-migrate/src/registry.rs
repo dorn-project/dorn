@@ -166,9 +166,18 @@ impl ForeignIndex for ConanCenter {
         for (raw, Folder { folder }) in config.versions {
             if !folders.contains_key(&folder) {
                 let dir = format!("recipes/{port}/{folder}");
-                folders.insert(folder.clone(), conan_folder(port, &dir, source, read)?);
+                let parsed = match conan_folder(port, &dir, source, read) {
+                    Ok(parsed) => Ok(parsed),
+                    // A broken folder only makes its own versions unusable.
+                    Err(RegistryError::Index(reason)) => Err(reason),
+                    Err(error) => return Err(error),
+                };
+                folders.insert(folder.clone(), parsed);
             }
-            let release = conan_release(&raw, &folders[&folder]);
+            let release = folders[&folder]
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|folder| conan_release(&raw, folder));
             releases.push((raw, release));
         }
         Ok(releases)

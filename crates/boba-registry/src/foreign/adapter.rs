@@ -352,7 +352,11 @@ impl Registry for ForeignRegistry {
             .collect();
         let overlaid: Vec<_> = packages.keys().cloned().collect();
         let mut unusable = Vec::new();
-        for (spelling, release) in self.releases(port)? {
+        let releases = match self.releases(port) {
+            Err(Error::Offline(_)) if !packages.is_empty() => Vec::new(),
+            releases => releases?,
+        };
+        for (spelling, release) in releases {
             let release = match release {
                 Ok(release)
                     if overlaid
@@ -376,15 +380,17 @@ impl Registry for ForeignRegistry {
             };
             // Stand-in until `package` downloads the archive; a lock that kept it fails `fetch_source`.
             let checksum = Digest::of(format!("boba-foreign-pin:{algorithm}:{hex}").as_bytes());
-            let version = release.version.clone();
-            if packages
-                .insert(version.clone(), self.summary(name, release, checksum))
-                .is_some()
-            {
-                return Err(Error::Index(format!(
-                    "{name}: duplicate upstream version {version}"
-                )));
+            if let Some(prior) = packages.get(&release.version) {
+                unusable.push(format!(
+                    "{spelling}: duplicates version {}",
+                    prior.id.version
+                ));
+                continue;
             }
+            packages.insert(
+                release.version.clone(),
+                self.summary(name, release, checksum),
+            );
         }
         if packages.is_empty() && !unusable.is_empty() {
             return Err(Error::Index(format!(
@@ -397,6 +403,9 @@ impl Registry for ForeignRegistry {
 
     /// Downloads (or reuses the cached) archive, verifies its pin, and reports its BLAKE3.
     fn package(&self, id: &PackageId) -> Result<PackageSummary, Error> {
+        if id.source != self.source {
+            return Err(Error::MissingSource(id.clone()));
+        }
         if let Some(summary) = self.overlay_package(id)? {
             return Ok(summary);
         }

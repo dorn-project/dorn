@@ -263,6 +263,29 @@ fn overlays_replace_upstream_versions_and_serve_their_archives() {
     assert_eq!(package.dependencies[0].source, conan());
     assert_eq!(package.build.backend, "recipe");
     assert_eq!(registry.package(&package.id).unwrap(), *package);
+    let elsewhere = PackageId {
+        source: SourceId::default_registry(),
+        ..package.id.clone()
+    };
+    assert!(matches!(
+        registry.package(&elsewhere),
+        Err(Error::MissingSource(_))
+    ));
+    let uncached = tempfile::tempdir().unwrap();
+    let offline = ForeignRegistry::new(
+        conan(),
+        "http://127.0.0.1:9/",
+        uncached.path(),
+        true,
+        Some(LocalRegistry::open(&overlay).unwrap()),
+        Box::new(Lines),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        offline.versions(&"conan/demo".parse().unwrap()).unwrap(),
+        packages
+    );
     let cas_dir = tempfile::tempdir().unwrap();
     let cas = LocalCas::open(cas_dir.path()).unwrap();
     registry

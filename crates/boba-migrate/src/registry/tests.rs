@@ -291,18 +291,37 @@ fn missing_ports_and_unreadable_metadata_are_reported() {
     );
     write(root.path(), &[("recipes/bad/config.yml", "versions: [")]);
     assert!(conan.versions(&"conan/bad".parse().unwrap()).is_err());
+    let sha = "a".repeat(64);
     write(
         root.path(),
-        &[(
-            "recipes/gone/config.yml",
-            "versions:\n  \"1.0.0\": {folder: all}\n",
-        )],
+        &[
+            (
+                "recipes/gone/config.yml",
+                "versions:\n  \"1.0.0\": {folder: all}\n  \"1.1\": {folder: ok}\n  \"1.1.0\": {folder: ok}\n",
+            ),
+            (
+                "recipes/gone/ok/conanfile.py",
+                &RECIPE.replace("\"demo\"", "\"gone\""),
+            ),
+            (
+                "recipes/gone/ok/conandata.yml",
+                &format!(
+                    "sources:\n  \"1.1\":\n    url: https://example.org/a.tar.gz\n    sha256: {sha}\n  \"1.1.0\":\n    url: https://example.org/b.tar.gz\n    sha256: {sha}\n"
+                ),
+            ),
+        ],
     );
-    let error = conan.versions(&"conan/gone".parse().unwrap()).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("missing recipes/gone/all/conanfile.py"),
-        "{error}"
+    let gone: PackageName = "conan/gone".parse().unwrap();
+    // A broken folder and a duplicate spelling do not hide the remaining release.
+    let packages = conan.versions(&gone).unwrap();
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].id.version.to_string(), "1.1.0");
+    assert_eq!(
+        packages[0].download_url.as_deref(),
+        Some("https://example.org/a.tar.gz")
+    );
+    assert_eq!(
+        conan.unsupported(&gone).unwrap(),
+        ["conan/gone 1.0.0: missing recipes/gone/all/conanfile.py"]
     );
 }
