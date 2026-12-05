@@ -66,7 +66,7 @@ pub(crate) fn run(
     };
     let Project {
         registries, roots, ..
-    } = load_project(manifest_path, paths, offline)?;
+    } = load_project(manifest_path, paths, offline, false)?;
     let policy = if old_lock.is_some() {
         VersionPolicy::PreferLocked
     } else {
@@ -129,7 +129,7 @@ fn optimize_or_fallback(
         let (tx, rx) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
             let result = (|| {
-                let project = load_project(&manifest, paths.as_ref(), offline)?;
+                let project = load_project(&manifest, paths.as_ref(), offline, true)?;
                 optimize(
                     &request,
                     &project.registries,
@@ -524,6 +524,7 @@ pub(super) fn load_project(
     manifest_path: &Path,
     paths: Option<&CachePaths>,
     offline: bool,
+    memoize_indexes: bool,
 ) -> Result<Project, Error> {
     let read = |path: &Path| {
         fs::read_to_string(path).map_err(|source| Error::Io {
@@ -597,6 +598,7 @@ pub(super) fn load_project(
             &dir,
             paths,
             offline,
+            memoize_indexes,
             &mut definitions,
             &mut adapters,
         )?;
@@ -623,14 +625,19 @@ pub(super) fn load_project(
     let default = SourceId::default_registry();
     if let Some(paths) = paths {
         if !adapters.contains_key(&default) {
-            adapters.insert(
+            let adapter = SparseHttpRegistry::open(
+                boba_core::DEFAULT_REGISTRY_URL,
                 default.clone(),
-                Box::new(SparseHttpRegistry::open(
-                    boba_core::DEFAULT_REGISTRY_URL,
-                    default,
-                    &paths.root.join("registry"),
-                    offline,
-                )?),
+                &paths.root.join("registry"),
+                offline,
+            )?;
+            adapters.insert(
+                default,
+                Box::new(if memoize_indexes {
+                    adapter.memoize_indexes()
+                } else {
+                    adapter
+                }),
             );
         }
     }
@@ -654,6 +661,7 @@ fn registries(
     dir: &Path,
     paths: Option<&CachePaths>,
     offline: bool,
+    memoize_indexes: bool,
     definitions: &mut BTreeMap<SourceId, (OsString, Vec<String>)>,
     registries: &mut Registries,
 ) -> Result<BTreeMap<SourceId, SourceId>, Error> {
@@ -683,16 +691,21 @@ fn registries(
                 let Some(paths) = paths else {
                     return Err(Error::MissingCache);
                 };
+                let adapter = SparseHttpRegistry::open_pinned(
+                    index,
+                    source.clone(),
+                    &paths.root.join("registry"),
+                    offline,
+                    &keys,
+                )?;
                 (
                     source.clone(),
                     index.into(),
-                    Box::new(SparseHttpRegistry::open_pinned(
-                        index,
-                        source.clone(),
-                        &paths.root.join("registry"),
-                        offline,
-                        &keys,
-                    )?),
+                    Box::new(if memoize_indexes {
+                        adapter.memoize_indexes()
+                    } else {
+                        adapter
+                    }),
                 )
             } else {
                 let root = if index.starts_with("file://") {

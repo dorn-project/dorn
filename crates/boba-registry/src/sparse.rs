@@ -1,5 +1,6 @@
 use std::{
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
+    collections::BTreeMap,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -24,6 +25,7 @@ pub struct SparseHttpRegistry {
     offline: bool,
     agent: Agent,
     checked_config: OnceCell<()>,
+    indexes: Option<RefCell<BTreeMap<PackageName, Vec<Entry>>>>,
     keys: Vec<ed25519_dalek::VerifyingKey>,
 }
 
@@ -76,6 +78,7 @@ impl SparseHttpRegistry {
             offline,
             agent,
             checked_config: OnceCell::new(),
+            indexes: None,
             keys: Vec::new(),
         })
     }
@@ -173,7 +176,26 @@ impl SparseHttpRegistry {
             .map_err(|e| Error::Index(e.to_string()))
     }
 
+    /// Reuse verified package indexes for the lifetime of this adapter.
+    pub fn memoize_indexes(mut self) -> Self {
+        self.indexes = Some(RefCell::default());
+        self
+    }
+
     fn entries(&self, name: &PackageName) -> Result<Vec<Entry>, Error> {
+        if let Some(indexes) = &self.indexes {
+            if let Some(entries) = indexes.borrow().get(name) {
+                return Ok(entries.clone());
+            }
+            let entries = self.load_entries(name)?;
+            indexes.borrow_mut().insert(name.clone(), entries.clone());
+            Ok(entries)
+        } else {
+            self.load_entries(name)
+        }
+    }
+
+    fn load_entries(&self, name: &PackageName) -> Result<Vec<Entry>, Error> {
         if self.checked_config.get().is_none() {
             let text = self
                 .metadata("config.toml")?
@@ -380,6 +402,56 @@ mod tests {
         ));
         assert!(crate::signing::keys(&["ed25519:bad".into()]).is_err());
         server.join().unwrap();
+    }
+
+    #[test]
+    fn memoized_index_serves_resolver_and_exact_lookups_without_another_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let config = format!("index = 1\nprotocol = 'boba'\nurl = '{DEFAULT_REGISTRY_URL}'\n");
+        let entry = format!(
+            "[[version]]\nversion = '1.0.0'\nchecksum = '{}'\narchive = 'archive.tar.gz'\n",
+            Digest::of(b"archive")
+        );
+        let server = thread::spawn(move || {
+            for (path, body) in [("config.toml", config), ("index/pkg.toml", entry)] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut lines = BufReader::new(&mut stream).lines();
+                assert_eq!(
+                    lines.next().unwrap().unwrap(),
+                    format!("GET /{path} HTTP/1.1")
+                );
+                for line in lines {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let registry = SparseHttpRegistry::new(
+            &base,
+            SourceId::default_registry(),
+            cache.path(),
+            false,
+            false,
+        )
+        .unwrap()
+        .memoize_indexes();
+        let name = "pkg".parse().unwrap();
+        let versions = registry.versions(&name).unwrap();
+        server.join().unwrap();
+        assert_eq!(registry.versions(&name).unwrap(), versions);
+        assert_eq!(registry.package(&versions[0].id).unwrap(), versions[0]);
     }
 
     #[test]

@@ -39,7 +39,7 @@ struct Index {
     version: Vec<Entry>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
     pub version: Version,
@@ -57,7 +57,7 @@ pub(super) struct Entry {
     build: PackageBuild,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Dependency {
     name: PackageName,
