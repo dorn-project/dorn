@@ -8,14 +8,15 @@ no-default-features = false
 [advisories]
 version = 2
 ignore = [
-    { id = "RUSTSEC-2026-0009", reason = "time =0.3.41 is pinned for MSRV 1.85; Dorn uses formatting only and never parses RFC 2822 input" },
-    { id = "RUSTSEC-2026-0367", reason = "dorn-build::staging iterates entries with ZipArchive::by_index and never calls ZipArchive::extract" },
-    { id = "RUSTSEC-2026-0368", reason = "dorn-build::staging validates all paths and symlink targets itself and never calls ZipArchive::extract" },
-    { id = "RUSTSEC-2026-0369", reason = "dorn-build::staging never calls ZipStreamReader::extract or ZipArchive::extract" },
-    { id = "RUSTSEC-2026-0429", reason = "dorn-build::staging never calls ZipArchive::extract" },
-    { id = "RUSTSEC-2026-0545", reason = "zip is built with default-features = false, features = [\"deflate\"]; aes-crypto is disabled" },
-    { id = "RUSTSEC-2026-0548", reason = "dorn-build::staging uses ZipArchive::by_index, not ZipStreamReader" },
-    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend bug in curve25519-dalek 4.1.3 affects nightly builds only; Dorn builds on stable Rust" },
+    # No MSRV-1.85-compatible fixed version of `zip` exists (patched `zip >= 9.0.5` requires Rust 1.88).
+    # `dorn-build::staging` only iterates entries via `ZipArchive::by_index` with `deflate` enabled,
+    # validates all paths and symlink targets itself, and never calls `extract`, `ZipStreamReader`, or `aes-crypto`.
+    { id = "RUSTSEC-2026-0367", reason = "no fixed zip version supports MSRV 1.85 (zip >= 9.0.5 requires Rust 1.88); dorn-build::staging uses ZipArchive::by_index and never calls ZipArchive::extract" },
+    { id = "RUSTSEC-2026-0368", reason = "no fixed zip version supports MSRV 1.85 (zip >= 9.0.5 requires Rust 1.88); dorn-build::staging validates all paths and symlink targets itself and never calls ZipArchive::extract" },
+    { id = "RUSTSEC-2026-0369", reason = "no fixed zip version supports MSRV 1.85 (zip >= 9.0.5 requires Rust 1.88); dorn-build::staging never calls ZipStreamReader::extract or ZipArchive::extract" },
+    { id = "RUSTSEC-2026-0429", reason = "no fixed zip version supports MSRV 1.85 (zip >= 9.0.5 requires Rust 1.88); dorn-build::staging never calls ZipArchive::extract" },
+    { id = "RUSTSEC-2026-0545", reason = "no fixed zip version supports MSRV 1.85 (zip >= 9.0.5 requires Rust 1.88); zip is built with default-features = false, features = [\"deflate\"] (aes-crypto disabled)" },
+    { id = "RUSTSEC-2026-0548", reason = "no fixed zip version supports MSRV 1.85 (zip >= 9.0.5 requires Rust 1.88); dorn-build::staging uses ZipArchive::by_index, not ZipStreamReader" },
 ]
 
 [licenses]
