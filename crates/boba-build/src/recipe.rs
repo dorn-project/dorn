@@ -459,7 +459,10 @@ impl Driver<'_> {
                 if self.ctx.toolchain.target.os != Os::Windows {
                     args.push("-fPIC".into());
                 }
-                self.deployment(&mut args);
+                args.extend(darwin_args(
+                    self.ctx.darwin_target(),
+                    self.ctx.darwin_sdk_path(),
+                ));
             }
             if let Some(standard) = standards[usize::from(cxx)] {
                 args.push(prefixed(
@@ -494,12 +497,6 @@ impl Driver<'_> {
             objects.push(object);
         }
         Ok((objects, any_cxx))
-    }
-
-    fn deployment(&self, args: &mut Vec<OsString>) {
-        if let boba_abi::CRuntime::Darwin { min_os } = &self.ctx.abi.c_runtime {
-            args.push(prefixed("-mmacosx-version-min=", min_os.to_string()));
-        }
     }
 
     fn archive(&self, objects: &[PathBuf], output: &Path) -> Result<(), Error> {
@@ -542,17 +539,28 @@ impl Driver<'_> {
                 args.push(prefixed("/IMPLIB:", output.with_extension("lib")));
             }
         } else {
+            let darwin = self.ctx.toolchain.target.os == Os::Macos;
             if shared {
-                args.push(
-                    if self.ctx.toolchain.target.os == Os::Macos {
-                        "-dynamiclib"
-                    } else {
-                        "-shared"
-                    }
-                    .into(),
-                );
+                args.push(if darwin { "-dynamiclib" } else { "-shared" }.into());
+                if darwin {
+                    let filename = output
+                        .file_name()
+                        .ok_or_else(|| invalid("missing library filename"))?;
+                    args.extend([
+                        "-Xlinker".into(),
+                        "-install_name".into(),
+                        "-Xlinker".into(),
+                        prefixed("@rpath/", filename),
+                    ]);
+                }
             }
-            self.deployment(&mut args);
+            if darwin {
+                args.push("-Wl,-rpath,@loader_path/../lib".into());
+            }
+            args.extend(darwin_args(
+                self.ctx.darwin_target(),
+                self.ctx.darwin_sdk_path(),
+            ));
             args.extend(["-o".into(), output.as_os_str().into()]);
         }
         for prefix in &self.ctx.dependency_prefixes {
@@ -580,6 +588,25 @@ impl Driver<'_> {
                 .any(|link| matches!(link, Link::Local(_, true)));
         process(self.ctx, self.compiler(cxx)?, &args, None)
     }
+}
+
+fn darwin_args(
+    target: Option<(&str, &boba_core::Version)>,
+    sdk: Option<&Path>,
+) -> impl Iterator<Item = OsString> {
+    target
+        .into_iter()
+        .flat_map(|(arch, min_os)| {
+            [
+                "-arch".into(),
+                arch.into(),
+                prefixed("-mmacosx-version-min=", min_os.to_string()),
+            ]
+        })
+        .chain(
+            sdk.into_iter()
+                .flat_map(|path| ["-isysroot".into(), path.as_os_str().into()]),
+        )
 }
 
 enum Link {
@@ -673,6 +700,27 @@ fn build_library(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darwin_driver_flags_include_architecture_and_minimum_os() {
+        let version = boba_core::Version::new(11, 0, 0);
+        assert_eq!(
+            darwin_args(Some(("arm64", &version)), None).collect::<Vec<_>>(),
+            ["-arch", "arm64", "-mmacosx-version-min=11.0.0"]
+        );
+        assert_eq!(
+            darwin_args(Some(("arm64", &version)), Some(Path::new("/SDK test.sdk")))
+                .collect::<Vec<_>>(),
+            [
+                "-arch",
+                "arm64",
+                "-mmacosx-version-min=11.0.0",
+                "-isysroot",
+                "/SDK test.sdk"
+            ]
+        );
+        assert_eq!(darwin_args(None, None).count(), 0);
+    }
 
     #[test]
     fn step_without_sandbox_requires_opt_in() {

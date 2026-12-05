@@ -10,12 +10,12 @@ pub mod staging;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BinaryHeap},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
-use boba_abi::AbiProfile;
+use boba_abi::{AbiProfile, CRuntime};
 use boba_cache::BuildKey;
-use boba_core::{Arch, Os, PackageId, Target};
+use boba_core::{Arch, Os, PackageId, Target, Version};
 use boba_toolchain::{ProbeEnv, Toolchain};
 
 pub use autotools::AutotoolsBackend;
@@ -32,6 +32,8 @@ pub enum Error {
     InvalidDependency { unit: usize, dependency: usize },
     #[error("build I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("configure option {option}: {reason}")]
+    ConfigureOption { option: String, reason: String },
     #[error("{0} was not found on PATH")]
     ProgramNotFound(&'static str),
     #[error("{0} is not supported on this platform")]
@@ -155,10 +157,39 @@ fn cross_arch(host: &Target, target: &Target) -> Result<Option<&'static str>, Er
     match (&host.os, &target.os, &target.arch) {
         (Os::Linux, Os::Linux, Arch::Aarch64) => Ok(Some("aarch64")),
         (Os::Linux, Os::Linux, Arch::X86_64) => Ok(Some("x86_64")),
+        (Os::Macos, Os::Macos, Arch::Aarch64) => Ok(Some("arm64")),
+        (Os::Macos, Os::Macos, Arch::X86_64) => Ok(Some("x86_64")),
         _ => Err(Error::UnsupportedCross {
             host: host.to_string(),
             target: target.to_string(),
         }),
+    }
+}
+
+impl BuildContext {
+    fn darwin_sdk_path(&self) -> Option<&Path> {
+        if self.toolchain.target.os != Os::Macos {
+            return None;
+        }
+        self.toolchain
+            .apple_sdk
+            .as_ref()
+            .map(|sdk| sdk.path.as_path())
+    }
+
+    fn darwin_target(&self) -> Option<(&'static str, &Version)> {
+        if self.toolchain.target.os != Os::Macos {
+            return None;
+        }
+        let arch = match self.toolchain.target.arch {
+            Arch::Aarch64 => "arm64",
+            Arch::X86_64 => "x86_64",
+            Arch::Other(_) => return None,
+        };
+        let CRuntime::Darwin { min_os } = self.toolchain.runtime.as_ref()? else {
+            return None;
+        };
+        Some((arch, min_os))
     }
 }
 

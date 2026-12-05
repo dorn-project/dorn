@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Write},
     num::NonZeroUsize,
@@ -11,11 +12,11 @@ use boba_build::{
 };
 use boba_cache::{BinaryCache, LocalBinaryCache, RemoteBinaryCache};
 use boba_cas::LocalCas;
-use boba_core::{PackageSummary, Target};
+use boba_core::{Os, PackageSummary, Target};
 use boba_planner::{
     Action, BuildConfig, CostModel, GreedyPlanner, PlanRequest, PlannedUnit, Planner,
 };
-use boba_toolchain::{ProbeEnv, Toolchain};
+use boba_toolchain::{AppleSdk, ProbeEnv, Toolchain};
 
 use crate::{Error, paths::CachePaths};
 
@@ -154,7 +155,10 @@ pub(super) fn build(
             }
         };
         backends.insert(package.clone(), backend);
-        configs.insert(package.key(), vec![build_config(summary, &target, profile)]);
+        configs.insert(
+            package.key(),
+            vec![build_config(summary, &toolchain, profile)],
+        );
     }
     let remote = project
         .cache
@@ -203,6 +207,49 @@ pub(super) fn build(
     Ok(plan.units)
 }
 
+fn record_sdk_options(options: &mut BTreeMap<String, String>, os: &Os, sdk: Option<&AppleSdk>) {
+    options.remove("boba.apple-sdk-path");
+    options.remove("boba.apple-sdk-version");
+    if let (Os::Macos, Some(sdk)) = (os, sdk) {
+        options.insert(
+            "boba.apple-sdk-path".into(),
+            sdk.path.to_string_lossy().into_owned(),
+        );
+        options.insert("boba.apple-sdk-version".into(), sdk.version.to_string());
+    }
+}
+
+fn record_backend_options(
+    options: &mut BTreeMap<String, String>,
+    backend: &str,
+    host: &Target,
+    target: &Target,
+) {
+    match (&target.os, backend) {
+        (Os::Linux, "cmake" | "meson") => {
+            options.insert("boba.elf-rpath".into(), "origin-v1".into());
+            if backend == "meson" && host != target {
+                options.insert("boba.meson-cross-pkg-config".into(), "1".into());
+            }
+        }
+        (Os::Macos, "cmake") => {
+            let revision = if host == target { "5" } else { "6-cross" };
+            options.insert("boba.darwin-backend-args".into(), revision.into());
+        }
+        (Os::Macos, "meson") => {
+            let revision = if host == target { "9" } else { "9-cross" };
+            options.insert("boba.darwin-backend-args".into(), revision.into());
+        }
+        (Os::Macos, "recipe") => {
+            options.insert("boba.darwin-backend-args".into(), "1".into());
+        }
+        (Os::Macos, "autotools") => {
+            options.insert("boba.darwin-backend-args".into(), "1".into());
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn toolchain(env: &ProbeEnv, target: &Target) -> Result<Toolchain, Error> {
     let (candidates, errors) = boba_toolchain::detect(env);
     candidates
@@ -218,17 +265,27 @@ pub(super) fn toolchain(env: &ProbeEnv, target: &Target) -> Result<Toolchain, Er
         })
 }
 
-pub(super) fn build_config(summary: PackageSummary, target: &Target, profile: &str) -> BuildConfig {
+pub(super) fn build_config(
+    summary: PackageSummary,
+    toolchain: &Toolchain,
+    profile: &str,
+) -> BuildConfig {
     let mut options = summary.build.options;
     options.remove("boba.language");
     if let Some(language) = summary.language {
         options.insert("boba.language".into(), language);
     }
-    if matches!(summary.build.backend.as_str(), "cmake" | "meson")
-        && target.os == boba_core::Os::Linux
-    {
-        options.insert("boba.elf-rpath".into(), "origin-v1".into());
-    }
+    record_backend_options(
+        &mut options,
+        &summary.build.backend,
+        &Target::host(),
+        &toolchain.target,
+    );
+    record_sdk_options(
+        &mut options,
+        &toolchain.target.os,
+        toolchain.apple_sdk.as_ref(),
+    );
     options.insert("boba.backend".into(), summary.build.backend);
     BuildConfig {
         profile: profile.into(),
@@ -241,5 +298,62 @@ pub(super) struct UnitCompileCost;
 impl CostModel for UnitCompileCost {
     fn compile_cost(&self, _: &PlannedUnit) -> u64 {
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use boba_cache::{BuildKey, BuildKeyInput};
+    use boba_core::{Digest, PackageId, SourceId};
+
+    use super::*;
+
+    #[test]
+    fn darwin_backend_revision_invalidates_old_cache_keys() {
+        for backend in ["cmake", "meson", "recipe", "autotools"] {
+            let mut input = BuildKeyInput {
+                package: PackageId {
+                    name: "test".parse().unwrap(),
+                    version: "1.0.0".parse().unwrap(),
+                    source: SourceId::default_registry(),
+                },
+                source_checksum: Digest::of(b"same source"),
+                abi_fingerprint: Digest::of(b"same ABI"),
+                options: BTreeMap::from([("boba.backend".into(), backend.into())]),
+                dependency_keys: Vec::new(),
+            };
+            let stale_key = BuildKey::compute(&input);
+            let target = "aarch64-macos".parse().unwrap();
+            record_backend_options(&mut input.options, backend, &target, &target);
+            let native_key = BuildKey::compute(&input);
+            assert_ne!(native_key, stale_key);
+            if matches!(backend, "cmake" | "meson") {
+                let other_host = "x86_64-macos".parse().unwrap();
+                record_backend_options(&mut input.options, backend, &other_host, &target);
+                assert_ne!(BuildKey::compute(&input), native_key);
+            }
+        }
+    }
+
+    #[test]
+    fn selected_sdk_path_and_version_change_keyed_options_independently() {
+        let mut options = BTreeMap::new();
+        let mut sdk = AppleSdk {
+            path: "/SDKs/macOS.sdk".into(),
+            version: "26.5.0".parse().unwrap(),
+            deployment_target: "11.0.0".parse().unwrap(),
+            libtool: None,
+        };
+        record_sdk_options(&mut options, &Os::Macos, Some(&sdk));
+        let previous = options.clone();
+        sdk.path = "/other/macOS.sdk".into();
+        record_sdk_options(&mut options, &Os::Macos, Some(&sdk));
+        assert_ne!(options, previous);
+        let previous = options.clone();
+        sdk.version = "26.6.0".parse().unwrap();
+        record_sdk_options(&mut options, &Os::Macos, Some(&sdk));
+        assert_ne!(options, previous);
+        record_sdk_options(&mut options, &Os::Macos, None);
+        assert!(options.is_empty());
     }
 }

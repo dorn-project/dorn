@@ -30,6 +30,12 @@ impl BuildBackend for AutotoolsBackend {
             }));
             let cross = ctx.cross_arch()?.is_some();
             if cross {
+                if ctx.toolchain.target.os != boba_core::Os::Linux {
+                    return Err(Error::UnsupportedCross {
+                        host: ctx.host.to_string(),
+                        target: ctx.toolchain.target.to_string(),
+                    });
+                }
                 args.extend([
                     format!("--build={}", ctx.host).into(),
                     format!("--host={}", ctx.toolchain.target).into(),
@@ -49,10 +55,14 @@ impl BuildBackend for AutotoolsBackend {
                 } else {
                     "-O2"
                 };
+                let mut flags = flags.to_owned();
+                if let Some((_, min_os)) = ctx.darwin_target() {
+                    flags.push_str(&format!(" -mmacosx-version-min={min_os}"));
+                }
                 cmd.current_dir(&ctx.build_dir)
                     .env("CC", &ctx.toolchain.cc)
-                    .env("CFLAGS", flags)
-                    .env("CXXFLAGS", flags)
+                    .env("CFLAGS", &flags)
+                    .env("CXXFLAGS", &flags)
                     .env(
                         "PKG_CONFIG_PATH",
                         std::env::join_paths(pkg_config).map_err(io::Error::other)?,

@@ -121,6 +121,78 @@ pub trait BinaryCache {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn capture_classifies_macho_load_paths() {
+        use goblin::mach::load_command::{LC_ID_DYLIB, LC_LOAD_DYLIB, LC_RPATH};
+
+        fn mach(paths: &[(u32, &str)]) -> Vec<u8> {
+            let mut commands = Vec::new();
+            for &(cmd, path) in paths {
+                let offset: usize = if cmd == LC_RPATH { 12 } else { 24 };
+                let size = (offset + path.len() + 1).next_multiple_of(8);
+                let start = commands.len();
+                for value in [cmd, size as u32, offset as u32] {
+                    commands.extend_from_slice(&value.to_le_bytes());
+                }
+                commands.resize(start + offset, 0);
+                commands.extend_from_slice(path.as_bytes());
+                commands.resize(start + size, 0);
+            }
+            let mut image = [
+                0xfeedfacf_u32,
+                0x0100000c,
+                0,
+                6,
+                paths.len() as u32,
+                commands.len() as u32,
+                0,
+                0,
+            ]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+            image.extend(commands);
+            image
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let cas = LocalCas::open(temp.path().join("cas")).unwrap();
+        let stage = temp.path().join("stage");
+        fs::create_dir(&stage).unwrap();
+        let clean = mach(&[
+            (LC_ID_DYLIB, "@rpath/libx.dylib"),
+            (LC_LOAD_DYLIB, "/usr/lib/libSystem.B.dylib"),
+            (LC_RPATH, "@loader_path/../lib"),
+        ]);
+        let dirty = mach(&[(LC_LOAD_DYLIB, "/build/libx.dylib")]);
+        for (name, image, needs_relocation) in [
+            ("clean", clean.clone(), false),
+            ("id", mach(&[(LC_ID_DYLIB, "/stage/libx.dylib")]), true),
+            (
+                "plugin-id",
+                mach(&[(LC_ID_DYLIB, "/stage/plugins/libx.dylib")]),
+                true,
+            ),
+            ("load", dirty.clone(), true),
+            ("rpath", mach(&[(LC_RPATH, "/build/lib")]), true),
+            (
+                "system-traversal",
+                mach(&[(LC_LOAD_DYLIB, "/usr/lib/../../build/libx.dylib")]),
+                true,
+            ),
+            ("truncated", clean[..clean.len() - 1].to_vec(), true),
+        ] {
+            fs::write(stage.join(name), image).unwrap();
+            let manifest = ArtifactManifest::capture(&cas, &stage).unwrap();
+            let file = manifest
+                .files
+                .iter()
+                .find(|file| file.path == name)
+                .unwrap();
+            assert_eq!(file.needs_relocation, needs_relocation, "{name}");
+        }
+    }
+
     use std::fs;
 
     use boba_cas::LocalCas;

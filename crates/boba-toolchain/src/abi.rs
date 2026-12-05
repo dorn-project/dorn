@@ -108,6 +108,7 @@ mod tests {
                 target: target.parse().unwrap(),
                 runtime: Some(runtime),
                 cxx_stdlib: None,
+                apple_sdk: None,
             };
             let profile = toolchain.abi_profile("Debug", Some("23")).unwrap();
             assert_eq!(profile.compiler, toolchain.compiler);

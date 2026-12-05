@@ -288,7 +288,7 @@ fn stage(
             }
         }
     }
-    let mut copy = tempfile::NamedTempFile::new_in(parent)?;
+    let copy = tempfile::NamedTempFile::new_in(parent)?;
     let input = File::open(&source)?;
     #[cfg(target_os = "linux")]
     let strategy = if preferred == LinkStrategy::Reflink {
@@ -305,8 +305,17 @@ fn stage(
     } else {
         LinkStrategy::Copy
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    let (copy, strategy) = if preferred == LinkStrategy::Reflink {
+        macos_clone(copy, parent, |dir, name| {
+            rustix::fs::fclonefileat(&input, dir, name, rustix::fs::CloneFlags::NOOWNERCOPY)
+        })?
+    } else {
+        (copy, LinkStrategy::Copy)
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let strategy = LinkStrategy::Copy;
+    let mut copy = copy;
     let actual = if strategy == LinkStrategy::Reflink {
         Digest::copy(copy.as_file(), io::sink())?
     } else {
@@ -372,6 +381,39 @@ fn stage(
             digest,
             strategy,
         },
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_clone(
+    copy: tempfile::NamedTempFile,
+    parent: &Path,
+    clone: impl FnOnce(&File, &Path) -> rustix::io::Result<()>,
+) -> io::Result<(tempfile::NamedTempFile, LinkStrategy)> {
+    use std::os::unix::fs::PermissionsExt;
+
+    // clonefile requires a nonexistent destination; create it in a private directory.
+    let dir = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(parent)?;
+    let name = Path::new("clone");
+    match clone(&File::open(dir.path())?, name) {
+        Ok(()) => {}
+        Err(
+            rustix::io::Errno::NOTSUP
+            | rustix::io::Errno::OPNOTSUPP
+            | rustix::io::Errno::XDEV
+            | rustix::io::Errno::NOSYS,
+        ) => return Ok((copy, LinkStrategy::Copy)),
+        Err(error) => return Err(error.into()),
+    }
+    let cloned = dir.path().join(name);
+    fs::set_permissions(&cloned, copy.as_file().metadata()?.permissions())?;
+    let file = File::options().read(true).write(true).open(&cloned)?;
+    fs::rename(cloned, copy.path())?;
+    Ok((
+        tempfile::NamedTempFile::from_parts(file, copy.into_temp_path()),
+        LinkStrategy::Reflink,
     ))
 }
 
@@ -503,7 +545,7 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn reflink_or_copy_verifies_and_keeps_cas_private() {
         let (temp, cas, _) = setup();
@@ -511,14 +553,32 @@ mod tests {
         let dir = temp.path();
         let manifest = ArtifactManifest::default();
         let (path, installed) = stage(&cas, &manifest, &file, dir, dir, &[]).unwrap();
-        let cloned = tempfile::NamedTempFile::new_in(dir).unwrap();
         let input = File::open(cas.path(&file.digest)).unwrap();
+        #[cfg(target_os = "linux")]
+        let cloned = tempfile::NamedTempFile::new_in(dir).unwrap();
+        #[cfg(target_os = "linux")]
         let expected = if rustix::fs::ioctl_ficlone(cloned.as_file(), &input).is_ok() {
             LinkStrategy::Reflink
         } else {
             LinkStrategy::Copy
         };
+        #[cfg(target_os = "macos")]
+        let expected = {
+            let probe = tempfile::tempdir_in(dir).unwrap();
+            let result = rustix::fs::fclonefileat(
+                &input,
+                File::open(probe.path()).unwrap(),
+                "clone",
+                rustix::fs::CloneFlags::NOOWNERCOPY,
+            );
+            if result.is_ok() {
+                LinkStrategy::Reflink
+            } else {
+                LinkStrategy::Copy
+            }
+        };
         assert_eq!(installed.strategy, expected);
+        println!("materialization strategy: {:?}", installed.strategy);
         fs::write(&path, b"modified").unwrap();
         assert_eq!(cas.read(&file.digest).unwrap(), b"original");
         let mut corrupt = file.clone();
@@ -526,10 +586,24 @@ mod tests {
         let candidate = cas.path(&corrupt.digest);
         fs::create_dir_all(candidate.parent().unwrap()).unwrap();
         fs::write(candidate, b"bad").unwrap();
+        let count = fs::read_dir(dir).unwrap().count();
         assert!(matches!(
             stage(&cas, &manifest, &corrupt, dir, dir, &[]),
             Err(Error::Cas(boba_cas::Error::Corrupt { .. }))
         ));
+        assert_eq!(fs::read_dir(dir).unwrap().count(), count);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unsupported_clone_uses_copy_and_removes_private_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        let (copy, strategy) =
+            macos_clone(copy, dir.path(), |_, _| Err(rustix::io::Errno::XDEV)).unwrap();
+        assert_eq!(strategy, LinkStrategy::Copy);
+        assert_eq!(copy.as_file().metadata().unwrap().len(), 0);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

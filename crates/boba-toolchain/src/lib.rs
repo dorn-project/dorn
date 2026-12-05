@@ -1,6 +1,7 @@
 //! Discovers toolchains and derives ABI profiles. Does not select a toolchain or build packages.
 
 mod abi;
+mod apple;
 mod env;
 mod gnu;
 
@@ -12,6 +13,7 @@ use std::{
 use boba_abi::{CRuntime, CompilerId, CxxStdlib};
 use boba_core::Target;
 
+pub use apple::{AppleProbe, AppleSdk, macos_version};
 pub use env::EnvProbe;
 pub use gnu::{ClangProbe, GccProbe};
 
@@ -29,6 +31,8 @@ pub enum Error {
     UnknownRuntime,
     #[error("unimplemented: {0}")]
     Unimplemented(&'static str),
+    #[error("Apple clang probe: {0}")]
+    Apple(&'static str),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -41,6 +45,7 @@ pub struct Toolchain {
     pub target: Target,
     pub runtime: Option<CRuntime>,
     pub cxx_stdlib: Option<CxxStdlib>,
+    pub apple_sdk: Option<AppleSdk>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -102,15 +107,14 @@ macro_rules! stub_probe {
 }
 
 stub_probe!(MsvcProbe, "msvc (vswhere)");
-stub_probe!(AppleProbe, "apple (xcrun)");
 
 pub fn default_probes() -> Vec<Box<dyn ToolchainProbe>> {
     vec![
         Box::new(EnvProbe),
+        Box::new(AppleProbe),
         Box::new(GccProbe),
         Box::new(ClangProbe),
         Box::new(MsvcProbe),
-        Box::new(AppleProbe),
     ]
 }
 
@@ -153,6 +157,23 @@ mod tests {
     }
 
     #[test]
+    fn probes_explicit_compilers_first_and_apple_sdk_before_path_compilers() {
+        assert_eq!(
+            default_probes()
+                .iter()
+                .map(|probe| probe.name())
+                .collect::<Vec<_>>(),
+            [
+                "env-vars (CC/CXX)",
+                "apple (xcrun)",
+                "gcc",
+                "clang",
+                "msvc (vswhere)"
+            ]
+        );
+    }
+
+    #[test]
     fn aggregates_candidates_and_errors_without_short_circuiting() {
         let env = ProbeEnv {
             vars: BTreeMap::from([("CC".into(), "cc".into())]),
@@ -170,6 +191,7 @@ mod tests {
             target: Target::host(),
             runtime: None,
             cxx_stdlib: None,
+            apple_sdk: None,
         };
         let (found, errors) = detect_with(
             &env,

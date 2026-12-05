@@ -110,8 +110,8 @@ fn prefer_cached_lock(
     if cached == newest {
         return Ok(newest);
     }
-    let abi = toolchain(&boba_toolchain::ProbeEnv::from_process(), target)?
-        .abi_profile("release", None)?;
+    let toolchain = toolchain(&boba_toolchain::ProbeEnv::from_process(), target)?;
+    let abi = toolchain.abi_profile("release", None)?;
     let candidates = [&newest, &cached]
         .into_iter()
         .map(|lock| {
@@ -140,7 +140,7 @@ fn prefer_cached_lock(
                 }
                 configs.insert(
                     package.key(),
-                    vec![build_config(summary, target, "release")],
+                    vec![build_config(summary, &toolchain, "release")],
                 );
             }
             Ok(PlanRequest {
