@@ -329,7 +329,18 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
     let mut options = Table::new();
     let mut conditions = 0usize;
     let mut source_root = None;
-    for (command, args) in commands(&text) {
+    let commands = commands(&text);
+    let patches: std::collections::BTreeSet<_> = commands
+        .iter()
+        .filter_map(|(_, args)| {
+            args.iter()
+                .position(|arg| arg == "PATCHES")
+                .map(|i| &args[i + 1..])
+        })
+        .flatten()
+        .filter_map(|arg| arg.strip_prefix("${")?.strip_suffix('}'))
+        .collect();
+    for (command, args) in &commands {
         let get = |key| {
             args.iter()
                 .position(|arg| arg == key)
@@ -363,6 +374,25 @@ fn vcpkg_port(import: &mut Import, path: &Path) -> Result<Port, Error> {
                 } else {
                     get("URLS").map(substitute)
                 };
+                if command == "vcpkg_download_distfile"
+                    && (args
+                        .first()
+                        .is_some_and(|var| patches.contains(var.as_str()))
+                        || url
+                            .as_deref()
+                            .into_iter()
+                            .chain(get("FILENAME"))
+                            .any(|source| {
+                                let path = source.split(['?', '#']).next().unwrap_or(source);
+                                path.ends_with(".patch") || path.ends_with(".diff")
+                            }))
+                {
+                    import.warn(format!(
+                        "skipped patch download: {}",
+                        url.as_deref().unwrap_or("<dynamic URL>")
+                    ));
+                    continue;
+                }
                 let checksum = get("SHA512").filter(|sum| hex(sum, 128));
                 if let Some(release) =
                     url.filter(|url| !url.contains('$'))
@@ -597,6 +627,21 @@ mod tests {
             "{root}\nvcpkg_cmake_configure(SOURCE_PATH \"${{SRC}}\")"
         ));
         assert!(warnings.iter().all(|w| !w.contains("SOURCE_PATH")));
+    }
+
+    #[test]
+    fn patch_downloads_are_not_used_as_sources() {
+        for (extension, patch_arg) in [("diff", ""), ("zip", " PATCHES \"${FIX}\"")] {
+            let (port, warnings) = parse_vcpkg(&format!(
+                "vcpkg_download_distfile(FIX URLS https://example.com/fix.{extension} SHA512 @SHA@)\nvcpkg_download_distfile(ARCHIVE URLS https://example.com/source.zip SHA512 @SHA@{patch_arg})"
+            ));
+            assert!(port.unwrap().versions[0].url.ends_with("/source.zip"));
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains("skipped patch download"))
+            );
+        }
     }
 
     #[test]
