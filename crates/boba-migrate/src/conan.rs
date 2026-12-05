@@ -53,9 +53,33 @@ pub(crate) fn project(import: &mut Import, path: &Path) -> Result<Project, Error
 
 pub(crate) fn attribute<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let mut triple = None;
+    let mut recipe = false;
+    let mut body_indent = None;
     text.lines().find_map(|line| {
         let line = python_line(line, &mut triple)?;
-        literal(assignment(line.trim(), key)?)
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            recipe = trimmed
+                .strip_prefix("class ")
+                .and_then(|line| line.split_once('('))
+                .and_then(|(_, bases)| bases.split_once(')'))
+                .is_some_and(|(bases, tail)| {
+                    tail.trim() == ":"
+                        && bases
+                            .split(',')
+                            .any(|base| matches!(base.trim().rsplit('.').next(), Some("ConanFile")))
+                });
+            body_indent = None;
+            return None;
+        }
+        if !recipe || *body_indent.get_or_insert(indent) != indent {
+            return None;
+        }
+        literal(assignment(trimmed, key)?)
     })
 }
 
@@ -317,6 +341,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_only_direct_conan_recipe_attributes() {
+        let text = "name = 'helper'\nclass Helper:\n    name = 'wrong'\nclass Recipe(ConanFile):\n    if flag:\n        name = 'nested'\n    name = 'real'";
+        assert_eq!(attribute(text, "name"), Some("real"));
+        assert_eq!(attribute("name = 'helper'", "name"), None);
+    }
+
+    #[test]
     fn accepts_unparenthesized_requires_tuples() {
         assert_eq!(
             parse("requires = \"fmt/11.1.4\", \"zlib/1.3.1\"").0.len(),
@@ -402,7 +433,7 @@ mod tests {
 
     #[test]
     fn conan_literal_attributes_allow_inline_comments() {
-        let text = "    name = 'foo#bar'# comment\n    version = \"1.2.3\"  # comment\n";
+        let text = "class Recipe(ConanFile):\n    name = 'foo#bar'# comment\n    version = \"1.2.3\"  # comment\n";
         assert_eq!(attribute(text, "name"), Some("foo#bar"));
         assert_eq!(attribute(text, "version"), Some("1.2.3"));
         assert_eq!(attribute("name = 'foo' + suffix # review", "name"), None);

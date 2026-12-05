@@ -719,7 +719,7 @@ vcpkg_cmake_configure(OPTIONS -DA=ON;-DB=OFF -DC=left\;right)"#,
         let dir = tempfile::tempdir().unwrap();
         let recipe = dir.path().join("conanfile.py");
         let out = dir.path().join("out");
-        fs::write(&recipe, "name = 'demo'\ncmake_layout(self)\n").unwrap();
+        fs::write(&recipe, "class Recipe(ConanFile):\n    name = 'demo'\n    def layout(self):\n        cmake_layout(self)\n").unwrap();
         let data = dir.path().join("conandata.yml");
         let write_urls = |urls| {
             fs::write(
@@ -750,7 +750,7 @@ vcpkg_cmake_configure(OPTIONS -DA=ON;-DB=OFF -DC=left\;right)"#,
     fn unsupported_conan_archive_is_rejected_before_fetch() {
         let dir = tempfile::tempdir().unwrap();
         let recipe = dir.path().join("conanfile.py");
-        fs::write(&recipe, "name = 'demo'\ncmake_layout(self)\n").unwrap();
+        fs::write(&recipe, "class Recipe(ConanFile):\n    name = 'demo'\n    def layout(self):\n        cmake_layout(self)\n").unwrap();
         fs::write(
             dir.path().join("conandata.yml"),
             format!(
