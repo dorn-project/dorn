@@ -25,3 +25,10 @@ rustix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 reflink-copy.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "install"
+harness = false
