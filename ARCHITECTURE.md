@@ -58,7 +58,7 @@ Minimum glibc compatibility is deferred.
 ### ADR-3 — Accepted: dependency-aware build keys
 
 **Decision:** `BuildKey::compute` hashes the full package ID, source checksum, ABI fingerprint,
-ordered options, and sorted dependency keys in the `buildkey-v3` encoding.
+ordered options, and sorted dependency keys in the `dorn-buildkey-v1` encoding.
 **Rationale:** The Merkle-style dependency keys propagate a changed input to its dependents.
 **Consequences:** Keys are computed dependency-first and ignore dependency enumeration order.
 Source IDs are encoded in canonical text, including portable relative paths for local sources.
@@ -82,7 +82,7 @@ exact-key only; locally built entries supply relaxation candidates.
 constraint. The planner chooses actions under a target and ABI. The lockfile records
 package identities, checksums, and edges, not ABI or toolchains.
 **Rationale:** One checked-in lock should serve all platforms without pinning installed compilers.
-**Consequences:** The v3 lock stores the union of covered target graphs; conditional edges
+**Consequences:** The v1 lock stores the union of covered target graphs; conditional edges
 can select different package identities on different targets without pinning a host.
 A future solver may live in the planner crate and score candidate locks across versions,
 ABI, configuration, compile cost, and cache reuse. Avoid a resolver dependency on planner.
@@ -155,7 +155,7 @@ Bare `unix` and `windows` are family shorthands; unknown keys or values are erro
 **Rationale:** Typo detection and pure evaluation against `Target` keep results independent of the host.
 **Consequences:** `Display` emits canonical text for stable lock ordering. Features are not cfg keys.
 
-### ADR-12 — Accepted: universal lockfile v3 and workspace roots
+### ADR-12 — Accepted: universal lockfile v1 and workspace roots
 
 **Decision:** One lock covers a set of `targets`. Each edge records a full package identity
 and optional cfg. `Lockfile::graph_for` starts at explicit `[[roots]]` entries, each naming
@@ -169,8 +169,8 @@ root packages are consumers, not build units. Nested workspaces, inherited manif
 fields, and member-to-member path dependencies are not included.
 **Rationale:** Share one resolution snapshot across platforms while representing target-specific graphs.
 **Consequences:** Different versions or sources may coexist; an uncovered target requires relocking.
-ABI and toolchain data stay outside the lock. Regenerate v2 locks with `dorn lock`;
-`--locked` will not rewrite them.
+ABI and toolchain data stay outside the lock. Unsupported lockfile versions
+are rejected without rewriting the file.
 
 ### ADR-13 — Accepted: registry adapters
 
@@ -409,7 +409,7 @@ relaxation, so its locks are also scored afterward.
 
 ### ADR-16 — Accepted: declarative-first recipes
 
-**Decision:** `dorn-recipe` v2 parses package and checksummed source/patch metadata,
+**Decision:** `dorn-recipe` v1 parses package and checksummed source/patch metadata,
 libraries, executables, install mappings, and additive cfg overrides. The native
 backend consumes `recipe.toml` at the root of the verified package archive.
 **Rationale:** Packages without a supported build system should not require arbitrary scripts by default.
@@ -489,7 +489,7 @@ slice and clears the relocation flag only for dyld-relative paths and platform
 libraries or loaders in system locations; malformed or unsupported images remain
 flagged. Installation preserves the captured Mach-O bytes and their signatures.
 
-### ADR-19 — Accepted: signed Git registry v2 snapshots
+### ADR-19 — Accepted: signed Git registry v1 snapshots
 
 Use a plain SHA-256 Git repository with an Ed25519-signed canonical JSON
 manifest and digest-addressed per-package metadata. `dorn-index` owns the
@@ -501,7 +501,7 @@ checkpoints against rollback and same-sequence conflicts; expiry bounds
 freshness. Git commit OIDs locate historical locks, but neither OIDs nor
 Git ancestry are trusted for updates.
 
-This is separate from the local/sparse index v1 protocol and preserves the
+This is separate from the local/sparse TOML registry v1 and preserves the
 source-scoped identity and solver architecture of ADR-10 and ADR-13.
 
 ## 4. Crate map (14 workspace crates)
@@ -531,14 +531,14 @@ flowchart TD
 | --- | --- | --- | --- |
 | `dorn-core` | Shared package identity, target, and digest | Resolve or store packages | Models, validation, hashing, host target |
 | `dorn-manifest` | Read project configuration | Select a target or resolve | Strict TOML parsing and dependency conversion with validated conditions |
-| `dorn-lockfile` | Read/write resolution snapshots and project target graphs | Choose or fetch versions | Validated, deterministic v3 serialization and target projection |
+| `dorn-lockfile` | Read/write resolution snapshots and project target graphs | Choose or fetch versions | Validated, deterministic v1 serialization and target projection |
 | `dorn-abi` | Describe and compare binary ABI | Probe or build | Fingerprint, exact and directional comparison |
 | `dorn-toolchain` | Discover compiler candidates and derive ABI profiles | Select toolchains or build | CC/CXX, GCC, upstream Clang, Apple clang, MSVC, and clang-cl probes |
 | `dorn-cas` | Store, verify, and sweep byte objects | Interpret sources or maintain indexes | Disk CAS, verification, and GC sweep |
 | `dorn-registry` | Enumerate package versions and import source | Resolve or unpack sources | Memory, local v1, sparse HTTPS, and static Conan/vcpkg adapters with overlays |
 | `dorn-resolver` | Turn dependency requirements into a lock | Plan ABI/build actions or install | Solver contract and universal PubGrub baseline |
 | `dorn-planner` | Plan build or fetch actions for a locked target | Execute actions | Deterministic dependency-first greedy planner |
-| `dorn-recipe` | Parse declarative build recipes and project target overrides | Run builds or steps | Recipe v2 parser and target projection |
+| `dorn-recipe` | Parse declarative build recipes and project target overrides | Run builds or steps | Recipe v1 parser and target projection |
 | `dorn-cache` | Identify builds and index artifact blobs | Build or materialize artifacts | Build keys, artifact capture, and local CAS-backed index |
 | `dorn-build` | Order builds and run staged backend phases | Solve versions or write to the user prefix | Graph ordering, source staging, sequential executor, CMake, Meson, and recipe backends |
 | `dorn-install` | Materialize artifacts into a prefix | Build or select versions | Verified copies and Linux/macOS/ReFS reflinks, opt-in hardlinks, text relocation, receipts, verify, and uninstall |
@@ -579,14 +579,14 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Registry | `Registry::versions(&PackageName)` lists summaries; `package(&PackageId)` reads one exact summary including build metadata; `fetch_source(&PackageId, &Digest, &LocalCas)` imports source bytes. | Both v1 adapters hide yanked entries during resolution but allow exact reads. Fetch verifies against the lock with `put_reader_expect`. Unknown names list no versions. Sparse HTTPS caches metadata and ETags; offline reads do not issue requests. |
 | Resolver | `Solver::solve` takes a `ResolveRequest` (root ID, root dependencies, targets, prior lock, version policy) and a source-keyed `Registries` map; returns `Result<Lockfile, Error>`. | Per target, PubGrub constrains indexed versions with semver matching; conflicts include a target and derivation. Reuse earlier choices when possible, then apply version policy. Merged edges preserve matching declared cfgs or synthesize predicates for target subsets. Path and Git dependency adapters are not wired. |
 | Planner | `Planner::plan` takes the lock, target, ABI and allowed configs in `PlanRequest`, plus a `BinaryCache` and `CostModel`; returns a `Plan`. | `GreedyPlanner` projects the target, excludes declared consumer roots, and selects binary fetch on a cache hit or source build on a miss. Configs are keyed by `PackageKey`; use the first variant or `release` with no preset options. Packages without a locked checksum cannot be built. The greedy baseline does not score costs. |
-| Recipe | `Recipe::from_str` parses recipe v2 TOML; `for_target` yields a `ResolvedRecipe` for `RecipeBackend`. | Matching overrides apply before compilation. The backend expands sources in sorted order, compiles GNU- or MSVC-style, archives or links, and stages explicit install mappings. Any declared argv step marks the artifact non-hermetic. Windows MSVC DLLs are staged in `bin` and import libraries in `lib`. |
+| Recipe | `Recipe::from_str` parses recipe v1 TOML; `for_target` yields a `ResolvedRecipe` for `RecipeBackend`. | Matching overrides apply before compilation. The backend expands sources in sorted order, compiles GNU- or MSVC-style, archives or links, and stages explicit install mappings. Any declared argv step marks the artifact non-hermetic. Windows MSVC DLLs are staged in `bin` and import libraries in `lib`. |
 | ABI | `Toolchain::abi_profile` derives an `AbiProfile` for a build profile and optional C++ standard; `fingerprint` hashes it and `check` reports the first mismatch. | Unknown C runtimes are errors. GCC/Linux Clang default to libstdc++, target and compiler family set other defaults, and Clang respects an explicit standard-library override. libstdc++ sets the C++11 ABI flag; an MSVCRT profile uses the selected debug mode and preserves static linkage. |
 | Toolchain | `ProbeEnv::from_process` snapshots PATH directories and Unicode environment pairs. `detect` returns toolchains in probe order, then path order, and collects probe errors. | CC/CXX accept executable paths or names, not shell snippets, and are probed first. The Apple SDK probe precedes PATH-based Clang, which remains a fallback and reads the effective macOS deployment target when reported. The Apple SDK probe uses `xcrun --sdk macosx` and returns no candidates off macOS or when xcrun or Apple clang is unavailable. GCC/Clang report version and target; getconf identifies host glibc, while Linux GNU cross compilers preprocess their target’s libc headers. On Windows, `msvc_installations` uses vswhere to select the latest VC tools for x64 and ARM64 targets available to the requested host and records the compiler banner version separately. `MsvcEnvironment` derives INCLUDE, LIB, and PATH from the VC and SDK layouts without a developer prompt script. SDK discovery uses WindowsSdkDir or the default Windows Kits directory; without an SDK only VC paths are returned. `ClangClProbe` searches PATH and standalone LLVM; building requires the MSVC environment for the same target. Both Windows probes default to the dynamic CRT; ABI derivation selects its debug variant by profile. Both return no candidates when absent or on other OSes. |
 | Build | `execute(&Plan, &ExecutionContext)` walks planned units in order, stages verified sources, and captures backend installs into CAS and the binary cache. | Cached units skip execution. Dependencies are copied into private verified prefixes. CMake, Meson and Autotools log to `dorn-<phase>.log`; Meson searches dependency pkg-config directories and passes `meson.*` as project options. On macOS, CMake, Meson, and native recipes use the selected toolchain's architecture and deployment minimum, and set loader-relative rpaths at build time; dylib install names use `@rpath`. Parallelism is within each backend invocation. |
-| Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `ArtifactManifest::capture` ingests an install staging tree into CAS; `LocalBinaryCache` borrows CAS for `lookup` and `store`. | Artifact manifest v3 adds a non-hermetic marker to the prior sorted files and relocation prefixes. Its digest is published under `binary-cache/index-v3/<first 2 hex>/<remaining hex>`; older cache entries are misses. Lookup verifies the manifest; consumers verify file bytes. |
+| Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `ArtifactManifest::capture` ingests an install staging tree into CAS; `LocalBinaryCache` borrows CAS for `lookup` and `store`. | Artifact manifest v1 records non-hermetic status, sorted files and relocation prefixes. Its digest is published under `binary-cache/index-v1/<first 2 hex>/<remaining hex>`. Lookup verifies the manifest; consumers verify file bytes. |
 | Staging | `dorn_build::staging::stage_source` extracts a verified CAS archive into a new destination. | Detect tar.gz and ZIP by magic. Reject unsafe paths, collisions, special files, and links escaping the staged tree. Strip a single common enclosing directory. Extraction completes in a sibling temp directory before renaming to the destination. Creating source symlinks on Windows requires OS permission. |
 | CAS | `LocalCas::open` takes an explicit root. `put_bytes`/`put_reader` return a digest; `put_reader_expect` requires a matching digest. `read` returns verified bytes; `verify` checks without buffering the object. | A mismatch rejects the input without publication. Existing objects are not overwritten; read or verify reports `Error::Corrupt` for stored bytes that do not match. Only CAS may write object paths. |
-| Lockfile | `Lockfile::from_str` parses v3 TOML; `to_string` validates and sorts targets, roots, feature coverage, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Path-source entries omit checksums; other sources require one. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
+| Lockfile | `Lockfile::from_str` parses v1 TOML; `to_string` validates and sorts targets, roots, feature coverage, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Path-source entries omit checksums; other sources require one. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
 | Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; publishing maps `recipe` and `dorn-native` to the recipe backend. |
 | Install | `dorn_install::install` takes a `LocalCas` and `InstallRequest` with an absolute prefix, protected cache root, package-owned artifacts, and preferred strategies. | Preflight rejects conflicting ownership and links within the prefix. Reflinks use FICLONE on Linux, fclonefileat on macOS, and ReFS block cloning on Windows; unsupported volumes fall back to verified copies. Unix hardlinks are opt-in and require suitable CAS permissions. Only flagged pkg-config and CMake text is patched during installation. |
 | CLI | `dorn_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build requires a lock; install creates one if absent. Both accept a release or debug profile. Install defaults to the project's `.dorn/prefix` for the host and `.dorn/targets/<triple>/prefix` for other targets. Verify and uninstall use the same defaults and read receipts instead of building. An explicit prefix must be absolute. |
@@ -658,14 +658,12 @@ using Meson and links a C consumer against the installed static library.
 
 ## 8. On-disk layout and file formats
 
-Current encodings: lockfile `version = 3`, artifact manifest `schema = 3`,
-registry index `index = 1`, and build recipe `recipe = 2`. ABI fingerprints
-and build keys use `abi-v1` and `buildkey-v3` respectively.
+Current encodings: lockfile `version = 1`, artifact manifest `schema = 1`,
+local/sparse TOML registry `index = 1`, Git registry `schema: 1`, and build
+recipe `recipe = 1`. ABI fingerprints and build keys use `abi-v1` and
+`dorn-buildkey-v1` respectively.
 
-Dorn recipe v2 exposes `DORN_BUILD_DIR` and `DORN_INSTALL_DIR` instead of the original names.
-The new build-key domain prevents reuse of artifacts built with the old environment or CMake
-feature define names. Migrate recipe steps and CMake consumers before rebuilding.
-The rename deliberately invalidates pre-rename locks, caches, and signatures.
+Dorn recipe steps use `DORN_BUILD_DIR` and `DORN_INSTALL_DIR`.
 
 At the project root: handwritten `dorn.toml` and generated `dorn.lock`. Today, CAS takes a
 caller-supplied root and creates `tmp/` and `objects/`; a blob lives at
@@ -685,7 +683,7 @@ rule. GC takes the exclusive CAS lock;
 fetch, build, and install hold a shared lock while using CAS. To unpin a deleted
 project, remove its roots file. `dorn cache verify` rehashes the CAS and reports corruption.
 
-**Local Dorn registry index v1:** `config.toml` declares `index = 1`, `protocol = "dorn"`,
+**Local/sparse TOML registry v1:** `config.toml` declares `index = 1`, `protocol = "dorn"`,
 and the identity `url`. A manifest registry alias may set `index` to a project-relative
 directory or an HTTP(S) endpoint; `url` stays the source identity. A local index must
 declare the same identity as the alias. Registry aliases with the default identity
@@ -723,9 +721,9 @@ MSVC and clang-cl recipes link bare dependency names as `name.lib` (or accept th
 sources, typically via `__declspec(dllexport)` guarded by a recipe library define;
 the build requires an import library and stages it separately from the DLL.
 
-**Git registry v2:** The [registry format specification](https://github.com/dorn-project/registry/blob/main/SPEC.md)
-defines `index/v2/manifest{,.sig}.json`, package shards under `index/v2/packages/`,
-and authenticated recipe v2 sidecars and patches under `packages/`. Shard
+**Git registry v1:** The [registry format specification](https://github.com/dorn-project/registry/blob/main/SPEC.md)
+defines `git-index/v1/manifest{,.sig}.json`, package shards under `git-index/v1/packages/`,
+and authenticated recipe v1 sidecars and patches under `packages/`. Shard
 digests support lazy incremental fetches, and signed upstream SHA-256/SHA-512
 pins plus BLAKE3 raw-archive addresses make metadata-only locks possible.
 Clients validate updates using the signed sequence and manifest digest,
@@ -791,7 +789,7 @@ manifest's Conan dependency.
 
 ```toml
 # Generated by dorn. Do not edit.
-version = 3
+version = 1
 targets = ["aarch64-macos", "x86_64-linux-gnu", "x86_64-windows-msvc"]
 
 [[roots]]
@@ -832,7 +830,7 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
 - `dorn sbom [--format cyclonedx-json] [--timestamp]` writes CycloneDX 1.5 JSON
   for the selected locked target without opening a registry. It includes path roots
   and dependency edges. BLAKE3 is the locked archive digest; optional `sha256`
-  and `download_url` provenance is captured in v3 locks when available. SHA-256 is
+  and `download_url` provenance is captured in v1 locks when available. SHA-256 is
   registry metadata; BLAKE3 remains the digest verified when importing source.
   Time is omitted unless requested.
 - `dorn build [--target <triple>] --compile-commands` merges locally available CMake

@@ -1,5 +1,5 @@
 //! Automated multi-ecosystem importer, validator, deduplicator, and registry publisher
-//! for Dorn Git registry format v2.
+//! for Dorn Git registry format v1.
 
 pub mod archive;
 pub mod conan;
@@ -21,8 +21,8 @@ use std::{
 
 use dorn_core::{Digest, PackageName, Version};
 use dorn_index::{
-    Backend, Build, ConversionStatus, Dependency, FORMAT_VERSION, Metadata, PackageIndex,
-    Provenance, Release, SourcePin, package_index_path, release_dir, verify_blob,
+    Backend, Build, ConversionStatus, Dependency, FORMAT_VERSION, Metadata, PACKAGE_INDEX_DIR,
+    PackageIndex, Provenance, Release, SourcePin, package_index_path, release_dir, verify_blob,
 };
 use serde::{Deserialize, Serialize};
 
@@ -85,8 +85,8 @@ pub struct RunOptions {
     pub limit_packages: Option<usize>,
     pub only_packages: BTreeSet<String>,
     pub cache_path: Option<PathBuf>,
-    /// Emit `packages/<name>/index.json` authoring inputs only (do not write `index/v2/packages/`),
-    /// letting `dorn-index build` / `scripts/publish.sh` generate and sign `index/v2/**`.
+    /// Emit `packages/<name>/index.json` authoring inputs only (do not write `git-index/v1/packages/`),
+    /// letting `dorn-index build` / `scripts/publish.sh` generate and sign `git-index/v1/**`.
     pub authoring_only: bool,
 }
 
@@ -646,10 +646,10 @@ fn render_summary(stats: &ImportStats, total_quarantined: usize) -> String {
     out
 }
 
-/// Validate every package shard (derived from `dorn_index::FORMAT_VERSION`) and all
-/// referenced sidecar patches/recipes in `registry_dir` using `dorn-index`.
+/// Validate every package shard and all referenced sidecar patches/recipes in
+/// `registry_dir` using `dorn-index`.
 pub fn validate_registry_dir(registry_dir: &Path) -> Result<(usize, usize), String> {
-    let root = registry_dir.join(format!("index/v{FORMAT_VERSION}/packages"));
+    let root = registry_dir.join(PACKAGE_INDEX_DIR);
     if !root.is_dir() {
         return Err(format!("missing {}", root.display()));
     }

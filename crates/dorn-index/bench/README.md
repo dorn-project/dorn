@@ -1,4 +1,4 @@
-# Git registry v2 scale check
+# Git registry v1 scale check
 
 One local run on Linux x86-64 (Intel Xeon, 8 logical CPUs, ext4), Git 2.56.0,
 Python 3.12.16 and zstd 1.4.8. Each package has three releases and up to
@@ -11,7 +11,7 @@ binary and include filesystem I/O; they are not averaged.
 Reproduce with GNU time, Python, Git with SHA-256 support and zstd:
 
 ```sh
-work="$HOME/dorn-registry-v2-checks"
+work="$HOME/dorn-registry-v1-checks"
 mkdir -p "$work"
 cargo build --release --locked -p dorn-index --target-dir "$work/release-target"
 PYTHONDONTWRITEBYTECODE=1 python3 crates/dorn-index/bench/registry_scale.py \

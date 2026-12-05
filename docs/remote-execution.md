@@ -17,8 +17,8 @@ This specification builds directly on existing contracts:
 - `dorn-cas`: BLAKE3 `Digest` content-addressed storage (`objects/<2>/<62>`)
   and `LocalCas::put_reader_expect` verification.
 - `dorn-abi`: `abi-v1` canonical ABI fingerprints.
-- `dorn-cache`: `buildkey-v3` dependency-aware build keys, `ArtifactManifest`
-  schema 3 (`non_hermetic`, `relocation_prefixes`, sorted `ArtifactFile` list),
+- `dorn-cache`: `dorn-buildkey-v1` dependency-aware build keys, `ArtifactManifest`
+  schema 1 (`non_hermetic`, `relocation_prefixes`, sorted `ArtifactFile` list),
   and K2 `RemoteBinaryCache` pinned-key Ed25519 signing.
 - `dorn-build`: `BuildUnit` execution, Linux `bubblewrap` sandboxing (N6), and
   X1 Linux cross-compilation.
@@ -62,9 +62,9 @@ This specification builds directly on existing contracts:
 
 ## 2. Worker input declaration and content addressing
 
-### Why `abi-v1` and `buildkey-v3` are insufficient
+### Why `abi-v1` and `dorn-buildkey-v1` are insufficient
 
-`BuildKey::compute` (`buildkey-v3`) hashes `package`, `source_checksum`,
+`BuildKey::compute` (`dorn-buildkey-v1`) hashes `package`, `source_checksum`,
 `abi_fingerprint` (`abi-v1`), ordered `options`, and sorted `dependency_keys`.
 `abi-v1` records compilation target, compiler family and banner version, build
 profile, flags, C++ standard/stdlib, and C runtime (plus `dorn.msvc-toolset` or
@@ -84,7 +84,7 @@ different bytes if their patch-level headers, sysroots, or CMake versions differ
 
 Every remote build request must reference a canonical, content-addressed
 `WorkerEnv` descriptor hashed with BLAKE3 (`worker_env_digest`). Following
-`abi-v1` and `buildkey-v3` conventions (ADR-2, ADR-3), the descriptor is encoded
+`abi-v1` and `dorn-buildkey-v1` conventions (ADR-2, ADR-3), the descriptor is encoded
 as canonical line-oriented UTF-8 text beginning with `worker-env-v1\n`, with
 fixed field order, `escape_default()` values, and sorted collections (never
 serde or `Debug`):
@@ -111,23 +111,23 @@ serde or `Debug`):
    clients know the worker must pre-provision them and image provenance is part
    of worker trust.
 
-### Relationship to `buildkey-v3`
+### Relationship to `dorn-buildkey-v1`
 
-`buildkey-v3` remains unchanged for local builds. Remote execution defines an
+`dorn-buildkey-v1` remains unchanged for local builds. Remote execution defines an
 **execution key**:
 
 ```text
 exec-key-v1 = BLAKE3(
     "exec-key-v1\n"
-    "build-key=" <buildkey-v3> "\n"
+    "build-key=" <dorn-buildkey-v1> "\n"
     "worker-env=" <worker-env-v1-digest> "\n"
     "backend-rev=" <backend-revision> "\n"
 )
 ```
 
-Whether `worker_env_digest` stays separate from `buildkey-v3` (allowing verified
-remote builds to populate the K2 `buildkey-v3` cache) or triggers a `buildkey-v4`
-bump is an open owner decision (Section 7, Q1).
+Whether `worker_env_digest` stays separate from `dorn-buildkey-v1` (allowing verified
+remote builds to populate the K2 `dorn-buildkey-v1` cache) or requires a future
+build-key version is an open owner decision (Section 7, Q1).
 
 ---
 
@@ -177,12 +177,12 @@ of band in `dorn.toml` as `ed25519:<base64>`, with overlapping pins for rotation
 
 Workers hold a dedicated Ed25519 builder signing key (separate from registry
 signing keys, and optionally separate from K2 cache-push keys). After capturing
-`DORN_INSTALL_DIR` into an `ArtifactManifest` (schema 3), the worker produces a
+`DORN_INSTALL_DIR` into an `ArtifactManifest` (schema 1), the worker produces a
 canonical UTF-8 payload and signs it with standard Base64 Ed25519:
 
 ```text
 dorn-remote-exec-v1
-build-key=<buildkey-v3>
+build-key=<dorn-buildkey-v1>
 worker-env=<worker-env-v1-digest>
 manifest-digest=<blake3-digest-of-artifact-manifest>
 isolation-profile=<profile-id>
@@ -206,10 +206,10 @@ must:
 3. Fetch the `ArtifactManifest` and every referenced `ArtifactFile.digest` blob
    into `LocalCas` using `LocalCas::put_reader_expect` (verifying every byte
    before CAS publication).
-4. Validate `ArtifactManifest` schema 3, relative paths (`validate_path`),
+4. Validate `ArtifactManifest` schema 1, relative paths (`validate_path`),
    ELF/Mach-O relocation invariants (ADR-18), and that `non_hermetic` matches the
    attestation and client policy.
-5. Publish the local index entry (`index-v3`) last, holding the shared CAS GC
+5. Publish the local index entry (`index-v1`) last, holding the shared CAS GC
    lock (K3).
 
 ### Promotion to K2 `RemoteBinaryCache`
@@ -295,10 +295,10 @@ when multiple builders target the same `BuildKey`.
 
 The following decisions are needed before implementing X2:
 
-1. **Keying model (`buildkey-v3` vs `buildkey-v4`):** Should `worker_env_digest`
+1. **Keying model:** Should `worker_env_digest`
    remain in a separate `exec-key-v1` (so verified remote builds can populate the
-   existing `buildkey-v3` K2 cache for local builds), or be folded into a new
-   `buildkey-v4` (strictly isolating local and remote cache entries unless local
+   existing `dorn-buildkey-v1` K2 cache for local builds), or be folded into a future
+   build-key version (strictly isolating local and remote cache entries unless local
    builds also declare a `worker-env-v1`)?
 2. **Worker protocol:** Should Dorn define a minimal Dorn-native HTTPS + CAS
    worker protocol (matching K2's dependency-light HTTP model), or adopt Bazel's

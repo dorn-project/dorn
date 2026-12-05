@@ -3,7 +3,7 @@
 Dorn has no built-in public default registry yet. Declare the registries your
 project uses in `dorn.toml`.
 
-## Local Dorn registries
+## Local and sparse TOML registry v1
 
 A local registry directory contains `config.toml`, `index/`, and `archives/`:
 
@@ -36,7 +36,7 @@ dorn --manifest-path libgreet/dorn.toml publish --registry app/registry
 Pass `--signing-key <32-byte-seed-file>` to write a detached Ed25519
 `.toml.sig` signature over the exact index bytes.
 
-## Sparse HTTPS registries
+### Sparse HTTPS registries
 
 Point `[registries.<alias>]` at an HTTPS URL serving the same index layout:
 
@@ -57,6 +57,13 @@ automatically. Pin public keys out of band in `trusted-keys` in `dorn.toml`.
 When `trusted-keys` is set, every index file must have a valid adjacent
 `.toml.sig` verified with strict Ed25519 verification against one of the pinned
 keys. Multiple keys may be listed during key rotation.
+
+## Git registry v1
+
+The [Git registry specification](https://github.com/dorn-project/registry/blob/main/SPEC.md)
+defines signed snapshots under `git-index/v1/`. This is a separate format from
+the local/sparse TOML index above. `dorn-index` maintains and verifies Git
+snapshots; the `dorn` CLI does not yet fetch them.
 
 ## Remote binary cache
 

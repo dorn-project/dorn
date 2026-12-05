@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 use checkout::{Checkout, Result, at, write};
 
 #[derive(Parser)]
-#[command(about = "Build, sign and verify a Dorn Git registry v2 checkout")]
+#[command(about = "Build, sign and verify a Dorn Git registry v1 checkout")]
 struct Args {
     #[command(subcommand)]
     command: Command,

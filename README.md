@@ -74,7 +74,7 @@ default. Commit the project's manifest and lock together.
 - [Core concepts](docs/concepts.md) — universal locks, CAS, ABI fingerprints, build keys, and receipts
 - [Manifest and lockfile reference](docs/manifest-and-lock.md) — `dorn.toml`, `dorn.lock`, and `recipe.toml`
 - [Configuration and environment](docs/configuration.md) — `config.toml`, precedence, `dorn config`, and exit codes
-- [Registries and binary caches](docs/registries.md) — local/sparse registries, key pinning, publishing, and cache commands
+- [Registries and binary caches](docs/registries.md) — local/sparse TOML registry v1, Git registry v1, publishing, and cache commands
 - [Migrating from Conan or vcpkg](docs/migration.md) — static project and recipe import (`dorn migrate`)
 - [Troubleshooting](docs/troubleshooting.md) — common errors and recovery steps
 - [Security and threat model](docs/security.md) and [SECURITY.md](SECURITY.md) — trust boundaries and vulnerability reporting

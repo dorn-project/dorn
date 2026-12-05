@@ -1119,7 +1119,7 @@ trusted-keys = ["ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="]
     let built = command_output(command("cache").arg("build"));
     assert!(built.starts_with("built xiph/ogg 1.3.5 "));
     print!("{built}");
-    let shard = fs::read_dir(root.join("cache/binary-cache/index-v3"))
+    let shard = fs::read_dir(root.join("cache/binary-cache/index-v1"))
         .unwrap()
         .next()
         .unwrap()
@@ -1268,7 +1268,7 @@ fn lz4_fixture(root: &Path) {
     };
     let mut recipe = format!(
         r#"
-recipe = 2
+recipe = 1
 [package]
 name = "lz4/lz4"
 version = "1.10.0"
@@ -1695,7 +1695,7 @@ fn elf_recipe_shared_libraries_load_from_a_relocated_prefix() {
             (
                 "probe/recipe.toml",
                 r#"
-recipe = 2
+recipe = 1
 [package]
 name = "local/probe"
 version = "1.0.0"

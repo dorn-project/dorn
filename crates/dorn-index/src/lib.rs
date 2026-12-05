@@ -1,4 +1,10 @@
-//! Native Git registry v2 wire formats. No network, Git, archive, or lockfile I/O.
+//! Native Git registry v1 wire formats. No network, Git, archive, or lockfile I/O.
+
+macro_rules! index_path {
+    ($suffix:literal) => {
+        concat!("git-index/v1", $suffix)
+    };
+}
 
 mod package;
 mod snapshot;
@@ -12,7 +18,9 @@ pub use snapshot::{Checkpoint, GitOid, MANIFEST_PATH, Manifest, SIGNATURES_PATH,
 use dorn_core::Digest;
 use serde::{Serialize, de::DeserializeOwned};
 
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 1;
+pub const INDEX_PATH: &str = index_path!("");
+pub const PACKAGE_INDEX_DIR: &str = index_path!("/packages");
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

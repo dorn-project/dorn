@@ -6,7 +6,7 @@ use dorn_import::{ImportConfig, RunOptions, run_import, validate_registry_dir};
 #[derive(Parser)]
 #[command(
     name = "dorn-import",
-    about = "Automated multi-ecosystem importer, validator, and deduplicator for Dorn Git registry v2"
+    about = "Automated multi-ecosystem importer, validator, and deduplicator for Dorn Git registry v1"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -15,7 +15,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Import, deduplicate, verify, and emit v2 package shards + reports.
+    /// Import, deduplicate, verify, and emit Git registry package shards and reports.
     Run {
         /// Path to import TOML configuration file.
         #[arg(long)]
@@ -38,11 +38,11 @@ enum Command {
         /// Comma-separated canonical package names to import.
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
-        /// Emit `packages/<name>/index.json` authoring inputs only (skip `index/v2/packages/`).
+        /// Emit `packages/<name>/index.json` authoring inputs only (skip `git-index/v1/packages/`).
         #[arg(long)]
         authoring_only: bool,
     },
-    /// Validate every v2 package shard and sidecar in a registry directory against dorn-index.
+    /// Validate every Git registry package shard and sidecar in a registry directory.
     Validate {
         /// Target Dorn Git registry directory.
         #[arg(long)]

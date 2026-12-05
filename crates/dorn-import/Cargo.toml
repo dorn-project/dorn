@@ -1,6 +1,6 @@
 [package]
 name = "dorn-import"
-description = "Automated multi-ecosystem importer, validator, and deduplicator for Dorn Git registry v2"
+description = "Automated multi-ecosystem importer, validator, and deduplicator for Dorn Git registry v1"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

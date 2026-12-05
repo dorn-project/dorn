@@ -5,11 +5,12 @@ use dorn_recipe::Recipe;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, encode, lowercase_hex, parse, strictly_sorted, validate_version, verify_blob, web_url,
+    Error, PACKAGE_INDEX_DIR, encode, lowercase_hex, parse, strictly_sorted, validate_version,
+    verify_blob, web_url,
 };
 
 pub fn package_index_path(name: &PackageName) -> String {
-    format!("index/v2/packages/{name}.json")
+    format!("{PACKAGE_INDEX_DIR}/{name}.json")
 }
 
 pub fn release_dir(name: &PackageName, version: &Version) -> String {
@@ -238,7 +239,7 @@ impl Release {
         self.provenance.validate()
     }
 
-    /// Authenticate and parse a recipe v2 blob, then check its release and source identity.
+    /// Authenticate and parse a recipe v1 blob, then check its release and source identity.
     pub fn verify_recipe(&self, name: &PackageName, bytes: &[u8]) -> Result<Recipe, Error> {
         self.validate()?;
         let digest = self

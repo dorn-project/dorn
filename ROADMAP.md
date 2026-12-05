@@ -22,7 +22,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [x] **M1** Lock inputs | manifest, lockfile | F1 | Any | Fixtures cover manifest targets, cfg forks, deterministic v3 locks, and target projection. |
+| [x] **M1** Lock inputs | manifest, lockfile | F1 | Any | Fixtures cover manifest targets, cfg forks, deterministic v1 locks, and target projection. |
 | [x] **R1** PubGrub baseline | resolver | F1 | Any | Resolve all requested targets with version reuse, lock preferences, and conflict reports. |
 | [x] **G1** Local registry | registry | F1 | Any | Read the v1 local index and import archives using expected CAS digests. |
 | [x] **T1** Environment probe | toolchain | F1 | Any | Resolve CC/CXX names and paths using the probe environment. |
@@ -38,7 +38,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **B2** Meson | build | F1 | Any | Staged setup, compile, and install; pinned inih consumer verified natively on macOS arm64. macOS x86-64 and Windows validation pending. |
 | [x] **B3** Source staging | build | F1 | Any | Stage verified tar.gz and ZIP archives; reject traversal, unsafe links, and collisions. |
 | [x] **B4** Plan executor | build | B1, B3, K1, P2 | Any | Execute units sequentially with backend job limits, private dependency prefixes, and CAS capture. Unit parallelism deferred. |
-| [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v2 parsing and target tests plus the pinned LZ4 source fixture. |
+| [x] **N1** Recipe parser fixtures | recipe | F1 | Any | v1 parsing and target tests plus the pinned LZ4 source fixture. |
 | [x] **N2** Native recipe executor | build, recipe | B3 | Any | Build embedded `recipe.toml` with `backend = "recipe"`; static LZ4 verified. Declared argv steps are non-hermetic; see N6 for isolation. |
 | [x] **N3** ELF compile driver | build | N2, I7 | Ubuntu | Verified PIC, shared C/C++ recipes, SONAMEs, origin-relative RUNPATH, and a relocated installed consumer on Ubuntu x86-64 with GCC 11 and Clang 14. Native Linux ARM64 is unverified. Mach-O and Windows drivers are tracked separately. |
 | [x] **N4** Mach-O compile driver | build | N2, T3 | macOS | Apple clang architecture, SDK and deployment flags for compile and link; shared LZ4 and its installed consumer verified on macOS arm64. |
@@ -73,7 +73,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | [x] **B6** MSBuild | build | B4, T4 | Windows | CLI dispatch with explicit file staging; Windows x64 lock/install and DLL consumer, plus ARM64 solution cross-build verified. Native Windows ARM64 and macOS not run. |
 | [x] **N6** Recipe steps | build, cache | N2 | Any | Linux bubblewrap and macOS sandbox-exec isolate filesystem and network. Native macOS arm64 compile and isolation verified; macOS x86-64 unverified and Linux not rechecked for this change. Windows remains opt-in via `--allow-unsandboxed` and was not rechecked. |
 | [x] **A2** ABI relaxation | abi, cache | A1, K1 | Any | Directional Darwin minimum, C-only exceptions and local candidate lookup without weakening keys. |
-| [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v3 lock at the workspace root. |
+| [x] **M2** Workspaces | manifest, cli | C1 | Any | Explicit member roots share a v1 lock at the workspace root. |
 | [x] **R2** Feature unification | resolver | R1 | Any | Resolve optional/default features per target and include them in build keys. Feature cfg is deferred. |
 | [x] **P3** Joint solver | planner, cli | R1, P2, K1 | Any | `lock` automatically selects the resolution strategy and validates cache-aware candidates; coupling lives in the CLI. |
 
@@ -102,7 +102,7 @@ the controls that stayed out of production. Performance was measured on Linux x8
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [x] **G9** Git registry v2 format | index | G2, G3 | Ubuntu | Registry spec, schemas and fixture; wire encoding, validation and signing API. Verified on Linux x86-64; Linux ARM64, Windows and macOS unverified. |
+| [x] **G9** Git registry v1 format | index | G2, G3 | Ubuntu | Registry spec, schemas and fixture; wire encoding, validation and signing API. Verified on Linux x86-64; Linux ARM64, Windows and macOS unverified. |
 | [ ] **G10** Git registry maintenance | index | G9 | Any | Deterministic index generation, local verification and signing tools, key management, CI, and golden packages. |
 
 ### Product readiness (first public release preparation)

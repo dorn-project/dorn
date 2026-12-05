@@ -178,7 +178,7 @@ fn cyclonedx_snapshot() {
         dir.join("dorn.lock"),
         format!(
             r#"
-version = 3
+version = 1
 targets = ["x86_64-linux-gnu"]
 [[roots]]
 source = "path+."
@@ -319,7 +319,7 @@ fn adaptive_lock_prefers_a_cached_compatible_version() {
         fs::write(
             project.join("recipe.toml"),
             format!(
-                "recipe = 2\n[package]\nname = 'test/lib'\nversion = '{version}'\n\
+                "recipe = 1\n[package]\nname = 'test/lib'\nversion = '{version}'\n\
              [source]\nurl = 'https://publish.test/source.tar.gz'\nchecksum = '{}'\n\
              [[install]]\nfrom = 'lib.c'\nto = 'include/lib.c'\n",
                 dorn_core::Digest::of(b"test source")

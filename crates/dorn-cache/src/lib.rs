@@ -64,7 +64,7 @@ impl BuildKey {
     }
 
     pub fn compute(input: &BuildKeyInput) -> Self {
-        let mut text = String::from("buildkey-v3\n");
+        let mut text = String::from("dorn-buildkey-v1\n");
         let mut line = |key: &str, value: &str| {
             text.push_str(key);
             text.push('=');
@@ -218,7 +218,7 @@ mod tests {
     fn key_is_canonical_and_dependency_order_independent() {
         let mut input = input();
         assert_eq!(BuildKey::compute(&input), BuildKey(Digest::of(format!(
-            "buildkey-v3\npackage.name=zlib\npackage.version=1.0.0\nsource=registry+dorn+https://index.dorn.invalid/\nsource-checksum={}\nabi-fingerprint={}\n",
+            "dorn-buildkey-v1\npackage.name=zlib\npackage.version=1.0.0\nsource=registry+dorn+https://index.dorn.invalid/\nsource-checksum={}\nabi-fingerprint={}\n",
             input.source_checksum, input.abi_fingerprint
         ).as_bytes())));
         input.dependency_keys = vec![BuildKey(Digest::of(b"one")), BuildKey(Digest::of(b"two"))];
@@ -302,9 +302,9 @@ mod tests {
         cache.store(&key, &manifest).unwrap();
         assert_eq!(cache.lookup(&key).unwrap(), Some(manifest.clone()));
         let hex = key.0.hex();
-        let index = cache.root.join("index-v3").join(&hex[..2]).join(&hex[2..]);
+        let index = cache.root.join("index-v1").join(&hex[..2]).join(&hex[2..]);
         let digest: Digest = fs::read_to_string(&index).unwrap().trim().parse().unwrap();
-        assert!(cas.read(&digest).unwrap().starts_with(b"schema = 3\n"));
+        assert!(cas.read(&digest).unwrap().starts_with(b"schema = 1\n"));
         unsorted.files[0].executable = false;
         assert!(matches!(
             cache.store(&key, &unsorted),
@@ -349,7 +349,7 @@ mod tests {
             ));
         }
         let hex = key.0.hex();
-        let index = cache.root.join("index-v3").join(&hex[..2]).join(&hex[2..]);
+        let index = cache.root.join("index-v1").join(&hex[..2]).join(&hex[2..]);
         let bogus = Digest::of(b"missing manifest");
         fs::write(&index, bogus.to_string()).unwrap();
         assert_eq!(cache.lookup(&key).unwrap(), None);

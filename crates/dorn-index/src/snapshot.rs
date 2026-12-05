@@ -10,9 +10,9 @@ use crate::{
     verify_blob, web_url,
 };
 
-pub const MANIFEST_PATH: &str = "index/v2/manifest.json";
-pub const SIGNATURES_PATH: &str = "index/v2/manifest.sig.json";
-const DOMAIN: &[u8] = b"dorn-git-registry-v2 manifest\0";
+pub const MANIFEST_PATH: &str = index_path!("/manifest.json");
+pub const SIGNATURES_PATH: &str = index_path!("/manifest.sig.json");
+const DOMAIN: &[u8] = b"dorn-git-registry-v1 manifest\0";
 const MAX_INTEGER: u64 = (1 << 53) - 1;
 const MAX_VALIDITY_SECONDS: u64 = 30 * 24 * 60 * 60;
 
