@@ -10,6 +10,8 @@ use boba_core::{Arch, Env, Os, Target, Version};
 
 use crate::{BuildBackend, BuildContext, Error, cmake::run_program};
 
+const MSBUILD_EXE: &str = "MSBuild.exe";
+
 pub struct MsBuildBackend;
 
 impl MsBuildBackend {
@@ -78,14 +80,10 @@ impl BuildBackend for MsBuildBackend {
                 ));
             }
         };
-        const PROGRAM: &str = "MSBuild.exe";
-        let executable = vc_tools(&ctx.toolchain.cc)
-            .and_then(|tools| tools.ancestors().nth(4))
-            .map(|root| root.join("MSBuild/Current/Bin").join(PROGRAM))
-            .filter(|path| path.is_file())
-            .or_else(|| ctx.env.find_program(Path::new(PROGRAM)))
-            .ok_or(Error::ProgramNotFound(PROGRAM))?;
-        run_program(ctx, &executable, PROGRAM, "build", args, |cmd| {
+        let executable = installed_msbuild(&ctx.toolchain.cc)
+            .or_else(|| ctx.env.find_program(Path::new(MSBUILD_EXE)))
+            .ok_or(Error::ProgramNotFound(MSBUILD_EXE))?;
+        run_program(ctx, &executable, MSBUILD_EXE, "build", args, |cmd| {
             cmd.current_dir(&ctx.source_dir).env("_CL_", runtime);
             if !ctx.dependency_prefixes.is_empty() {
                 for (variable, directory) in [("BobaInclude", "include"), ("BobaLib", "lib")] {
@@ -168,6 +166,14 @@ fn vc_tools(cc: &Path) -> Option<&Path> {
     let tools = cc.ancestors().nth(4)?;
     let vc = tools.ancestors().nth(3)?;
     (vc.file_name() == Some(OsStr::new("VC"))).then_some(tools)
+}
+
+fn installed_msbuild(cc: &Path) -> Option<PathBuf> {
+    let root = vc_tools(cc)?.ancestors().nth(4)?.join("MSBuild");
+    ["Current", "15.0"]
+        .into_iter()
+        .map(|version| root.join(version).join("Bin").join(MSBUILD_EXE))
+        .find(|path| path.is_file())
 }
 
 fn msvc_platform_toolset(version: &Version) -> Option<&'static str> {
@@ -451,6 +457,21 @@ fn staging(ctx: &BuildContext) -> Result<Vec<StagedFile<'_>>, Error> {
 mod tests {
     use super::*;
     use crate::cmake::tests::context;
+
+    #[test]
+    fn prefers_current_msbuild_with_a_vs_2017_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let cc = root.join("VC/Tools/MSVC/14.16.27023/bin/Hostx64/x64/cl.exe");
+        assert_eq!(installed_msbuild(&cc), None);
+        for version in ["15.0", "Current"] {
+            let bin = root.join("MSBuild").join(version).join("Bin");
+            fs::create_dir_all(&bin).unwrap();
+            let msbuild = bin.join(MSBUILD_EXE);
+            File::create(&msbuild).unwrap();
+            assert_eq!(installed_msbuild(&cc), Some(msbuild));
+        }
+    }
 
     #[test]
     fn maps_msvc_versions_to_platform_toolsets() {
