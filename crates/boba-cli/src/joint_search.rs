@@ -88,13 +88,18 @@ const EXACT_BUDGET_FRACTION: f64 = 0.6;
 const BLOCKER_UNITS_PER_MS: u64 = 800;
 
 fn exact_estimate(features: &ModelFeatures) -> f64 {
+    let setup = 0.02
+        + 8e-6 * features.candidates as f64
+        + 7e-6 * features.edges as f64
+        + 1e-4 * features.component_variables.len() as f64;
+    if let Some(transitions) = features.path_transitions {
+        return setup + 1e-7 * transitions as f64;
+    }
     let density = binding_density(features);
     let spread = f64::from(features.cost_spread);
     let coefficient =
         0.10 * (density.max(0.25) / 0.5).sqrt() * (0.6 + 0.4 * spread / (8.0 + spread));
-    0.02 + 8e-6 * features.candidates as f64
-        + 7e-6 * features.edges as f64
-        + 1e-4 * features.component_variables.len() as f64
+    setup
         + features
             .component_variables
             .iter()
@@ -112,6 +117,14 @@ pub fn auto_choice(features: &ModelFeatures, seconds: u64) -> (bool, String) {
     let estimate = exact_estimate(features);
     let allowance = seconds as f64 * EXACT_BUDGET_FRACTION;
     let exact = estimate <= allowance;
+    if let Some(transitions) = features.path_transitions {
+        return (
+            exact,
+            format!(
+                "auto: estimated exact path {estimate:.3}s vs {allowance:.3}s allowance; at most {transitions} release transitions"
+            ),
+        );
+    }
     let reason = format!(
         "auto: estimated exact {estimate:.3}s vs {allowance:.3}s allowance; candidates={}, variables={}, binding edges/candidate={density:.2}, cost spread={}, components={}, largest component={largest} variables",
         features.candidates,

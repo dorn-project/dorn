@@ -57,6 +57,7 @@ pub struct ModelFeatures {
     pub binding_edges: usize,
     pub cost_spread: u32,
     pub component_variables: Vec<usize>,
+    pub path_transitions: Option<usize>,
 }
 
 struct CandidateGraph<'a> {
@@ -90,6 +91,12 @@ pub struct ExactSubset {
 struct Refinement<'a> {
     prior: &'a Selection,
     improved: bool,
+}
+
+struct PathChoice<'a> {
+    version: &'a Version,
+    score: [u64; 3],
+    next: usize,
 }
 
 impl Solver for ExactSolver<'_> {
@@ -236,6 +243,9 @@ impl ExactSolver<'_> {
         variants: &mut Vec<SelectedVariant>,
     ) -> Result<Selection, Error> {
         if components.len() <= 1 {
+            if let Some(path) = model.linear_path(target) {
+                return self.select_path(target, &model, &path, variants);
+            }
             return self.select(target, model, variants, None, None);
         }
         let mut selected = Selection::new();
@@ -431,7 +441,10 @@ impl ExactSolver<'_> {
             .iter()
             .filter(|keys| !keys.is_disjoint(&model.graph.required));
         if prepared.features.component_variables.len() == 1 {
-            return (components.count() == 1).then(|| prepared.features.clone());
+            return (components.count() == 1).then(|| ModelFeatures {
+                path_transitions: None,
+                ..prepared.features.clone()
+            });
         }
         let mut result = ModelFeatures::default();
         let mut lowest = u32::MAX;
@@ -565,12 +578,128 @@ impl ExactSolver<'_> {
         }
         result.cost_spread = highest.saturating_sub(lowest);
         result.component_variables.sort_unstable();
+        if let [model] = prepared.as_slice() {
+            if let Some(path) = model.graph.linear_path(model.target) {
+                result.path_transitions = Some(
+                    path.windows(2)
+                        .map(|pair| pair[0].1.saturating_mul(pair[1].1))
+                        .fold(0, usize::saturating_add),
+                );
+            }
+        }
         Ok(PreparedExact {
             request: req,
             catalog,
             targets: prepared,
             features: result,
         })
+    }
+
+    fn select_path(
+        &self,
+        target: &Target,
+        model: &CandidateGraph<'_>,
+        path: &[(&PackageKey, usize)],
+        variants: &mut Vec<SelectedVariant>,
+    ) -> Result<Selection, Error> {
+        let abi = self.target_abi(target)?;
+        let mut options = BTreeMap::new();
+        let mut layers = Vec::<Vec<PathChoice<'_>>>::with_capacity(path.len());
+        for &(key, size) in path.iter().rev() {
+            let mut layer = Vec::with_capacity(size);
+            for (rank, (version, summary)) in model.graph[key].iter().rev().enumerate() {
+                if !model.visited.contains(&summary.id) {
+                    continue;
+                }
+                let (miss, relaxed, config) = self.release_cost(target, abi, &summary.id)?;
+                let (next, suffix) = if let Some(child) = layers.last() {
+                    let dep = mandatory_dependencies(&summary.dependencies, target)
+                        .next()
+                        .ok_or(Error::Request("exact path omitted an edge"))?;
+                    let Some((index, best)) = child
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, choice)| dep.req.matches(choice.version))
+                        .min_by_key(|(_, choice)| choice.score)
+                    else {
+                        continue;
+                    };
+                    (index, best.score)
+                } else {
+                    (0, [0; 3])
+                };
+                options.insert(&summary.id, config);
+                layer.push(PathChoice {
+                    version,
+                    score: [
+                        miss + suffix[0],
+                        relaxed + suffix[1],
+                        rank as u64 + suffix[2],
+                    ],
+                    next,
+                });
+            }
+            layers.push(layer);
+        }
+        let mut next = layers
+            .last()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .min_by_key(|(_, choice)| choice.score)
+            .map(|(index, _)| index)
+            .ok_or_else(|| Error::Conflict(format!("{target}: no compatible exact path")))?;
+        let mut selected = BTreeMap::new();
+        for ((key, _), layer) in path.iter().zip(layers.iter().rev()) {
+            let choice = &layer[next];
+            selected.insert(*key, choice.version);
+            next = choice.next;
+        }
+        collect_selection(
+            target,
+            &model.graph,
+            model.required.clone(),
+            options,
+            variants,
+            |key| selected.get(key).copied(),
+        )
+    }
+
+    fn target_abi(&self, target: &Target) -> Result<Option<&AbiProfile>, Error> {
+        let mut abis = self.abis.iter().filter(|abi| &abi.target == target);
+        let abi = abis.next();
+        if abis.next().is_some() {
+            return Err(Error::Request("exact solver requires one ABI per target"));
+        }
+        Ok(abi)
+    }
+
+    fn release_cost(
+        &self,
+        target: &Target,
+        abi: Option<&AbiProfile>,
+        id: &PackageId,
+    ) -> Result<(u64, u64, BTreeMap<String, String>), Error> {
+        let variants = (self.variants)(target, id);
+        if abi.is_none() && variants.iter().any(|v| !v.cached_abis.is_empty()) {
+            return Err(Error::Request("exact solver requires an ABI per target"));
+        }
+        variants
+            .into_iter()
+            .map(|variant| {
+                let (miss, relaxed) = abi
+                    .and_then(|abi| {
+                        variant
+                            .cached_abi(abi)
+                            .map(|hit| (0, u64::from(hit != abi)))
+                    })
+                    .unwrap_or((u64::from(variant.compile_cost), 0));
+                (miss, relaxed, variant.options)
+            })
+            .min()
+            .ok_or(Error::Request(
+                "exact solver requires at least one build variant per version",
+            ))
     }
 
     fn select(
@@ -593,11 +722,7 @@ impl ExactSolver<'_> {
             return Ok(Selection::new());
         }
         let mandatory = |dep: &&DependencySpec| !dep.optional;
-        let mut abis = self.abis.iter().filter(|abi| &abi.target == target);
-        let abi = abis.next();
-        if abis.next().is_some() {
-            return Err(Error::Request("exact solver requires one ABI per target"));
-        }
+        let abi = self.target_abi(target)?;
         let distance_weight = 1 + graph
             .values()
             .map(|v| v.len().saturating_sub(1) as u64)
@@ -639,26 +764,7 @@ impl ExactSolver<'_> {
                     continue;
                 }
                 // Only versions affect the graph, so a worse variant cannot improve the solution.
-                let variants = (self.variants)(target, &summary.id);
-                if abi.is_none() && variants.iter().any(|v| !v.cached_abis.is_empty()) {
-                    return Err(Error::Request("exact solver requires an ABI per target"));
-                }
-                let (miss, relaxed, config) = variants
-                    .into_iter()
-                    .map(|variant| {
-                        let (miss, relaxed) = abi
-                            .and_then(|abi| {
-                                variant
-                                    .cached_abi(abi)
-                                    .map(|hit| (0, u64::from(hit != abi)))
-                            })
-                            .unwrap_or((u64::from(variant.compile_cost), 0));
-                        (miss, relaxed, variant.options)
-                    })
-                    .min()
-                    .ok_or(Error::Request(
-                        "exact solver requires at least one build variant per version",
-                    ))?;
+                let (miss, relaxed, config) = self.release_cost(target, abi, &summary.id)?;
                 options.insert(&summary.id, config);
                 let cost = if component_bound.is_some() {
                     package_min
@@ -1170,6 +1276,52 @@ fn reduce_required_domains(
 }
 
 impl<'a> CandidateGraph<'a> {
+    fn linear_path(&self, target: &Target) -> Option<Vec<(&PackageKey, usize)>> {
+        // shortcut: one mandatory chain with no extra roots or branches; use separator DP for wider graphs.
+        let [root] = self.roots.as_slice() else {
+            return None;
+        };
+        if self.required.len() != 1 || !self.complete() || self.graph.len() < 2 {
+            return None;
+        }
+        let mut key = dep_key(root);
+        let mut path = Vec::new();
+        loop {
+            if path.len() == self.graph.len() {
+                return None;
+            }
+            let (stored_key, releases) = self.graph.get_key_value(&key)?;
+            let mut live = releases
+                .values()
+                .filter(|summary| self.visited.contains(&summary.id));
+            let first = live.next()?;
+            let mut deps = mandatory_dependencies(&first.dependencies, target);
+            let child = deps.next();
+            if deps.next().is_some() {
+                return None;
+            }
+            let mut size = 1;
+            for release in live {
+                let mut deps = mandatory_dependencies(&release.dependencies, target);
+                match (child, deps.next()) {
+                    (None, None) => {}
+                    (Some(a), Some(b)) if a.name == b.name && a.source == b.source => {}
+                    _ => return None,
+                }
+                if deps.next().is_some() {
+                    return None;
+                }
+                size += 1;
+            }
+            path.push((stored_key, size));
+            let Some(child) = child else {
+                break;
+            };
+            key = dep_key(child);
+        }
+        (path.len() == self.graph.len()).then_some(path)
+    }
+
     fn binding_edges<'b>(
         &self,
         target: &Target,

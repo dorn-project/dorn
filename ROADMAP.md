@@ -116,6 +116,10 @@ measures partial exact solving and a larger static blocker allowance at 5 and 30
 The [exact refinement rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-exact-refinement.md)
 measures exact after blocker exhaustion, with the validated blocker lock
 retained if the proof misses the safety cap.
+The [chain rerun](bench/compare/results/2026-12-05-linux-x86_64-solver-path.md)
+proves the 4,000-package optimum at 5 s via exact path dynamic programming.
+Wider separator DP remains experimental; the prototype did not show a win
+beyond paths on this workload set.
 Test warm starts with invalidated incumbents and real manifest edits; the
 lock-compatible prototype improved quality but not re-lock latency or RSS.
 Evaluate reducing or deferring the separate LP certification solve before

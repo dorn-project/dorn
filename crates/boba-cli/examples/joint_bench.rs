@@ -272,6 +272,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             serde_json::json!({
                 "candidates": features.candidates, "variables": features.variables,
                 "edges": features.edges, "binding_edges": features.binding_edges,
+                "path_transitions": features.path_transitions,
                 "spread": features.cost_spread,
                 "components": features.component_variables, "seconds": extract.elapsed().as_secs_f64()
             })

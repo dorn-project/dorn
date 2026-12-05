@@ -293,6 +293,11 @@ Required-domain reduction indexes release support and reverse dependencies
 once per target. When every domain in an exact component has at most one
 release, exact takes the required dependency closure without encoding the
 dependency constraints or running the integer solver.
+When all live releases form one mandatory chain from a single root
+dependency, exact instead minimizes the same lexicographic objective with
+backward dynamic programming, then reconstructs the lock from the best
+compatible suffixes. Auto estimates this route using the sum of adjacent
+release-domain products, an upper bound on the number of transitions.
 The CLI reports the choice and reason.
 
 The optimization budget defaults to five seconds and includes project and

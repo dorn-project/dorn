@@ -241,6 +241,73 @@ fn exact_minimizes_miss_cost_before_version_distance() {
 }
 
 #[test]
+fn exact_path_optimizes_compatible_suffixes() {
+    let source = SourceId::default_registry();
+    let mut registry = MemoryRegistry::new("path");
+    for v in ["1.0.0", "2.0.0"] {
+        add(&mut registry, &source, "head", v, vec![dep("middle", v)]);
+        add(&mut registry, &source, "middle", v, vec![dep("tail", v)]);
+        add(&mut registry, &source, "tail", v, vec![]);
+    }
+    let registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let mut req = request(vec![dep("head", "*")]);
+    req.roots[0].targets.truncate(1);
+    let solver = ExactSolver {
+        abis: &[],
+        variants: &|_, id| {
+            let cost = match (id.name.leaf(), id.version.major) {
+                ("head", 1) => 5,
+                ("tail", 2) => 20,
+                _ => 0,
+            };
+            vec![from_source(cost)]
+        },
+    };
+    let prepared = solver.prepare(&req, &registries).unwrap();
+    assert_eq!(prepared.features.path_transitions, Some(8));
+    assert_eq!(
+        solver
+            .remaining_features(&prepared)
+            .unwrap()
+            .path_transitions,
+        None
+    );
+    let (lock, variants) = solver.solve_prepared(prepared).unwrap();
+    assert_eq!(variants.len(), 3);
+    for name in ["head", "middle", "tail"] {
+        assert_eq!(
+            graph_version(&lock, &req.roots[0].targets[0], name),
+            Some(version("1.0.0"))
+        );
+    }
+    assert_eq!(lock, solver.solve(&req, &registries).unwrap());
+
+    req.roots[0].dependencies.push(dep("tail", "*"));
+    let general = solver.prepare(&req, &registries).unwrap();
+    assert_eq!(general.features.path_transitions, None);
+    let (general, _) = solver.solve_prepared(general).unwrap();
+    for name in ["head", "middle", "tail"] {
+        assert_eq!(
+            graph_version(&general, &req.roots[0].targets[0], name),
+            Some(version("1.0.0"))
+        );
+    }
+
+    req.roots[0].dependencies.truncate(1);
+    let missing_variant = ExactSolver {
+        variants: &|_, _| Vec::new(),
+        ..solver
+    };
+    let prepared = missing_variant.prepare(&req, &registries).unwrap();
+    assert!(matches!(
+        missing_variant.solve_prepared(prepared),
+        Err(Error::Request(
+            "exact solver requires at least one build variant per version"
+        ))
+    ));
+}
+
+#[test]
 fn exact_components_match_the_full_model() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("components");

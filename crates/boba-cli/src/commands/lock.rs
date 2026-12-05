@@ -949,8 +949,12 @@ mod tests {
             binding_edges: 32_000,
             cost_spread: 40,
             component_variables: vec![16_000],
+            path_transitions: None,
         };
         assert!(!auto_choice(&features, 5).0);
+        features.path_transitions = Some(256_000);
+        assert!(auto_choice(&features, 5).0);
+        features.path_transitions = None;
         features.component_variables = vec![100; 160];
         assert!(auto_choice(&features, 5).0);
         assert!(auto_choice(&ModelFeatures::default(), 5).0);
@@ -965,6 +969,7 @@ mod tests {
             binding_edges: 32_000,
             cost_spread: 40,
             component_variables: vec![16_000],
+            path_transitions: None,
         };
         assert!(!auto_choice(&features, 5).0);
         features.binding_edges = 0;
