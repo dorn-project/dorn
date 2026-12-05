@@ -617,6 +617,9 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
   overrides, and nonzero dependency port revisions are not resolved for you.
 
   A sibling `portfile.cmake` or `conandata.yml` selects recipe conversion.
+  A parent directory of recipe folders imports the immediate child recipes
+  into one shared registry, so dependencies between imported ports resolve
+  there. Batch drafts are grouped under `drafts/<package>/`.
   Literal upstream sources and CMake/Meson metadata yield `index-draft.toml`;
   without a recognizable backend the command also emits a `recipe.toml`
   skeleton. `--fetch` is opt-in and incompatible with `--offline`. It retrieves

@@ -103,12 +103,58 @@ pub fn run(
             .unwrap_or_default(),
         warnings: Vec::new(),
     };
-    let (path, recipe) = match ecosystem {
-        Ecosystem::Conan => conan::locate(input),
-        Ecosystem::Vcpkg => vcpkg::locate(input),
-    }?;
-    let mut files = if recipe {
-        port::convert(&mut import, &path, fetch)?
+    let locate = match ecosystem {
+        Ecosystem::Conan => conan::locate,
+        Ecosystem::Vcpkg => vcpkg::locate,
+    };
+    let (path, recipe) = locate(input)?;
+    let batch = input.is_dir() && !path.is_file();
+    let mut files = if batch || recipe {
+        let paths = if batch {
+            let mut paths = Vec::new();
+            for entry in fs::read_dir(input)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    let (path, recipe) = locate(&entry.path())?;
+                    if recipe && path.is_file() {
+                        paths.push(path);
+                    }
+                }
+            }
+            if paths.is_empty() {
+                return Err(Error::Invalid("no package recipes found".into()));
+            }
+            paths.sort();
+            paths
+        } else {
+            vec![path]
+        };
+        let mut files = Vec::new();
+        for path in paths {
+            files.extend(port::convert(&mut import, &path, fetch, batch)?);
+        }
+        if files
+            .iter()
+            .any(|(path, _)| path.starts_with("registry/index/"))
+        {
+            let config = table([
+                ("index", Value::Integer(1)),
+                ("protocol", string("boba")),
+                (
+                    "url",
+                    string(format!(
+                        "https://migration.invalid/{}/{}/",
+                        ecosystem.name(),
+                        import.registry
+                    )),
+                ),
+            ]);
+            files.push((
+                "registry/config.toml".into(),
+                Output::Text(config.to_string()),
+            ));
+        }
+        files
     } else {
         if fetch {
             return Err(Error::Invalid("--fetch requires a package recipe".into()));
@@ -134,7 +180,13 @@ pub fn run(
         report.push_str(&format!("\n- {}\n", warning.replace(['\r', '\n'], " ")));
     }
     files.push(("MIGRATION.md".into(), Output::Text(report)));
+    let mut paths = std::collections::BTreeSet::new();
     for (relative, _) in &files {
+        if !paths.insert(relative) {
+            return Err(Error::Invalid(format!(
+                "duplicate migration output: {relative}"
+            )));
+        }
         if out.join(relative).symlink_metadata().is_ok() {
             return Err(Error::Invalid(format!(
                 "refusing to overwrite {}",
@@ -187,4 +239,42 @@ fn table<const N: usize>(entries: [(&str, Value); N]) -> Table {
         .into_iter()
         .map(|(key, value)| (key.into(), value))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_sibling_ports_in_one_run() {
+        let root = tempfile::tempdir().unwrap();
+        let ports = root.path().join("ports");
+        let out = root.path().join("out");
+        for (name, deps) in [("base", ""), ("top", "\"base\"")] {
+            let path = ports.join(name);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(
+                path.join("vcpkg.json"),
+                format!(r#"{{"name":"{name}","version":"1.0.0","dependencies":[{deps}]}}"#),
+            )
+            .unwrap();
+            fs::write(
+                path.join("portfile.cmake"),
+                format!("vcpkg_from_github(REPO test/{name} REF v1 SHA512 {})\nvcpkg_cmake_configure(SOURCE_PATH source)", "0".repeat(128)),
+            )
+            .unwrap();
+        }
+        run(Ecosystem::Vcpkg, &ports, &out, None, None, false).unwrap();
+        let drafts = out.join("drafts/vcpkg");
+        assert!(drafts.join("base/index-draft.toml").is_file());
+        assert!(
+            fs::read_to_string(drafts.join("top/index-draft.toml"))
+                .unwrap()
+                .contains("vcpkg/base")
+        );
+        let empty = root.path().join("empty");
+        fs::create_dir(&empty).unwrap();
+        let error = run(Ecosystem::Vcpkg, &empty, &out, None, None, false).unwrap_err();
+        assert!(error.to_string().contains("no package recipes found"));
+    }
 }

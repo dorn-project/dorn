@@ -32,6 +32,7 @@ pub(crate) fn convert(
     import: &mut Import,
     path: &Path,
     fetch: bool,
+    batch: bool,
 ) -> Result<Vec<(String, Output)>, Error> {
     let port = match import.ecosystem {
         Ecosystem::Conan => conan_port(import, path)?,
@@ -39,6 +40,13 @@ pub(crate) fn convert(
     };
     let mut files = Vec::new();
     let mut entries = Vec::new();
+    let draft = |file: &str| {
+        if batch {
+            format!("drafts/{}/{file}", port.name)
+        } else {
+            file.to_owned()
+        }
+    };
     if port.backend.is_none() {
         import.warn("TODO: describe native library/executable sources, compile settings and install rules in recipe.toml");
         let release = port
@@ -59,7 +67,7 @@ pub(crate) fn convert(
                 Value::Table(table([("url", string(&release.url))])),
             ),
         ]);
-        files.push(("recipe.toml".into(), Output::Text(format!(
+        files.push((draft("recipe.toml"), Output::Text(format!(
             "# TODO: add the BLAKE3 checksum, [[library]]/[[executable]] and [[install]] rules; embed this recipe in the archive.\n{recipe}"
         ))));
     }
@@ -117,7 +125,12 @@ pub(crate) fn convert(
                 .map_err(|error| Error::Invalid(format!("{url}: {error}")))?;
             let checksum =
                 checked_copy(response.into_body().into_reader(), &mut archive, &release)?;
-            let relative = format!("archives/{}-{}.{ext}", release.version, checksum.hex());
+            let relative = format!(
+                "archives/{}/{}-{}.{ext}",
+                port.name,
+                release.version,
+                checksum.hex()
+            );
             files.push((format!("registry/{relative}"), Output::Archive(archive)));
             entry.insert("archive".into(), string(relative));
             entry.insert("checksum".into(), string(checksum));
@@ -134,22 +147,6 @@ pub(crate) fn convert(
     }
     let index = table([("version", Value::Array(entries))]).to_string();
     if fetch && port.backend.is_some() {
-        let registry = table([
-            ("index", Value::Integer(1)),
-            ("protocol", string("boba")),
-            (
-                "url",
-                string(format!(
-                    "https://migration.invalid/{}/{}/",
-                    import.ecosystem.name(),
-                    port.name
-                )),
-            ),
-        ]);
-        files.push((
-            "registry/config.toml".into(),
-            Output::Text(registry.to_string()),
-        ));
         files.push((
             format!("registry/index/{}.toml", port.name),
             Output::Text(index),
@@ -158,7 +155,7 @@ pub(crate) fn convert(
         if !fetch {
             import.warn("checksum-pending: run with --fetch in a new output directory to verify sources and derive BLAKE3");
         }
-        files.push(("index-draft.toml".into(), Output::Text(index)));
+        files.push((draft("index-draft.toml"), Output::Text(index)));
     }
     Ok(files)
 }
