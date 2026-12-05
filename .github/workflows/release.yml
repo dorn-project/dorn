@@ -86,7 +86,7 @@ jobs:
             throw "Requested version '$version' does not match Cargo.toml version '$cargoVersion'"
           }
           $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PWD "target" }
-          cargo build --release --locked --target-dir $targetDir --target ${{ matrix.target }} -p dorn-cli
+          cargo rustc --release --locked --target-dir $targetDir --target ${{ matrix.target }} -p dorn-cli --bin dorn -- -C link-arg=/Brepro
           $pkg = "dorn-$version-${{ matrix.target }}"
           $stage = Join-Path (Join-Path $PWD "dist-out") $pkg
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "completions") | Out-Null
@@ -99,7 +99,7 @@ jobs:
           python -c "import os, sys, zipfile; root, pkg, out = sys.argv[1], sys.argv[2], sys.argv[3]; base = os.path.join(root, pkg); files = sorted(os.path.join(d, f) for d, _, fs in os.walk(base) for f in fs); zf = zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9); [zf.writestr(zipfile.ZipInfo(os.path.relpath(p, root).replace(os.sep, '/'), date_time=(1980, 1, 1, 0, 0, 0)), open(p, 'rb').read()) for p in files]; zf.close()" (Join-Path $PWD "dist-out") $pkg "dist-out\$pkg.zip"
           Remove-Item -Recurse -Force $stage
           $hash = (Get-FileHash "dist-out\$pkg.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $pkg.zip" | Set-Content -Encoding ascii "dist-out\$pkg.zip.sha256"
+          "$hash  $pkg.zip`n" | Set-Content -Encoding ascii -NoNewline "dist-out\$pkg.zip.sha256"
 
       - name: Upload target artifacts
         uses: actions/upload-artifact@v4
