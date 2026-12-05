@@ -81,6 +81,7 @@ default. Commit the project's manifest and lock together.
 - [Migrating from Conan or vcpkg](docs/migration.md) — static project and recipe import (`dorn migrate`)
 - [Troubleshooting](docs/troubleshooting.md) — common errors and recovery steps
 - [Security and threat model](docs/security.md) and [SECURITY.md](SECURITY.md) — trust boundaries and vulnerability reporting
+- [Release packaging and checklist](dist/README.md) — local release builds, installers, key rotation, tagging, and crates.io publish order
 - [Architecture](ARCHITECTURE.md) — subsystem contracts and encoding versions
 
 ## Architecture
