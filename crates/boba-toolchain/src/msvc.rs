@@ -95,6 +95,8 @@ fn build_env(
                 toolchain.cc.display()
             ),
         })?;
+    env.vars
+        .retain(|name, _| !name.eq_ignore_ascii_case("CL") && !name.eq_ignore_ascii_case("_CL_"));
     let vars = installation
         .environment
         .variables()
@@ -562,6 +564,8 @@ pub(super) mod tests {
                 ("lib".into(), "old".into()),
                 ("windowssdkversion".into(), "old".into()),
                 ("WindowsSdkDir".into(), "sdk root".into()),
+                ("cL".into(), "/MT".into()),
+                ("_cl_".into(), "/DTEST".into()),
             ]
             .into(),
             path_dirs: vec!["original".into()],
@@ -574,6 +578,9 @@ pub(super) mod tests {
         assert_eq!(matched.vars["LIB"], "vc/lib");
         assert_eq!(matched.vars["WindowsSDKVersion"], "10.0.22621.0");
         assert_eq!(matched.vars["CMAKE_WINDOWS_KITS_10_DIR"], "sdk root");
+        assert!(matched.vars.keys().all(|name| {
+            !name.eq_ignore_ascii_case("CL") && !name.eq_ignore_ascii_case("_CL_")
+        }));
         assert_eq!(
             matched.path_dirs,
             [PathBuf::from("vc/bin"), PathBuf::from("original")]
@@ -582,9 +589,11 @@ pub(super) mod tests {
         assert!(build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).is_err());
         toolchain.compiler.family = CompilerFamily::ClangCl;
         installation.windows_sdk_version = None;
-        let (_, identity) =
+        let (matched, identity) =
             build_env(env.clone(), &toolchain, |_| Ok(vec![installation.clone()])).unwrap();
         assert_eq!(identity.as_deref(), Some("vc=14.40.0;sdk=none"));
+        assert!(!matched.vars.contains_key("cL"));
+        assert!(!matched.vars.contains_key("_cl_"));
         installation.toolchain.target = "x86_64-windows-msvc".parse().unwrap();
         assert!(build_env(env.clone(), &toolchain, |_| Ok(vec![installation])).is_err());
         toolchain.compiler.family = CompilerFamily::Clang;
