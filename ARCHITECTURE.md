@@ -586,7 +586,7 @@ a semantic version. Triple syntax is `<arch>-<os>[-<env>]`, e.g.
 | Cache | `BuildKey::compute(&BuildKeyInput)` returns a key. `ArtifactManifest::capture` ingests an install staging tree into CAS; `LocalBinaryCache` borrows CAS for `lookup` and `store`. | Artifact manifest v1 records non-hermetic status, sorted files and relocation prefixes. Its digest is published under `binary-cache/index-v1/<first 2 hex>/<remaining hex>`. Lookup verifies the manifest; consumers verify file bytes. |
 | Staging | `dorn_build::staging::stage_source` extracts a verified CAS archive into a new destination. | Detect tar.gz and ZIP by magic. Reject unsafe paths, collisions, special files, and links escaping the staged tree. Strip a single common enclosing directory. Extraction completes in a sibling temp directory before renaming to the destination. Creating source symlinks on Windows requires OS permission. |
 | CAS | `LocalCas::open` takes an explicit root. `put_bytes`/`put_reader` return a digest; `put_reader_expect` requires a matching digest. `read` returns verified bytes; `verify` checks without buffering the object. | A mismatch rejects the input without publication. Existing objects are not overwritten; read or verify reports `Error::Corrupt` for stored bytes that do not match. Only CAS may write object paths. |
-| Lockfile | `Lockfile::from_str` parses v1 TOML; `to_string` validates and sorts targets, roots, feature coverage, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Path-source entries omit checksums; other sources require one. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. An uncovered target requires relocking. No ABI/host fields are stored. |
+| Lockfile | `Lockfile::from_str` parses v1 TOML; `to_string` validates and sorts targets, roots, feature coverage, full package identities, and conditional edges. `graph_for` returns the reachable graph for a covered target. | Path-source entries omit checksums; other sources require one. Unsupported versions, invalid checksums, duplicate identities, dangling edges, and empty target sets are errors. `[[registry]]` snapshots must be unique per source, `format = 1`, with a 64-hex lowercase SHA-256 commit OID; `sha512` pins are 128 lowercase hex. An uncovered target requires relocking. No ABI/host fields are stored. |
 | Manifest | `Manifest::from_str` or `from_path` yields a typed manifest. `dependencies()` yields `DependencySpec`s with resolved sources and optional conditions. | Reject invalid targets, unknown registry aliases, conflicting source selectors, and unknown fields. `default` is reserved. Explicit target lists must be non-empty; an omitted list defaults to `Target::TIER1`. Build options are strings; publishing maps `recipe` and `dorn-native` to the recipe backend. |
 | Install | `dorn_install::install` takes a `LocalCas` and `InstallRequest` with an absolute prefix, protected cache root, package-owned artifacts, and preferred strategies. | Preflight rejects conflicting ownership and links within the prefix. Reflinks use FICLONE on Linux, fclonefileat on macOS, and ReFS block cloning on Windows; unsupported volumes fall back to verified copies. Unix hardlinks are opt-in and require suitable CAS permissions. Only flagged pkg-config and CMake text is patched during installation. |
 | CLI | `dorn_cli::run` parses global options and dispatches subcommands. | Lock resolves all manifest targets; `--locked` rejects missing or changed output. Fetch imports locked sources for one target. Build requires a lock; install creates one if absent. Both accept a release or debug profile. Install defaults to the project's `.dorn/prefix` for the host and `.dorn/targets/<triple>/prefix` for other targets. Verify and uninstall use the same defaults and read receipts instead of building. An explicit prefix must be absolute. |
@@ -825,12 +825,58 @@ source = "registry+conan+https://conan.example/"
 checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
 ```
 
+#### Git registry v1 in the manifest and lock
+
+A manifest enables a Git registry with `protocol = "git"`. `url` is the signed
+registry identity (HTTPS), `index` the Git transport location (defaults to `url`;
+relative paths resolve from the project), `ref` a full ref name (default
+`refs/heads/main`), `trusted-keys` the required Ed25519 roots, and optional
+`minimum-sequence`. `[registries.default]` with `protocol = "git"` and no `url`
+selects `https://github.com/dorn-project/registry`; otherwise the default registry
+is unchanged. That identity alone may omit `trusted-keys`: it then trusts the
+compiled-in `DORN_PROJECT_REGISTRY_KEYS` (currently the staging key), never keys
+read from the registry. An explicit list replaces them. Overlays are rejected.
+
+The cache is a bare SHA-256 repository under
+`<cache>/registry/git/<blake3(identity NUL ref)>/` (one checkpoint per identity and ref), fetched depth 1 with `--filter=blob:none`
+and explicit refspecs into `refs/dorn/candidate`; only an authenticated head is
+promoted to `refs/dorn/head`, recorded in an atomically written checkpoint, and
+retained under `refs/dorn/seen/<oid>`. Shards and sidecars are read lazily.
+
+A lock records each used Git registry and per-package SHA-512 and provenance;
+the transport location, ref and keys stay local policy:
+
+```toml
+[[registry]]
+source = "registry+dorn+https://github.com/dorn-project/registry"
+format = 1
+revision = "<64-hex SHA-256 commit OID>"
+sequence = 7
+manifest = "blake3:<manifest digest>"
+
+[[package]]
+name = "demo/wrapper"
+# ... checksum, sha256 and download-url as for other sources
+sha512 = "<128 hex>"
+provenance = { ecosystem = "vcpkg", status = "verified", license = "MIT OR Apache-2.0" }
+```
+
+`dorn lock` replays the recorded snapshot (signatures and digest, no freshness check)
+so a newer signed head never moves an existing lock; if resolution fails against it
+(for example a new dependency) and the run is neither `--locked` nor `--offline`,
+it relocks from the current signed head. Fetch, build and install always replay the
+recorded snapshot, and offline never fetches. Locking downloads no archive; fetch
+verifies BLAKE3 plus every recorded SHA-256/SHA-512 before CAS import and on every
+CAS hit. Builds of releases with recipe/patch sidecars or `strip_components != 1`
+fail explicitly until build staging supports them.
+
 ### SBOM, compiler commands, and local publication
 
 - `dorn sbom [--format cyclonedx-json] [--timestamp]` writes CycloneDX 1.5 JSON
   for the selected locked target without opening a registry. It includes path roots
   and dependency edges. BLAKE3 is the locked archive digest; optional `sha256`
-  and `download_url` provenance is captured in v1 locks when available. SHA-256 is
+  and `download_url` provenance is captured in locks when available; Git registry
+  releases add SHA-512 and the license. SHA-256 is
   registry metadata; BLAKE3 remains the digest verified when importing source.
   Time is omitted unless requested.
 - `dorn build [--target <triple>] --compile-commands` merges locally available CMake

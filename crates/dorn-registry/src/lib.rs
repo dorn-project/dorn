@@ -1,6 +1,7 @@
 //! Provides package metadata and imports source blobs into CAS. Does not resolve versions or unpack sources.
 
 pub mod foreign;
+mod git;
 mod local;
 pub mod signing;
 mod sparse;
@@ -11,6 +12,7 @@ use dorn_cas::LocalCas;
 use dorn_core::{Digest, PackageId, PackageName, PackageSummary};
 
 pub use foreign::{ForeignIndex, ForeignPin, ForeignRegistry, ForeignRelease, ReadFile};
+pub use git::{GitRegistry, GitRegistryConfig, GitSnapshot, Sidecars, verify_archive};
 pub use local::LocalRegistry;
 pub use sparse::SparseHttpRegistry;
 
@@ -34,6 +36,8 @@ pub enum Error {
     Cas(#[from] dorn_cas::Error),
     #[error("registry request for {url}: {message}")]
     Http { url: String, message: String },
+    #[error("Git registry: {0}")]
+    Git(String),
     #[error("registry metadata or source is unavailable offline: {0}")]
     Offline(String),
     #[error("unimplemented: {0}")]

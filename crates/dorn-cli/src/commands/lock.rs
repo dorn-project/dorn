@@ -4,6 +4,7 @@ use std::{
     fs,
     io::{self, Write},
     path::Path,
+    rc::Rc,
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -16,7 +17,9 @@ use dorn_core::{PackageId, RegistryProtocol, SourceId, Target};
 use dorn_lockfile::Lockfile;
 use dorn_manifest::{Manifest, Workspace};
 use dorn_planner::{GreedyPlanner, JointPlanner, PlanRequest};
-use dorn_registry::{LocalRegistry, SparseHttpRegistry};
+use dorn_registry::{
+    GitRegistry, GitRegistryConfig, GitSnapshot, LocalRegistry, SparseHttpRegistry,
+};
 use dorn_resolver::{
     BuildVariant, ExactSolver, PubGrubSolver, Registries, ResolveRequest, ResolveRoot, Solver,
     VersionPolicy,
@@ -41,6 +44,37 @@ pub(crate) fn run(
     target: &Target,
     verbose: bool,
 ) -> Result<(), Error> {
+    match lock_with(manifest_path, locked, paths, offline, target, verbose, true) {
+        // A pinned Git registry snapshot may predate new dependencies; retry from the signed head.
+        Err(Error::Resolver(_))
+            if !locked
+                && !offline
+                && super::fetch::read_lock(manifest_path)
+                    .is_ok_and(|lock| !lock.registries.is_empty()) =>
+        {
+            lock_with(
+                manifest_path,
+                locked,
+                paths,
+                offline,
+                target,
+                verbose,
+                false,
+            )
+        }
+        result => result,
+    }
+}
+
+fn lock_with(
+    manifest_path: &Path,
+    locked: bool,
+    paths: Option<&CachePaths>,
+    offline: bool,
+    target: &Target,
+    verbose: bool,
+    replay: bool,
+) -> Result<(), Error> {
     let dir = project_dir(manifest_path);
     let lock_path = dir.join("dorn.lock");
     let io_error = |action, source| Error::Io {
@@ -54,11 +88,32 @@ pub(crate) fn run(
         Err(error) => return Err(io_error("read", error)),
     };
     let old_lock = previous.as_deref().map(Lockfile::from_str).transpose()?;
+    let floors = old_lock
+        .as_ref()
+        .map(|lock| lock.registries.clone())
+        .unwrap_or_default();
     let profile = std::env::var_os("DORN_BENCH_PROFILE").is_some();
     let started = Instant::now();
+    let pins = match (&old_lock, replay) {
+        (Some(lock), true) => git_pins(lock),
+        _ => BTreeMap::new(),
+    };
     let Project {
-        registries, roots, ..
-    } = load_project(manifest_path, paths, offline, true)?;
+        registries,
+        roots,
+        git,
+        ..
+    } = load_project(manifest_path, paths, offline, true, &pins)?;
+    // An unusable registry is reported by resolution only if a dependency needs it, but a
+    // locked snapshot that fails to replay must not fall back to an unfloored relock.
+    let pins = git
+        .iter()
+        .filter_map(|(source, registry)| match registry.snapshot() {
+            Ok(snapshot) => Some(Ok((source.clone(), snapshot))),
+            Err(error) if pins.contains_key(source) => Some(Err(error)),
+            Err(_) => None,
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     let foreign = registries.keys().any(|source| {
         matches!(
             source,
@@ -129,6 +184,7 @@ pub(crate) fn run(
             manifest_path,
             paths,
             offline,
+            &pins,
             request,
             Fallback {
                 lock,
@@ -140,6 +196,8 @@ pub(crate) fn run(
     };
     let mut lock = lock;
     pin_foreign_archives(&mut lock, &registries)?;
+    pin_git_releases(&mut lock, &git)?;
+    no_registry_rollback(&floors, &lock)?;
     let updated = lock.to_string()?;
     if previous.as_deref() == Some(&updated) {
         return register_roots(rooted, manifest_path, &lock);
@@ -173,10 +231,12 @@ struct OptimizationProgress {
     checkpoint: Option<Lockfile>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn optimize_or_fallback(
     manifest_path: &Path,
     paths: Option<&CachePaths>,
     offline: bool,
+    pins: &BTreeMap<SourceId, GitSnapshot>,
     request: ResolveRequest,
     baseline: Fallback,
     verbose: bool,
@@ -190,6 +250,7 @@ fn optimize_or_fallback(
         let loading = Instant::now();
         let manifest = manifest_path.to_path_buf();
         let paths = paths.cloned();
+        let pins = pins.clone();
         let report = Arc::clone(&progress);
         let fallback = Fallback {
             lock: baseline.lock.clone(),
@@ -198,7 +259,7 @@ fn optimize_or_fallback(
         let (tx, rx) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
             let result = (|| {
-                let project = load_project(&manifest, paths.as_ref(), offline, true)?;
+                let project = load_project(&manifest, paths.as_ref(), offline, true, &pins)?;
                 if std::env::var_os("DORN_BENCH_PROFILE").is_some() {
                     eprintln!(
                         "optimizer project inputs {:.6}s",
@@ -633,6 +694,8 @@ pub(crate) fn workspace_manifest(manifest: &Path) -> std::path::PathBuf {
 
 pub(super) struct Project {
     pub registries: Registries,
+    /// Git registry v1 adapters, also present in `registries`.
+    pub git: BTreeMap<SourceId, Rc<GitRegistry>>,
     pub cache: Option<dorn_manifest::Cache>,
     roots: Vec<ResolveRoot>,
 }
@@ -642,6 +705,7 @@ pub(super) fn load_project(
     paths: Option<&CachePaths>,
     offline: bool,
     memoize_indexes: bool,
+    pins: &BTreeMap<SourceId, GitSnapshot>,
 ) -> Result<Project, Error> {
     let read = |path: &Path| {
         fs::read_to_string(path).map_err(|source| Error::Io {
@@ -708,6 +772,7 @@ pub(super) fn load_project(
     }
     let mut definitions = BTreeMap::new();
     let mut adapters = Registries::new();
+    let mut git = BTreeMap::new();
     let mut roots = Vec::new();
     for (source, (dir, manifest)) in manifests {
         let aliases = registries(
@@ -716,8 +781,10 @@ pub(super) fn load_project(
             paths,
             offline,
             memoize_indexes,
+            pins,
             &mut definitions,
             &mut adapters,
+            &mut git,
         )?;
         let dependencies = manifest
             .dependencies()
@@ -757,6 +824,7 @@ pub(super) fn load_project(
     }
     Ok(Project {
         registries: adapters,
+        git,
         roots,
         cache: cache_config(&doc)?,
     })
@@ -766,6 +834,87 @@ fn pinned(lock: &Lockfile, registries: &Registries) -> Result<Lockfile, Error> {
     let mut lock = lock.clone();
     pin_foreign_archives(&mut lock, registries)?;
     Ok(lock)
+}
+
+/// A relock never moves a Git registry below the old lock's signed sequence, nor to a
+/// different manifest at that sequence.
+fn no_registry_rollback(
+    floors: &[dorn_lockfile::LockedRegistry],
+    new: &Lockfile,
+) -> Result<(), Error> {
+    for registry in &new.registries {
+        if let Some(locked) = floors.iter().find(|locked| {
+            locked.source == registry.source
+                && (locked.sequence > registry.sequence
+                    || locked.sequence == registry.sequence && locked.manifest != registry.manifest)
+        }) {
+            return Err(dorn_registry::Error::Signature(format!(
+                "{} head sequence {} conflicts with locked sequence {}; delete dorn.lock to rebootstrap",
+                registry.source, registry.sequence, locked.sequence
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// Snapshots recorded by a lock, replayed instead of the current head.
+pub(super) fn git_pins(lock: &Lockfile) -> BTreeMap<SourceId, GitSnapshot> {
+    lock.registries
+        .iter()
+        .map(|registry| {
+            (
+                registry.source.clone(),
+                GitSnapshot {
+                    revision: registry.revision.clone(),
+                    sequence: registry.sequence,
+                    manifest: registry.manifest,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Records each used Git registry snapshot plus the selected releases' SHA-512 pins and
+/// provenance. Metadata only: no archive is downloaded at lock time.
+fn pin_git_releases(
+    lock: &mut Lockfile,
+    git: &BTreeMap<SourceId, Rc<GitRegistry>>,
+) -> Result<(), Error> {
+    let mut used = BTreeMap::new();
+    for locked in &mut lock.packages {
+        let Some(registry) = git.get(&locked.source) else {
+            continue;
+        };
+        let release = registry.release(&PackageId {
+            name: locked.name.clone(),
+            version: locked.version.clone(),
+            source: locked.source.clone(),
+        })?;
+        locked.sha512 = release.source.sha512;
+        let provenance = release.provenance;
+        locked.provenance = Some(dorn_lockfile::LockedProvenance {
+            ecosystem: provenance.ecosystem,
+            status: format!("{:?}", provenance.status).to_lowercase(),
+            license: Some(release.metadata.license),
+            upstream_url: provenance.upstream_url,
+            upstream_ref: provenance.upstream_ref,
+            upstream_revision: provenance.upstream_revision,
+            importer_version: provenance.importer_version.map(|v| v.to_string()),
+        });
+        used.insert(locked.source.clone(), registry.snapshot()?);
+    }
+    lock.registries = used
+        .into_iter()
+        .map(|(source, snapshot)| dorn_lockfile::LockedRegistry {
+            source,
+            format: dorn_lockfile::REGISTRY_FORMAT,
+            revision: snapshot.revision,
+            sequence: snapshot.sequence,
+            manifest: snapshot.manifest,
+        })
+        .collect();
+    Ok(())
 }
 
 /// Conan/vcpkg listings carry stand-in checksums; download and verify only the selected
@@ -820,14 +969,17 @@ pub(super) fn cache_config(doc: &toml::Table) -> Result<Option<dorn_manifest::Ca
         .map_err(|err| dorn_manifest::Error::from(err).into())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn registries(
     manifest: &Manifest,
     dir: &Path,
     paths: Option<&CachePaths>,
     offline: bool,
     memoize_indexes: bool,
+    pins: &BTreeMap<SourceId, GitSnapshot>,
     definitions: &mut BTreeMap<SourceId, (OsString, Vec<String>)>,
     registries: &mut Registries,
+    git: &mut BTreeMap<SourceId, Rc<GitRegistry>>,
 ) -> Result<BTreeMap<SourceId, SourceId>, Error> {
     let mut aliases = BTreeMap::new();
     for (alias, source) in &manifest.registries {
@@ -910,6 +1062,54 @@ fn registries(
             .unwrap_or_default();
         keys.sort();
         keys.dedup();
+        if let Some(policy) = manifest.registry_git.get(alias) {
+            let Some(paths) = paths else {
+                return Err(Error::MissingCache);
+            };
+            let location = if index.contains("://") {
+                index.to_owned()
+            } else {
+                // Not canonicalized: offline replay must not need the mirror to exist.
+                std::path::absolute(dir.join(index))
+                    .map_err(dorn_registry::Error::from)?
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let definition = (
+                OsString::from(format!(
+                    "{location} {} {}",
+                    policy.reference, policy.minimum_sequence
+                )),
+                keys.clone(),
+            );
+            match definitions.get(source) {
+                Some(previous) if *previous != definition => {
+                    return Err(Error::RegistryConfig(format!(
+                        "conflicting Git registry locations, refs or trusted keys for {source}"
+                    )));
+                }
+                Some(_) => {}
+                None => {
+                    let adapter = Rc::new(GitRegistry::open(
+                        source.clone(),
+                        GitRegistryConfig {
+                            identity: url.clone(),
+                            location,
+                            reference: policy.reference.clone(),
+                            trusted_keys: keys,
+                            minimum_sequence: policy.minimum_sequence,
+                        },
+                        &paths.root.join("registry"),
+                        offline,
+                        pins.get(source).cloned(),
+                    )?);
+                    definitions.insert(source.clone(), definition);
+                    registries.insert(source.clone(), Box::new(Rc::clone(&adapter)));
+                    git.insert(source.clone(), adapter);
+                }
+            }
+            continue;
+        }
         if alias == "default" {
             continue;
         }
@@ -983,6 +1183,31 @@ fn registries(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relock_rejects_registry_rollback() {
+        let snapshot = |sequence| dorn_lockfile::LockedRegistry {
+            source: dorn_core::SourceId::default_registry(),
+            format: dorn_lockfile::REGISTRY_FORMAT,
+            revision: "a".repeat(64),
+            sequence,
+            manifest: dorn_core::Digest::of(b"m"),
+        };
+        let lock = |sequence| Lockfile {
+            version: dorn_lockfile::FORMAT_VERSION,
+            targets: Vec::new(),
+            roots: Vec::new(),
+            registries: vec![snapshot(sequence)],
+            packages: Vec::new(),
+        };
+        let floor = |sequence| [snapshot(sequence)];
+        assert!(super::no_registry_rollback(&floor(9), &lock(9)).is_ok());
+        assert!(super::no_registry_rollback(&floor(8), &lock(9)).is_ok());
+        assert!(super::no_registry_rollback(&floor(9), &lock(8)).is_err());
+        let mut conflicting = lock(9);
+        conflicting.registries[0].manifest = dorn_core::Digest::of(b"other");
+        assert!(super::no_registry_rollback(&floor(9), &conflicting).is_err());
+    }
+
     use super::*;
     use crate::joint_search::auto_choice;
     use dorn_resolver::ModelFeatures;
