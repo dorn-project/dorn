@@ -41,8 +41,11 @@ class Session:
     def __init__(self, tool, command, work):
         self.tool, self.command, self.work = tool, command, work
         work.mkdir(parents=True, exist_ok=True)
-        self.env = dict(os.environ, LC_ALL="C", CMAKE_POLICY_VERSION_MINIMUM="3.5")
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.upper().startswith("VCPKG_")}
         self.env.update({
+            "LC_ALL": "C",
+            "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
             "CONAN_HOME": str(work / "conan-home"),
             "SPACK_USER_CONFIG_PATH": str(work / "spack-config"),
             "SPACK_USER_CACHE_PATH": str(work / "spack-cache"),
@@ -51,7 +54,6 @@ class Session:
             "VCPKG_DISABLE_METRICS": "1",
         })
         self.env.pop("SPACK_DISABLE_LOCAL_CONFIG", None)
-        self.env.pop("VCPKG_BINARY_SOURCES", None)
         self.serial = 0
 
     def call(self, args, *, measured=False, external=None, cwd=None):
@@ -120,7 +122,7 @@ class Session:
     def conan_profile(self):
         self.call(["profile", "detect", "--force"])
 
-    def spack_config(self, *, repo=None, jobs=4):
+    def spack_config(self, *, repo=None, jobs=4, env=None):
         config = Path(self.env["SPACK_USER_CONFIG_PATH"])
         universe.dump(config / "config.yaml", "config:\n" +
                       f"  install_tree:\n    root: {quote(self.work / 'spack-opt')}\n"
@@ -133,12 +135,15 @@ class Session:
         universe.dump(config / "bootstrap.yaml", f"bootstrap:\n  root: {quote(self.work / 'spack-bootstrap')}\n")
         if repo is not None:
             universe.dump(config / "repos.yaml", f"repos:\n  - {quote(repo)}\n")
-        if Session.compiler_config is None:
+        if env is not None or Session.compiler_config is None:
             dirs = sorted({str(Path(path).parent)
                            for name in ("gcc", "clang", "gfortran", "cl") if (path := shutil.which(name))})
-            self.call(["compiler", "find", "--scope=user", *dirs])
-            Session.compiler_config = [(p.relative_to(config), p.read_text())
-                                       for p in config.rglob("compilers.yaml")]
+            if env is not None:
+                self.call(["-e", env, "compiler", "find", *dirs])
+            else:
+                self.call(["compiler", "find", "--scope=user", *dirs])
+                Session.compiler_config = [(p.relative_to(config), p.read_text())
+                                           for p in config.rglob("compilers.yaml")]
         else:
             for relative, contents in Session.compiler_config:
                 universe.dump(config / relative, contents)
