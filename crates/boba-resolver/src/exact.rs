@@ -76,49 +76,34 @@ impl ExactSolver<'_> {
         if roots.iter().any(|dep| !dep.features.is_empty()) {
             return Err(Error::Unimplemented("exact resolution with features"));
         }
-        let mut pending: BTreeSet<_> = roots.iter().map(|dep| dep_key(dep)).collect();
-        let mut graph = BTreeMap::new();
-        let mut may_require_features = false;
-        while let Some(key) = pending.pop_first() {
-            if graph.contains_key(&key) {
-                continue;
-            }
-            let versions = provider.catalog.with_versions(&key, Clone::clone)?;
-            for summary in versions.values() {
-                may_require_features |= !summary.features.is_empty();
-                for dep in active(&summary.dependencies, target).filter(mandatory) {
-                    may_require_features |= !dep.features.is_empty();
-                    pending.insert(dep_key(dep));
-                }
-            }
-            graph.insert(key, versions);
-        }
         if roots.is_empty() {
             return Ok(Selection::new());
         }
-        if may_require_features {
-            let mut pending = roots.clone();
-            let mut visited = BTreeSet::new();
-            while let Some(dep) = pending.pop() {
-                let key = dep_key(dep);
-                for (version, summary) in &graph[&key] {
-                    if !dep.req.matches(version)
-                        || roots
-                            .iter()
-                            .any(|root| dep_key(root) == key && !root.req.matches(version))
-                        || !visited.insert(&summary.id)
-                    {
-                        continue;
-                    }
-                    if !summary.features.is_empty() {
+        let mut pending: Vec<_> = roots.iter().map(|dep| (*dep).clone()).collect();
+        let mut graph = BTreeMap::new();
+        let mut visited = BTreeSet::new();
+        while let Some(dep) = pending.pop() {
+            let key = dep_key(&dep);
+            if let std::collections::btree_map::Entry::Vacant(entry) = graph.entry(key.clone()) {
+                entry.insert(provider.catalog.with_versions(&key, Clone::clone)?);
+            }
+            for (version, summary) in &graph[&key] {
+                if !dep.req.matches(version)
+                    || roots
+                        .iter()
+                        .any(|root| dep_key(root) == key && !root.req.matches(version))
+                    || !visited.insert(summary.id.clone())
+                {
+                    continue;
+                }
+                if !summary.features.is_empty() {
+                    return Err(Error::Unimplemented("exact resolution with features"));
+                }
+                for child in active(&summary.dependencies, target).filter(mandatory) {
+                    if !child.features.is_empty() {
                         return Err(Error::Unimplemented("exact resolution with features"));
                     }
-                    for child in active(&summary.dependencies, target).filter(mandatory) {
-                        if !child.features.is_empty() {
-                            return Err(Error::Unimplemented("exact resolution with features"));
-                        }
-                        pending.push(child);
-                    }
+                    pending.push(child.clone());
                 }
             }
         }
@@ -143,6 +128,9 @@ impl ExactSolver<'_> {
             let mut choices = BTreeMap::new();
             let mut max = 0;
             for (rank, (version, summary)) in versions.iter().rev().enumerate() {
+                if !visited.contains(&summary.id) {
+                    continue;
+                }
                 // Only versions affect the graph, so a worse variant cannot improve the solution.
                 let (miss, relaxed, config) = (self.variants)(target, &summary.id)
                     .into_iter()
@@ -192,12 +180,15 @@ impl ExactSolver<'_> {
         for (key, versions) in &graph {
             let mut requirements = BTreeMap::<_, BTreeMap<_, BTreeSet<_>>>::new();
             for (version, summary) in versions {
+                let Some(&parent) = variables[key].get(version) else {
+                    continue;
+                };
                 for dep in active(&summary.dependencies, target).filter(mandatory) {
                     let allowed = allowed(dep);
                     requirements
                         .entry(dep_key(dep))
                         .or_default()
-                        .entry(variables[key][version])
+                        .entry(parent)
                         .and_modify(|prior| prior.retain(|var| allowed.contains(var)))
                         .or_insert(allowed);
                 }

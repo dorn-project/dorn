@@ -236,6 +236,51 @@ fn exact_handles_empty_conflicting_and_unsupported_requests() {
 }
 
 #[test]
+fn exact_ignores_missing_registries_of_out_of_range_releases() {
+    let source = SourceId::default_registry();
+    let mut missing = dep("unavailable", "*");
+    missing.source = SourceId::path("unconfigured").unwrap();
+    let mut registry = MemoryRegistry::new("exact");
+    add(&mut registry, &source, "top", "1.0.0", vec![]);
+    add(
+        &mut registry,
+        &source,
+        "top",
+        "2.0.0",
+        vec![missing.clone()],
+    );
+    add(
+        &mut registry,
+        &source,
+        "app",
+        "1.0.0",
+        vec![dep("top", "=1")],
+    );
+    let registries: Registries = BTreeMap::from([(source, Box::new(registry) as _)]);
+    let req = request(vec![dep("top", "=1")]);
+    let abis: Vec<_> = req.roots[0].targets.iter().map(exact_abi).collect();
+    let exact = ExactSolver {
+        abis: &abis,
+        variants: &|_, _| vec![from_source(0)],
+    };
+    for solver in [&PubGrubSolver as &dyn Solver, &exact] {
+        for req in [&req, &request(vec![dep("app", "*")])] {
+            let lock = solver.solve(req, &registries).unwrap_or_else(|error| {
+                panic!("{} failed on a pinned release: {error}", solver.name())
+            });
+            assert_eq!(
+                graph_version(&lock, &req.roots[0].targets[0], "top"),
+                Some(version("1.0.0"))
+            );
+        }
+        assert!(matches!(
+            solver.solve(&request(vec![dep("top", "=2")]), &registries),
+            Err(Error::MissingRegistry(source)) if source == missing.source
+        ));
+    }
+}
+
+#[test]
 fn exact_ignores_features_of_out_of_range_releases() {
     let source = SourceId::default_registry();
     let mut registry = MemoryRegistry::new("exact");
