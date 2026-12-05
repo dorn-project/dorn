@@ -525,3 +525,135 @@ fn architecture_file_examples_parse() {
         lock
     );
 }
+
+#[test]
+fn vcpkg_registry_with_reviewed_overlay_locks_and_fetches_offline() {
+    use sha2::{Digest as _, Sha512};
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let write = |relative: &str, text: &[u8]| {
+        let file = path.join(relative);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    };
+    let upstream = b"demo 1.0.0 upstream archive";
+    let sha512 = format!("{:x}", Sha512::digest(upstream));
+    let versions = |port_version: u32| {
+        format!(
+            r#"{{"versions":[{{"version-semver":"1.0.0","port-version":{port_version},"path":"$/ports/demo"}}]}}"#
+        )
+    };
+    write("ports/versions/d-/demo.json", versions(1).as_bytes());
+    write(
+        "ports/ports/demo/vcpkg.json",
+        br#"{"name":"demo","version-semver":"1.0.0","port-version":1}"#,
+    );
+    write(
+        "ports/ports/demo/portfile.cmake",
+        format!(
+            "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO owner/demo REF v1.0.0 SHA512 {sha512})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\n"
+        )
+        .as_bytes(),
+    );
+    write(
+        "ports/versions/t-/tool.json",
+        br#"{"versions":[{"version-semver":"2.0.0","path":"$/ports/tool"}]}"#,
+    );
+    write(
+        "ports/ports/tool/vcpkg.json",
+        br#"{"name":"tool","version-semver":"2.0.0"}"#,
+    );
+    write(
+        "ports/ports/tool/portfile.cmake",
+        b"execute_process(COMMAND make)\n",
+    );
+    let reviewed = b"reviewed tool 2.0.0 archive";
+    write(
+        "reviewed/config.toml",
+        b"index = 1\nprotocol = 'boba'\nurl = 'https://reviewed.example/'\n",
+    );
+    write(
+        "reviewed/index/vcpkg/tool.toml",
+        format!(
+            "[[version]]\nversion = '2.0.0'\nchecksum = '{}'\narchive = 'tool.tar.gz'\n",
+            boba_core::Digest::of(reviewed)
+        )
+        .as_bytes(),
+    );
+    write("reviewed/tool.tar.gz", reviewed);
+    // Offline: the upstream archive is already in the pinned-archive cache.
+    write(
+        &format!("cache/registry/foreign-archives/sha512-{sha512}"),
+        upstream,
+    );
+    write(
+        "boba.toml",
+        br#"
+[package]
+name = "consumer"
+version = "1.0.0"
+targets = ["x86_64-linux-gnu"]
+[registries.ports]
+protocol = "vcpkg"
+url = "https://ports.example/"
+index = "ports"
+overlay = "reviewed"
+[dependencies]
+"vcpkg/demo" = { version = "1", registry = "ports" }
+"vcpkg/tool" = { version = "2", registry = "ports" }
+"#,
+    );
+    let boba = |args: &[&str]| {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("boba"));
+        command
+            .current_dir(path)
+            .args(["--offline", "--cache-dir", "cache"])
+            .args(args);
+        command
+    };
+    boba(&["lock"]).assert().success();
+    let text = fs::read_to_string(path.join("boba.lock")).unwrap();
+    let lock = boba_lockfile::Lockfile::from_str(&text).unwrap();
+    let checksum = |name: &str| {
+        let package = lock
+            .packages
+            .iter()
+            .find(|package| package.name.to_string() == name)
+            .unwrap();
+        (package.version.to_string(), package.checksum)
+    };
+    assert_eq!(
+        checksum("vcpkg/demo"),
+        ("1.0.0+port.1".into(), Some(boba_core::Digest::of(upstream)))
+    );
+    assert_eq!(
+        checksum("vcpkg/tool"),
+        ("2.0.0".into(), Some(boba_core::Digest::of(reviewed)))
+    );
+    boba(&["lock", "--locked"]).assert().success();
+    assert_eq!(fs::read_to_string(path.join("boba.lock")).unwrap(), text);
+
+    let cas = boba_cas::LocalCas::open(path.join("cache/cas")).unwrap();
+    write("reviewed/tool.tar.gz", b"tampered");
+    boba(&["fetch"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("checksum mismatch"));
+    write("reviewed/tool.tar.gz", reviewed);
+    boba(&["fetch"]).assert().success();
+    cas.verify(&boba_core::Digest::of(upstream)).unwrap();
+    cas.verify(&boba_core::Digest::of(reviewed)).unwrap();
+
+    // A new port-version is a lock change, never silently reused.
+    write("ports/versions/d-/demo.json", versions(2).as_bytes());
+    write(
+        "ports/ports/demo/vcpkg.json",
+        br#"{"name":"demo","version-semver":"1.0.0","port-version":2}"#,
+    );
+    boba(&["lock", "--locked"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("would change"));
+}

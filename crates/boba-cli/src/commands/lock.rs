@@ -127,6 +127,8 @@ pub(crate) fn run(
             started,
         )
     };
+    let mut lock = lock;
+    pin_foreign_archives(&mut lock, &registries)?;
     let updated = lock.to_string()?;
     if previous.as_deref() == Some(&updated) {
         return Ok(());
@@ -736,6 +738,35 @@ pub(super) fn load_project(
     })
 }
 
+/// Conan/vcpkg listings carry stand-in checksums; download and verify only the selected
+/// archives and record their BLAKE3 digests.
+fn pin_foreign_archives(lock: &mut Lockfile, registries: &Registries) -> Result<(), Error> {
+    for locked in &mut lock.packages {
+        if !matches!(
+            locked.source,
+            SourceId::Registry {
+                protocol: RegistryProtocol::Conan | RegistryProtocol::Vcpkg,
+                ..
+            }
+        ) {
+            continue;
+        }
+        let id = PackageId {
+            name: locked.name.clone(),
+            version: locked.version.clone(),
+            source: locked.source.clone(),
+        };
+        let registry = registries
+            .get(&id.source)
+            .ok_or_else(|| boba_resolver::Error::MissingRegistry(id.source.clone()))?;
+        let summary = registry.package(&id)?;
+        locked.checksum = Some(summary.checksum);
+        locked.sha256 = summary.sha256;
+        locked.download_url = summary.download_url;
+    }
+    Ok(())
+}
+
 pub(super) fn cache_config(doc: &toml::Table) -> Result<Option<boba_manifest::Cache>, Error> {
     doc.get("cache")
         .cloned()
@@ -755,12 +786,67 @@ fn registries(
 ) -> Result<BTreeMap<SourceId, SourceId>, Error> {
     let mut aliases = BTreeMap::new();
     for (alias, source) in &manifest.registries {
-        let SourceId::Registry {
-            protocol: RegistryProtocol::Boba,
-            url,
-        } = source
-        else {
-            continue;
+        let url = match source {
+            SourceId::Registry {
+                protocol: RegistryProtocol::Boba,
+                url,
+            } => url,
+            SourceId::Registry {
+                protocol: protocol @ (RegistryProtocol::Conan | RegistryProtocol::Vcpkg),
+                url,
+            } => {
+                let Some(paths) = paths else {
+                    return Err(Error::MissingCache);
+                };
+                let index = manifest
+                    .registry_indexes
+                    .get(alias)
+                    .map_or(url.as_str(), String::as_str);
+                let location = if index.contains("://") {
+                    index.to_owned()
+                } else {
+                    dir.join(index).to_string_lossy().into_owned()
+                };
+                let overlay = manifest.registry_overlays.get(alias);
+                let reviewed = overlay
+                    .map(|overlay| LocalRegistry::open(&dir.join(overlay)))
+                    .transpose()?;
+                let adapter: Box<dyn boba_registry::ForeignIndex> =
+                    if *protocol == RegistryProtocol::Conan {
+                        Box::new(boba_migrate::ConanCenter)
+                    } else {
+                        Box::new(boba_migrate::VcpkgFilesystem)
+                    };
+                let foreign = boba_registry::ForeignRegistry::open(
+                    source.clone(),
+                    &location,
+                    &paths.root.join("registry"),
+                    offline,
+                    reviewed,
+                    adapter,
+                )?;
+                let definition = (
+                    OsString::from(location),
+                    overlay
+                        .map(|overlay| dir.join(overlay).to_string_lossy().into_owned())
+                        .into_iter()
+                        .collect(),
+                );
+                match definitions.get(source) {
+                    Some(previous) if *previous != definition => {
+                        return Err(Error::RegistryConfig(format!(
+                            "conflicting index locations or overlays for {source}"
+                        )));
+                    }
+                    Some(_) => {}
+                    None => {
+                        definitions.insert(source.clone(), definition);
+                        registries.insert(source.clone(), Box::new(foreign));
+                    }
+                }
+                continue;
+            }
+            _ => continue,
         };
         let explicit_index = manifest.registry_indexes.get(alias);
         let index = explicit_index.map_or(url.as_str(), String::as_str);

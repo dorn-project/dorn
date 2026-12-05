@@ -25,6 +25,8 @@ pub struct Manifest {
     pub registries: BTreeMap<String, SourceId>,
     pub registry_indexes: BTreeMap<String, String>,
     pub registry_keys: BTreeMap<String, Vec<String>>,
+    /// Project-relative local Boba registries with reviewed Conan/vcpkg replacements.
+    pub registry_overlays: BTreeMap<String, String>,
     pub dependencies: BTreeMap<PackageName, Dependency>,
     pub features: BTreeMap<String, Vec<String>>,
     pub target: BTreeMap<CfgExpr, TargetDependencies>,
@@ -73,6 +75,7 @@ struct RegistryData {
     index: Option<String>,
     #[serde(default, rename = "trusted-keys")]
     trusted_keys: Vec<String>,
+    overlay: Option<String>,
 }
 
 fn boba_protocol() -> String {
@@ -164,6 +167,7 @@ impl TryFrom<ManifestData> for Manifest {
         let mut registries = BTreeMap::from([("default".into(), SourceId::default_registry())]);
         let mut registry_indexes = BTreeMap::new();
         let mut registry_keys = BTreeMap::new();
+        let mut registry_overlays = BTreeMap::new();
         for (alias, registry) in data.registries {
             if alias == "default" {
                 return Err("registry alias 'default' is reserved".into());
@@ -207,6 +211,16 @@ impl TryFrom<ManifestData> for Manifest {
                 }
                 registry_indexes.insert(alias.clone(), index);
             }
+            if let Some(overlay) = registry.overlay {
+                if registry.protocol == "boba" {
+                    return Err(format!(
+                        "overlay requires the Conan or vcpkg protocol for registry '{alias}'"
+                    ));
+                }
+                SourceId::path(&overlay)
+                    .map_err(|error| format!("registry '{alias}' overlay: {error}"))?;
+                registry_overlays.insert(alias.clone(), overlay);
+            }
             registry_keys.insert(alias.clone(), registry.trusted_keys);
             registries.insert(alias, source);
         }
@@ -229,6 +243,7 @@ impl TryFrom<ManifestData> for Manifest {
             registries,
             registry_indexes,
             registry_keys,
+            registry_overlays,
             workspace: data.workspace,
             cache: data.cache,
             dependencies,
@@ -466,7 +481,7 @@ targets = ["aarch64-macos", "x86_64-windows-msvc"]
 
 [registries]
 foreign = { protocol = "conan", url = "https://conan.example/" }
-ports = { protocol = "vcpkg", url = "https://ports.example/" }
+ports = { protocol = "vcpkg", url = "https://ports.example/", index = "vendor/ports", overlay = "reviewed" }
 main = { protocol = "boba", url = "https://boba.example/" }
 
 [dependencies]
@@ -524,6 +539,9 @@ extra = { version = "2", registry = "ports" }
             "registry+vcpkg+https://ports.example/"
         );
         assert_eq!(dep("extra").cfg, Some("cfg(windows)".parse().unwrap()));
+        assert_eq!(manifest.registry_indexes["ports"], "vendor/ports");
+        assert_eq!(manifest.registry_overlays["ports"], "reviewed");
+        assert!(!manifest.registry_overlays.contains_key("foreign"));
     }
 
     #[test]
@@ -534,6 +552,8 @@ extra = { version = "2", registry = "ports" }
             "[registries]\ndefault = {protocol = 'boba', url = 'https://index.example/'}",
             "[registries]\nother = {protocol = 'custom', url = 'https://index.example/'}",
             "[registries]\nother = {protocol = 'boba', url = ''}",
+            "[registries]\nother = {protocol = 'boba', url = 'https://index.example/', overlay = 'reviewed'}",
+            "[registries]\nother = {protocol = 'vcpkg', url = 'https://index.example/', overlay = '../reviewed'}",
             "[registries]\nother = {protocol = 'boba', url = 'https://fixture.example/', index = '../outside'}",
             "[dependencies]\na = {registry = 'default'}",
             "[dependencies]\na = {version = '1', registry = 'unknown'}",

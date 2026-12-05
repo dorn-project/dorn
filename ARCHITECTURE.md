@@ -207,8 +207,11 @@ is a different version and older revisions are not selectable. Conan recipe revi
 reviewed `boba migrate --fetch` output renamed to the upstream name) whose
 `<protocol>/<name>` versions, such as `conan/fmt` rather than the migrated
 `fmtlib/fmt`, replace upstream versions; summaries keep the foreign source ID and archives come from the
-overlay. Neither CLI resolution nor manifests select these adapters yet. Executing
-Conan or vcpkg recipes is deferred.
+overlay. A manifest alias with `protocol = "conan"` or `"vcpkg"` selects them: `index`
+(default `url`) is a project-relative directory, `file://` or HTTP(S) metadata location,
+and optional `overlay` is a project-relative local Boba registry; `url` stays the source
+identity. After resolution, `boba lock` calls `package` for each selected foreign release
+so the lock records its BLAKE3 digest. Executing Conan or vcpkg recipes is deferred.
 
 ### ADR-14 — Accepted: pluggable solvers
 
