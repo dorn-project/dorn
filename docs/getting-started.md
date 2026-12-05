@@ -57,6 +57,13 @@ dorn uninstall example/greet
 
 See [examples/c-recipe/README.md](../examples/c-recipe/README.md).
 
+## Git registry quickstart
+
+To create a local signed SHA-256 Git registry (`git-index/v1`), lock an
+unqualified dependency via `[registries.default]`, replay the lock offline, and
+export a CycloneDX 1.5 SBOM with SHA-512 and license metadata, follow
+[examples/git-registry/README.md](../examples/git-registry/README.md).
+
 ## Starting a new project
 
 Create a minimal `dorn.toml` in a new or existing directory:
@@ -65,8 +72,17 @@ Create a minimal `dorn.toml` in a new or existing directory:
 dorn init .
 ```
 
-Add your `[registries]` and `[dependencies]` entries, then run `dorn install`.
-Commit both `dorn.toml` and `dorn.lock` to version control.
+To use the default `dorn-project/registry` Git registry, add:
+
+```toml
+[registries.default]
+protocol = "git"
+```
+
+Then add your `[dependencies]` entries and run `dorn lock` or `dorn install`.
+Commit both `dorn.toml` and `dorn.lock` to version control. See
+[Registries and binary caches](registries.md) for mirror URLs, `trusted-keys`,
+and local/HTTPS registries.
 
 ## Shell completions
 

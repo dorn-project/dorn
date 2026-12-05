@@ -54,10 +54,12 @@ Members share one `dorn.lock` at the workspace root.
 
 | Field | Description |
 | --- | --- |
-| `protocol` | `dorn` (default), `conan`, or `vcpkg`. |
-| `url` | Canonical source identity URL. |
-| `index` | Optional local directory (relative to the project, without `..`) or HTTPS endpoint. |
-| `trusted-keys` | Optional list of pinned `ed25519:<base64>` public keys. |
+| `protocol` | `dorn` (default), `git`, `conan`, or `vcpkg`. |
+| `url` | Canonical source identity URL (HTTPS required for `git`; optional on `[registries.default]` with `protocol = "git"`, where it defaults to `https://github.com/dorn-project/registry`). |
+| `index` | Optional local directory (relative to the project, without `..`), `file://`, `https://`, or (for `git`) `ssh://` transport URL. Defaults to `https://github.com/dorn-project/registry.git` for the default Git registry. |
+| `ref` | Full Git ref name for `protocol = "git"` (must start with `refs/`, default `refs/heads/main`). |
+| `minimum-sequence` | Optional minimum accepted snapshot sequence number for `protocol = "git"` (default `0`). |
+| `trusted-keys` | Pinned `ed25519:<base64>` public keys. Required for `protocol = "git"` except `[registries.default]` targeting `dorn-project/registry`, which uses Dorn's compiled-in trust root unless overridden. |
 
 ### `[dependencies]` and `[target.<cfg>.dependencies]`
 
@@ -80,8 +82,11 @@ Key fields:
 
 - `version = 1` and top-level `targets = [...]`
 - `[[roots]]`: workspace/project roots and their target sets
+- `[[registry]]`: signed Git registry snapshots (`source`, `format = 1`,
+  SHA-256 commit `revision`, `sequence`, and `manifest` BLAKE3 digest)
 - `[[package]]`: resolved `name`, `version`, `source`, BLAKE3 `checksum`,
-  optional upstream `sha256` and `download_url` provenance, and
+  optional upstream `sha256`, `sha512`, `download_url`, and
+  `[package.provenance]` (`ecosystem`, `status`, `license`), and
   `[[package.dependency]]` edges with optional `cfg` predicates.
 
 Common workflows:
