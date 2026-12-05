@@ -83,23 +83,10 @@ fn conan_folder(
         .map_err(index)?;
     let mut import = upstream(Ecosystem::Conan);
     let deps = conan::dependencies(&mut import, &text, true);
-    // Python allows spaces, as in `def source (self)` or `configure(variables = {...})`.
-    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     let recipe = if conan::attribute(&text, "name").is_some_and(|name| name != port) {
         Err(format!("{dir}/conanfile.py names a different package"))
-    } else if let Some(construct) = [
-        "def source(",
-        ".variables",
-        ".cache_variables",
-        ".preprocessor_definitions",
-        "build_script_folder",
-        "src_folder",
-        "variables=",
-    ]
-    .into_iter()
-    .find(|construct| compact.contains(&construct.replace(' ', "")))
-    {
-        Err(format!("conanfile.py uses imperative {construct:?}"))
+    } else if let Some(hook) = conan::untranslated_hook(&text) {
+        Err(format!("conanfile.py {hook}"))
     } else if text
         .lines()
         .any(|line| line.contains("copy(") && !line.contains("\"licenses\""))

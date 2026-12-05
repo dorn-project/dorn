@@ -254,7 +254,9 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
             ("recipes/demo/srcdir/conandata.yml", "sources: {}\n"),
             (
                 "recipes/demo/hook/conanfile.py",
-                &format!("{RECIPE}\n    def source (self):\n        pass\n"),
+                &format!(
+                    "{RECIPE}\n    def source (self):\n        get(self, **self.conan_data[\"sources\"][self.version])\n"
+                ),
             ),
             ("recipes/demo/hook/conandata.yml", "sources: {}\n"),
             (
@@ -317,13 +319,13 @@ fn conancenter_layout_maps_static_recipes_and_takes_reviewed_overlays() {
         upstream.unsupported(&name).unwrap(),
         [
             "conan/demo 1.1.0: conandata.yml patches are not applied",
-            "conan/demo 2.0: conanfile.py uses imperative \".variables\"",
-            "conan/demo 3.0.0: conanfile.py uses imperative \"build_script_folder\"",
+            "conan/demo 2.0: conanfile.py generate() uses untranslated `tc.variables.update({\"X\":1})`",
+            "conan/demo 3.0.0: conanfile.py build() uses untranslated `CMake(self).configure(build_script_folder=\"src\")`",
             "conan/demo 4.0.0: conanfile.py copies files outside CMake install rules",
-            "conan/demo 5.0.0: conanfile.py uses imperative \"variables=\"",
-            "conan/demo 6.0.0: conanfile.py uses imperative \"src_folder\"",
-            "conan/demo 7.0.0: conanfile.py uses imperative \"def source(\"",
-            "conan/demo 8.0.0: conanfile.py uses imperative \".preprocessor_definitions\"",
+            "conan/demo 5.0.0: conanfile.py build() uses untranslated `CMake(self).configure(variables={\"X\":\"1\"})`",
+            "conan/demo 6.0.0: conanfile.py layout() uses untranslated `cmake_layout(self,src_folder=\"src\")`",
+            "conan/demo 7.0.0: conanfile.py source() uses untranslated `get(self,**self.conan_data[\"sources\"][self.version])`",
+            "conan/demo 8.0.0: conanfile.py generate() uses untranslated `tc.preprocessor_definitions[\"X\"]=\"1\"`",
         ]
     );
 
