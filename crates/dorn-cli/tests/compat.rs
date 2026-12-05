@@ -43,10 +43,20 @@ fn index(registry: &Path, release: &Release) {
         return;
     }
     let upstream = download(release);
-    let repack =
-        !release.recipe.is_empty() || matches!(release.name, "pnggroup/libpng" | "facebook/zstd");
+    let cmake_patch = match release.name {
+        // Artifact capture requires regular files; keep libpng's aliases using its copy path.
+        name if name == LIBPNG.name => Some(("if(CMAKE_HOST_WIN32 AND NOT CYGWIN)", "if(TRUE)", 2)),
+        // The MSVC build of zstd names its static archive zstd_static.lib.
+        name if cfg!(windows) && name == LIBARCHIVE.name => Some((
+            "FIND_LIBRARY(ZSTD_LIBRARY NAMES zstd libzstd ",
+            "FIND_LIBRARY(ZSTD_LIBRARY NAMES zstd_static zstd libzstd ",
+            1,
+        )),
+        _ => None,
+    };
+    let repack = !release.recipe.is_empty() || release.name == ZSTD.name || cmake_patch.is_some();
     let archive = if repack {
-        fixture_archive(release, &upstream)
+        fixture_archive(release, &upstream, cmake_patch)
     } else {
         upstream
     };
@@ -89,7 +99,11 @@ fn download(release: &Release) -> Vec<u8> {
     upstream
 }
 
-fn fixture_archive(release: &Release, upstream: &[u8]) -> Vec<u8> {
+fn fixture_archive(
+    release: &Release,
+    upstream: &[u8],
+    cmake_patch: Option<(&str, &str, usize)>,
+) -> Vec<u8> {
     let mut source = tar::Archive::new(flate2::read::GzDecoder::new(upstream));
     let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
@@ -113,13 +127,13 @@ fn fixture_archive(release: &Release, upstream: &[u8]) -> Vec<u8> {
         let path = entry.path().unwrap().into_owned();
         assert!(path.starts_with(&root) && path != Path::new(&root).join("recipe.toml"));
         let mut header = entry.header().clone();
-        if release.name == LIBPNG.name && path == Path::new(&root).join("CMakeLists.txt") {
-            // Artifact capture requires regular files; keep libpng's aliases using its copy path.
+        if let Some((from, to, count)) =
+            cmake_patch.filter(|_| path == Path::new(&root).join("CMakeLists.txt"))
+        {
             let mut cmake = String::new();
             entry.read_to_string(&mut cmake).unwrap();
-            let condition = "if(CMAKE_HOST_WIN32 AND NOT CYGWIN)";
-            assert_eq!(cmake.matches(condition).count(), 2);
-            let cmake = cmake.replace(condition, "if(TRUE)");
+            assert_eq!(cmake.matches(from).count(), count);
+            let cmake = cmake.replace(from, to);
             header.set_size(cmake.len() as u64);
             archive
                 .append_data(&mut header, path, cmake.as_bytes())

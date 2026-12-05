@@ -42,7 +42,7 @@ every build variant.
 | `icu` | ICU 77.1 | Configure/Make via recipe; static libraries and Unicode data | Local Dorn v1 | Pass | Not applicable (Unix recipe) | Pass (bundled data, no Python) |
 | `json_records_cli` | JSON records CLI | CMake app; nlohmann/json, SQLite, fmt | Local Dorn v1 | Pass | Pass | Pass |
 | `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Pass | Pass |
-| `bsdtar` | libarchive 3.8.1 | Upstream CMake CLI; gzip via zlib and Zstandard via zstd | Local Dorn v1 | Pass | Untested | Pass |
+| `bsdtar` | libarchive 3.8.1 | Upstream CMake CLI; gzip via zlib and Zstandard via zstd | Local Dorn v1 | Pass | Pass (`zstd_static.lib`) | Pass |
 | `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Pass | Pass |
 | `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Pass | Pass |
 | `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Pass | Pass |
