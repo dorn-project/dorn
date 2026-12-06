@@ -172,6 +172,8 @@ fn convert(
         source_url,
         sha256: Some(sha256.to_ascii_lowercase()),
         sha512: None,
+        sha1: None,
+        allow_unpinned: false,
         backend,
         options: BTreeMap::new(),
         patches: Vec::new(),

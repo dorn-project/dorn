@@ -2,7 +2,7 @@
   {
     "name":"tiny","version":"1.0","location":"gnu/packages/tiny.scm:12",
     "source":[{"type":"url","urls":["https://example.org/tiny-1.0.tar.gz"],
-      "integrity":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","outputHashAlgo":"sha256","outputHashMode":"flat"}]
+      "integrity":"sha256-AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","outputHashAlgo":"sha256","outputHashMode":"flat"}]
   },
   {
     "name":"tree","version":"1.0","location":"gnu/packages/tiny.scm:30",

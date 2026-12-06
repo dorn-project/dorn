@@ -195,6 +195,8 @@ fn convert(
         source_url,
         sha256: None,
         sha512: Some(sha512),
+        sha1: None,
+        allow_unpinned: false,
         backend,
         options: BTreeMap::new(),
         patches: Vec::new(),

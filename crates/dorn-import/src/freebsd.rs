@@ -208,6 +208,8 @@ fn convert(
         source_url,
         sha256: pin.sha256,
         sha512: pin.sha512,
+        sha1: None,
+        allow_unpinned: false,
         backend,
         options: BTreeMap::new(),
         patches: Vec::new(),
