@@ -1406,6 +1406,8 @@ link = ["mixed"]
             test "$DECLARED" = allowed
             test -z "${DORN_TEST_AMBIENT+x}"
             if /bin/cat "$1" || /usr/bin/touch "$2" || /usr/bin/touch readonly; then exit 1; fi
+            test "$(command -v "$CC")" = "$3"
+            test "${CC##*/}" = "$CC"
             "$CC" main.c -o "$DORN_BUILD_DIR/hello"
             "$DORN_BUILD_DIR/hello" > "$DORN_INSTALL_DIR/result"
             /usr/bin/touch "$TMPDIR/temp-output"
@@ -1416,6 +1418,7 @@ link = ["mixed"]
                         .join("readonly")
                         .to_str()
                         .unwrap(),
+                    ctx.toolchain.cc.to_str().unwrap(),
                 ],
             ),
         )

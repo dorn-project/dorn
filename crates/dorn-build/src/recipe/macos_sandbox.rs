@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
     fmt::Write,
+    io,
     os::unix::ffi::OsStrExt,
     path::Path,
     process::Command,
@@ -77,12 +78,29 @@ pub(super) fn command(
     }
     if let Some(sdk) = ctx.darwin_sdk_path() {
         allow("file-read*", "subpath", &sdk.canonicalize()?);
-        // Use the selected tools directly so the step need not initialize Xcode through xcrun.
-        vars.entry("CC".into())
-            .or_insert_with(|| ctx.toolchain.cc.as_os_str().into());
-        if let Some(cxx) = &ctx.toolchain.cxx {
-            vars.entry("CXX".into())
-                .or_insert_with(|| cxx.as_os_str().into());
+        // Bypass xcrun without putting space-sensitive Xcode paths in CC or CXX.
+        let mut dirs = Vec::new();
+        for (key, compiler) in [
+            ("CC", Some(&ctx.toolchain.cc)),
+            ("CXX", ctx.toolchain.cxx.as_ref()),
+        ] {
+            if let Some((dir, name)) = compiler.and_then(|path| path.parent().zip(path.file_name()))
+            {
+                vars.entry(key.into()).or_insert_with(|| {
+                    dirs.push(dir);
+                    name.into()
+                });
+            }
+        }
+        if !dirs.is_empty() {
+            dirs.dedup();
+            let path = vars.entry("PATH".into()).or_default();
+            *path = std::env::join_paths(
+                dirs.into_iter()
+                    .map(Path::to_path_buf)
+                    .chain(std::env::split_paths(path)),
+            )
+            .map_err(io::Error::other)?;
         }
         vars.entry("SDKROOT".into())
             .or_insert_with(|| sdk.as_os_str().into());
