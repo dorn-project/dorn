@@ -61,6 +61,7 @@ fn buildroot_fixtures() {
     );
     assert_eq!(foo.sha256.as_deref(), Some(hex('a', 64).as_str()));
     assert_eq!(foo.backend, Backend::Cmake);
+    assert_eq!(foo.license, "MIT AND BSD-3-Clause");
     assert_eq!(foo.homepage.as_deref(), Some("https://example.org/libfoo"));
     assert_eq!(
         deps(foo),
@@ -80,6 +81,7 @@ fn buildroot_fixtures() {
     assert_eq!(q["gitfoo"], "vcs_source");
     assert!(c["xzfoo"].source_url.ends_with(".tar.xz"));
     assert!(c["httpfoo"].source_url.starts_with("http://"));
+    assert_eq!(c["xzfoo"].license, "(GPL-3.0-only OR Apache-2.0) AND MIT");
 }
 
 #[test]

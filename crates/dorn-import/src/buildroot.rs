@@ -143,8 +143,23 @@ fn parse_package(name: &str, dir: &Path, text: &str) -> Result<Meta, Skip> {
 
     // "GPL-2.0+ (programs), LGPL-2.1+ (library)" lists every license that applies.
     let mut licenses: Vec<String> = Vec::new();
-    for part in strip_parens(&expand("LICENSE")?.unwrap_or_default()).split(',') {
-        let part = part.trim().to_owned();
+    let declaration = expand("LICENSE")?.unwrap_or_default();
+    for part in declaration.split(',') {
+        let part = part.trim();
+        let part = part
+            .split_once(" (")
+            .and_then(|(license, scope)| {
+                let scope = scope.strip_suffix(')')?;
+                (!license.contains(char::is_whitespace)
+                    && scope.chars().all(|c| c.is_ascii_alphabetic() || c == ' '))
+                .then_some(license)
+            })
+            .unwrap_or(part);
+        let part = if declaration.contains(',') && part.contains(" OR ") {
+            format!("({part})")
+        } else {
+            part.to_owned()
+        };
         if !part.is_empty() && !licenses.contains(&part) {
             licenses.push(part);
         }
@@ -178,20 +193,6 @@ fn parse_package(name: &str, dir: &Path, text: &str) -> Result<Meta, Skip> {
         homepage,
         deps,
     })
-}
-
-fn strip_parens(s: &str) -> String {
-    let mut depth = 0usize;
-    s.chars()
-        .filter(|&c| {
-            match c {
-                '(' => depth += 1,
-                ')' => depth = depth.saturating_sub(1),
-                _ => return depth == 0,
-            }
-            false
-        })
-        .collect()
 }
 
 /// Statically extracted release metadata shared by the distribution importers.
