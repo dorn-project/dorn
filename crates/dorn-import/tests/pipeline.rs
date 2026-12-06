@@ -625,6 +625,48 @@ fn repology_baseline_keeps_unchanged_candidates_and_filters_ineligible_lookups()
 }
 
 #[test]
+fn incremental_import_corroborates_from_an_unchanged_source() {
+    let root = tempfile::tempdir().unwrap();
+    let port = root.path().join("vcpkg/ports/demo");
+    let apk = root.path().join("alpine/main/demo");
+    fs::create_dir_all(&port).unwrap();
+    fs::create_dir_all(&apk).unwrap();
+    let (_, _, pin) = make_tar_gz("demo");
+    fs::write(
+        port.join("vcpkg.json"),
+        r#"{"name":"demo","version":"1.0.0","license":"MIT"}"#,
+    )
+    .unwrap();
+    fs::write(port.join("portfile.cmake"), format!(
+        "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO example/demo REF v1.0.0 SHA512 {pin})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\n"
+    )).unwrap();
+    fs::write(apk.join("APKBUILD"), format!(
+        "pkgname=demo\npkgver=2.0.0\nlicense=MIT\nsource=https://github.com/example/demo/archive/v2.0.0.tar.gz\nsha512sums=\"{pin} v2.0.0.tar.gz\"\n"
+    )).unwrap();
+    let cfg: ImportConfig = toml::from_str(&format!(
+        "allowed_licenses = ['MIT']\n[[sources]]\necosystem = 'vcpkg'\npath = {:?}\nupstream_url = 'https://example.org/vcpkg'\nupstream_revision = 'same'\n[[sources]]\necosystem = 'alpine'\npath = {:?}\nupstream_url = 'https://example.org/alpine'\nupstream_revision = 'new'\n",
+        root.path().join("vcpkg").to_str().unwrap(), root.path().join("alpine").to_str().unwrap()
+    )).unwrap();
+    let mut baseline = cfg.clone();
+    baseline.sources.pop();
+    let stats = run_import(
+        &cfg,
+        &root.path().join("output"),
+        &RunOptions {
+            verify_archives: false,
+            baseline: Some(baseline),
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        stats.raw_candidates_by_ecosystem,
+        BTreeMap::from([("alpine".to_owned(), 1)])
+    );
+    assert_eq!(stats.accepted_releases, 1);
+}
+
+#[test]
 fn cppget_original_archive_requires_a_supported_root_backend() {
     let root = tempfile::tempdir().unwrap();
     let manifest = root.path().join("packages.manifest");

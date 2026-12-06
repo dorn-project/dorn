@@ -247,6 +247,7 @@ fn candidate_skip(candidate: &RawCandidate, category: &str, reason: &str) -> Qua
 
 fn corroborate_candidates(
     candidates: &mut Vec<RawCandidate>,
+    unchanged: &[RawCandidate],
     quarantine: &mut Vec<QuarantineEntry>,
 ) {
     let identities = |c: &RawCandidate| {
@@ -263,7 +264,11 @@ fn corroborate_candidates(
             .collect::<Vec<_>>()
     };
     let mut known = BTreeMap::<_, BTreeMap<_, BTreeSet<_>>>::new();
-    for c in candidates.iter().filter(|c| !c.detect_backend) {
+    for c in candidates
+        .iter()
+        .chain(unchanged)
+        .filter(|c| !c.detect_backend)
+    {
         for identity in identities(c) {
             known
                 .entry(identity)
@@ -363,6 +368,7 @@ pub fn run_import(
         })
         .collect::<Result<BTreeSet<_>, _>>()?;
     let mut raw_candidates: Vec<RawCandidate> = Vec::new();
+    let mut unchanged = Vec::new();
     let mut quarantine: Vec<QuarantineEntry> = Vec::new();
     let compare = opts.baseline.as_ref().or(opts.repology_baseline.as_ref());
     let mut changed_releases = BTreeSet::new();
@@ -385,6 +391,9 @@ pub fn run_import(
         if opts.baseline.is_some()
             && baseline.is_some_and(|(_, old)| old.upstream_revision == src.upstream_revision)
         {
+            if src.path.exists() {
+                scan_source(src, config, &mut unchanged, &mut Vec::new())?;
+            }
             continue;
         }
         let before = raw_candidates.len();
@@ -414,6 +423,8 @@ pub fn run_import(
                 }
                 if changed || opts.baseline.is_none() {
                     raw_candidates.push(candidate);
+                } else {
+                    unchanged.push(candidate);
                 }
             }
         } else {
@@ -445,13 +456,14 @@ pub fn run_import(
         .transpose()?;
     if let Some(cache) = &repology_cache {
         cache.apply(&mut raw_candidates);
+        cache.apply(&mut unchanged);
     }
 
     if let Some(options) = &opts.github_license {
         stats.github_license_requests = github_license::enrich(&mut raw_candidates, options)?;
     }
 
-    corroborate_candidates(&mut raw_candidates, &mut quarantine);
+    corroborate_candidates(&mut raw_candidates, &unchanged, &mut quarantine);
     raw_candidates.retain_mut(|c| {
         if c.license.trim().is_empty() {
             quarantine.push(candidate_skip(
