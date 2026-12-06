@@ -32,14 +32,9 @@ def _index_package_count(registry_repo, commit):
     return sum(1 for name in tree if name.endswith(".json"))
 
 
-def _trusted_key(registry_repo):
-    # Only include trusted-keys while the registry still carries a staging key file.
-    key_file = Path(registry_repo) / "keys" / "staging.pub"
-    return key_file.read_text().strip() if key_file.is_file() else None
-
-SINGLE_ROOT = ["continuable"]
+SINGLE_ROOT = ["knncolle"]
 TWENTY_ROOTS = [
-    "continuable", "daw-utf-range", "libdvdread", "ltla-subpar",
+    "knncolle", "daw-utf-range", "libdvdread", "ltla-subpar",
     "matajoh-libnpy", "ms-ifc-sdk", "neko-event", "osmanip",
     "abcmake", "absent", "advobfuscator", "air-ctl",
     "aixlog", "ampl-asl", "anax", "annoy",
@@ -68,7 +63,7 @@ def _make_bare_mirror(src_repo, dest, commit):
     return full
 
 
-def _write_manifest(work, mirror, deps, trusted_key=None):
+def _write_manifest(work, mirror, deps):
     lines = [
         '[package]',
         'name = "bench-git-registry"',
@@ -80,8 +75,6 @@ def _write_manifest(work, mirror, deps, trusted_key=None):
         'url = "https://github.com/dorn-project/registry"',
         f'index = "{mirror.resolve().as_uri()}"',
     ]
-    if trusted_key:
-        lines.append(f'trusted-keys = ["{trusted_key}"]')
     lines.extend(['', '[dependencies]'])
     for dep in deps:
         lines.append(f'"{dep}" = "*"')
@@ -108,7 +101,6 @@ def git_registry_suite(session_cls, failed, dorn_cmd, scratch, registry_repo, re
     new_pkgs = _index_package_count(registry_repo, new_commit)
     old_pkgs = _index_package_count(registry_repo, old_commit) if old_commit else None
 
-    trusted_key = _trusted_key(registry_repo)
     workloads = [
         (f"cold-clone-1pkg ({new_pkgs}-pkg index)", "cold", SINGLE_ROOT),
         (f"cold-clone-20pkg ({new_pkgs}-pkg index)", "cold", TWENTY_ROOTS),
@@ -135,11 +127,11 @@ def git_registry_suite(session_cls, failed, dorn_cmd, scratch, registry_repo, re
                 mirror = work / "registry.git"
                 if mode == "cold":
                     _make_bare_mirror(registry_repo, mirror, new_commit)
-                    _write_manifest(work, mirror, roots, trusted_key)
+                    _write_manifest(work, mirror, roots)
                     _, sample = session.call(["--cache-dir", cache, "lock"], measured=True)
                 elif mode == "incremental":
                     _make_bare_mirror(registry_repo, mirror, old_commit)
-                    _write_manifest(work, mirror, roots, trusted_key)
+                    _write_manifest(work, mirror, roots)
                     # Warm cache at the previous snapshot, outside timed section.
                     session.call(["--cache-dir", cache, "lock"])
                     # Advance mirror to the latest snapshot and re-lock.
@@ -148,7 +140,7 @@ def git_registry_suite(session_cls, failed, dorn_cmd, scratch, registry_repo, re
                     _, sample = session.call(["--cache-dir", cache, "lock"], measured=True)
                 else:
                     _make_bare_mirror(registry_repo, mirror, new_commit)
-                    _write_manifest(work, mirror, roots, trusted_key)
+                    _write_manifest(work, mirror, roots)
                     # Warm cache at the latest snapshot, then measure pure offline lock.
                     session.call(["--cache-dir", cache, "lock"])
                     (work / "dorn.lock").unlink(missing_ok=True)
