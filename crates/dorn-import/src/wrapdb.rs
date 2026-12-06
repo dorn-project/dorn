@@ -180,6 +180,7 @@ pub fn scan_wrapdb(
             repology_project: None,
             language: None,
             source_url,
+            source_fallback: None,
             sha256: Some(sha256.to_ascii_lowercase()),
             sha512: None,
             sha1: None,

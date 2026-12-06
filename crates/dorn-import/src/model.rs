@@ -90,6 +90,7 @@ pub struct RawCandidate {
     pub repology_project: Option<String>,
     pub language: Option<String>,
     pub source_url: String,
+    pub source_fallback: Option<String>,
     pub sha256: Option<String>,
     pub sha512: Option<String>,
     /// Legacy upstream download check only; never a published registry pin.

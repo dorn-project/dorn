@@ -258,6 +258,7 @@ pub fn scan_conan_center(
                 repology_project: None,
                 language: folder_data.language.clone(),
                 source_url: url,
+                source_fallback: None,
                 sha256: Some(source.sha256.to_ascii_lowercase()),
                 sha512: None,
                 sha1: None,

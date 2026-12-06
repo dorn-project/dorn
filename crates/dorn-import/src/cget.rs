@@ -304,6 +304,7 @@ fn parse_cget_recipe(
         repology_project: None,
         language: None,
         source_url,
+        source_fallback: None,
         sha256: Some(sha256),
         sha512: None,
         sha1: None,

@@ -193,6 +193,7 @@ fn convert(
         repology_project: None,
         language: Some(language.into()),
         source_url,
+        source_fallback: None,
         sha256: None,
         sha512: Some(sha512),
         sha1: None,

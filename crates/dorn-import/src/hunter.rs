@@ -290,6 +290,7 @@ fn parse_hunter_cmake(
             repology_project: None,
             language: None,
             source_url,
+            source_fallback: None,
             sha256: hv.sha256,
             sha512: None,
             sha1: hv.sha1,

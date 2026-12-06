@@ -234,6 +234,14 @@ fn expected_hashes(candidate: &RawCandidate) -> ExpectedHashes<'_> {
     }
 }
 
+fn archive_key(candidate: &RawCandidate) -> String {
+    let key = expected_hashes(candidate).key(&candidate.source_url, &candidate.version);
+    match &candidate.source_fallback {
+        Some(fallback) => format!("{key}|fallback:{fallback}"),
+        None => key,
+    }
+}
+
 fn candidate_skip(candidate: &RawCandidate, category: &str, reason: &str) -> QuarantineEntry {
     QuarantineEntry {
         ecosystem: candidate.ecosystem,
@@ -531,7 +539,7 @@ pub fn run_import(
                 }
                 let expected = expected_hashes(c);
                 archive::source_metadata(&c.source_url, expected).ok()?;
-                let archive = cache.entries.get(&expected.key(&c.source_url, &c.version));
+                let archive = cache.entries.get(&archive_key(c));
                 if c.detect_backend {
                     let archive = archive?;
                     if c.backend == Backend::Recipe {
@@ -605,8 +613,7 @@ pub fn run_import(
     let mut seen_keys: BTreeSet<String> = BTreeSet::new();
     for (_, list) in &pkg_list {
         for sc in list {
-            let expected = expected_hashes(&sc.winner);
-            let key = expected.key(&sc.winner.source_url, &sc.winner.version);
+            let key = archive_key(&sc.winner);
             let cache_fresh = cache
                 .entries
                 .get(&key)
@@ -614,7 +621,7 @@ pub fn run_import(
             if cache_fresh {
                 stats.archive_cache_hits += 1;
             } else if opts.verify_archives && seen_keys.insert(key.clone()) {
-                verify_targets.push((key, sc.winner.source_url.as_str(), expected));
+                verify_targets.push((key, &sc.winner));
             }
         }
     }
@@ -638,8 +645,12 @@ pub fn run_import(
         std::thread::scope(|s| {
             for chunk in verify_targets.chunks(chunk_size) {
                 s.spawn(move || {
-                    for (key, url, expected) in chunk {
-                        match fetch_and_verify(url, *expected) {
+                    for (key, candidate) in chunk {
+                        match fetch_and_verify(
+                            &candidate.source_url,
+                            candidate.source_fallback.as_deref(),
+                            expected_hashes(candidate),
+                        ) {
                             Ok(verified) => {
                                 new_cache_ref.lock().unwrap().push((key.clone(), verified));
                             }
@@ -710,7 +721,7 @@ pub fn run_import(
             if versions_by_str.contains_key(&ver_str) {
                 continue;
             }
-            let key = expected_hashes(&sc.winner).key(&sc.winner.source_url, &sc.winner.version);
+            let key = archive_key(&sc.winner);
             let verified = match cache.entries.get(&key) {
                 Some(v) => v.clone(),
                 None => {

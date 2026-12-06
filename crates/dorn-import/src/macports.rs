@@ -251,6 +251,7 @@ fn convert(
         repology_project: None,
         language: Some(language.into()),
         source_url,
+        source_fallback: None,
         sha256: Some(checksum.to_ascii_lowercase()),
         sha512: None,
         sha1: None,

@@ -206,9 +206,29 @@ fn debian_does_not_attach_the_repacked_orig_hash_to_the_upstream_url() {
         && c.version.to_string() == "1.2.3"
         && c.source_url == "https://github.com/example/tiny/archive/refs/tags/v1.2.3.tar.gz"));
     assert_eq!(c[0].sha256, Some("e".repeat(64)));
+    assert_eq!(
+        c[0].source_fallback.as_deref(),
+        Some("https://github.com/example/tiny/archive/refs/tags/1.2.3.tar.gz")
+    );
     assert!(!c[0].allow_unpinned);
     assert!(c[1].allow_unpinned);
     assert_eq!(c[1].sha256, None);
+    assert_eq!(c[1].source_fallback, None);
     assert_eq!(c[1].license, "MIT");
     assert_eq!(c[1].dependencies[0].upstream_name, "zlib1g-dev");
+}
+
+#[test]
+fn debian_respects_required_v_prefix_in_watch_pattern() {
+    let watch = include_str!("fixtures/distro/watch").replace(".*/v?(", ".*/v(");
+    let (candidates, quarantine) = scan(
+        debian::scan_debian,
+        &[
+            ("Sources", include_str!("fixtures/distro/Sources")),
+            ("metadata/tiny/1_1.2.3-4/debian/watch", &watch),
+        ],
+    );
+    assert!(quarantine.is_empty(), "{quarantine:?}");
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].source_fallback, None);
 }

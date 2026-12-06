@@ -125,7 +125,11 @@ pub(crate) fn parse_debian(
         }
     }
     let pin = orig.ok_or("missing Debian orig archive SHA-256")?;
-    let url = watch_url(watch, version)?;
+    let (url, fallback) = watch_url(watch, version)?;
+    let mut source = Source::new(&url, [None, (!repacked).then_some(pin), None], repacked)?;
+    if !repacked {
+        source.fallback = fallback;
+    }
     let deps = dependency_names(
         get("Build-Depends")
             .unwrap_or("")
@@ -159,7 +163,7 @@ pub(crate) fn parse_debian(
         version: version.into(),
         license,
         homepage: get("Homepage").map(str::to_owned),
-        source: Source::new(&url, [None, (!repacked).then_some(pin), None], repacked)?,
+        source,
         backend,
         language: None,
         dependencies: deps
@@ -192,15 +196,18 @@ pub(crate) fn control(text: &str) -> Result<BTreeMap<String, String>, String> {
     Ok(fields)
 }
 
-fn watch_url(watch: &str, version: &str) -> Result<String, String> {
+fn watch_url(watch: &str, version: &str) -> Result<(String, Option<String>), String> {
     // shortcut: literal versioned URLs and legacy GitHub tag pages only, extend with a static uscan resolver.
-    let mut urls = watch
+    let mut words = watch
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
-        .flat_map(str::split_whitespace)
-        .filter(|word| word.starts_with("https://") || word.starts_with("http://"));
-    let url = urls.next().ok_or("no HTTP(S) URL in Debian watch")?;
-    if urls.next().is_some() {
+        .flat_map(str::split_whitespace);
+    let http = |word: &str| word.starts_with("https://") || word.starts_with("http://");
+    let url = words
+        .find(|word| http(word))
+        .ok_or("no HTTP(S) URL in Debian watch")?;
+    let pattern = words.next().unwrap_or_default();
+    if http(pattern) || words.any(http) {
         return Err("multiple HTTP(S) URLs in Debian watch".into());
     }
     if archive_source(url)
@@ -214,7 +221,7 @@ fn watch_url(watch: &str, version: &str) -> Result<String, String> {
                 .is_some_and(|filename| filename.contains(version))
         })
     {
-        return Ok(url.into());
+        return Ok((url.into(), None));
     }
     if let Some(repo) = url
         .strip_prefix("https://github.com/")
@@ -231,10 +238,15 @@ fn watch_url(watch: &str, version: &str) -> Result<String, String> {
         }) {
             return Err("invalid GitHub watch repository".into());
         }
-        if watch.contains("v?(") || watch.contains("/v(") {
-            return Ok(format!(
-                "https://github.com/{repo}/archive/refs/tags/v{version}.tar.gz"
-            ));
+        let archive = |prefix| {
+            format!("https://github.com/{repo}/archive/refs/tags/{prefix}{version}.tar.gz")
+        };
+        let tag = pattern.rsplit('/').next().unwrap_or_default();
+        if tag.starts_with("v?(") {
+            return Ok((archive("v"), Some(archive(""))));
+        }
+        if tag.starts_with("v(") {
+            return Ok((archive("v"), None));
         }
     }
     Err("cannot resolve a versioned upstream archive from Debian watch".into())

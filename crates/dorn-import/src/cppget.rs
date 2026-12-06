@@ -259,6 +259,7 @@ fn parse_cppget_block(
         repology_project: None,
         language,
         source_url,
+        source_fallback: None,
         sha256: None,
         sha512: None,
         sha1: None,

@@ -406,6 +406,7 @@ mod tests {
             version: "1.0.0".parse().unwrap(),
             license: "MIT".into(),
             source_url: "https://example.org/example.tar.gz".into(),
+            source_fallback: None,
             sha256: Some("a".repeat(64)),
             sha512: None,
             sha1: None,

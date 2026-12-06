@@ -181,6 +181,7 @@ impl<'a> Scan<'a> {
             repology_project: None,
             language: recipe.language,
             source_url: recipe.source.url,
+            source_fallback: recipe.source.fallback,
             sha1: recipe.source.sha1,
             sha256: recipe.source.sha256,
             sha512: recipe.source.sha512,
@@ -230,6 +231,7 @@ pub(crate) struct Recipe {
 
 pub(crate) struct Source {
     pub url: String,
+    pub fallback: Option<String>,
     pub sha1: Option<String>,
     pub sha256: Option<String>,
     pub sha512: Option<String>,
@@ -273,6 +275,7 @@ impl Source {
         }
         Ok(Self {
             url,
+            fallback: None,
             sha1: sha1.map(str::to_ascii_lowercase),
             sha256: sha256.map(str::to_ascii_lowercase),
             sha512: sha512.map(str::to_ascii_lowercase),

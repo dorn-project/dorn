@@ -288,6 +288,7 @@ pub(crate) fn emit(
             repology_project: None,
             language: None,
             source_url,
+            source_fallback: None,
             sha256,
             sha512,
             sha1: None,

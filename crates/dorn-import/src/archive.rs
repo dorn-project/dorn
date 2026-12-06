@@ -136,6 +136,7 @@ impl ArchiveCache {
 /// Download an archive over HTTPS, verify expected hashes, and inspect its layout.
 pub fn fetch_and_verify(
     url: &str,
+    fallback: Option<&str>,
     expected: ExpectedHashes<'_>,
 ) -> Result<VerifiedArchive, String> {
     let agent = ureq::Agent::config_builder()
@@ -145,7 +146,26 @@ pub fn fetch_and_verify(
         .timeout_global(Some(Duration::from_secs(45)))
         .build()
         .new_agent();
-    verify_download(url, expected, |url| download(&agent, url))
+    verify_with_fallback(url, fallback, expected, |url| download(&agent, url))
+}
+
+fn verify_with_fallback(
+    url: &str,
+    fallback: Option<&str>,
+    expected: ExpectedHashes<'_>,
+    mut download: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<VerifiedArchive, String> {
+    verify_download(url, expected, &mut download).or_else(|primary| {
+        let Some(fallback) = fallback.filter(|_| expected.is_pinned()) else {
+            return Err(primary);
+        };
+        let mut verified = verify_download(fallback, expected, download)
+            .map_err(|secondary| format!("{url}: {primary}; {fallback}: {secondary}"))?;
+        if verified.download_url.is_none() {
+            verified.download_url = Some(fallback.to_owned());
+        }
+        Ok(verified)
+    })
 }
 
 fn verify_download(
@@ -516,6 +536,32 @@ mod tests {
             )
             .unwrap(),
             pinned
+        );
+    }
+
+    #[test]
+    fn verifies_fallback_archive_against_the_same_pin() {
+        let bytes = make_tar_gz(&[("pkg/CMakeLists.txt", b"project(pkg)\n")]);
+        let sha256 = hex_lower(&Sha256::digest(&bytes));
+        let expected = ExpectedHashes {
+            sha1: None,
+            sha256: Some(&sha256),
+            sha512: None,
+            allow_unpinned: false,
+        };
+        let primary = "https://example.org/v1.2.3.tar.gz";
+        let fallback = "https://example.org/1.2.3.tar.gz";
+        let verified = verify_with_fallback(primary, Some(fallback), expected, |url| {
+            Ok(if url == fallback {
+                bytes.clone()
+            } else {
+                Vec::new()
+            })
+        })
+        .unwrap();
+        assert_eq!(verified.download_url.as_deref(), Some(fallback));
+        assert!(
+            verify_with_fallback(primary, Some(fallback), expected, |_| Ok(Vec::new())).is_err()
         );
     }
 

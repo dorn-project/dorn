@@ -184,6 +184,7 @@ fn convert(
         repology_project: None,
         language: Some(language.into()),
         source_url,
+        source_fallback: None,
         sha256: pin.sha256,
         sha512: pin.sha512,
         sha1: None,
