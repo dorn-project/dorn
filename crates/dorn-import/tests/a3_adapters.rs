@@ -213,6 +213,7 @@ fn debian_does_not_attach_the_repacked_orig_hash_to_the_upstream_url() {
         && c.version.to_string() == "1.2.3"
         && c.source_url == "https://github.com/example/tiny/archive/refs/tags/v1.2.3.tar.gz"));
     assert_eq!(c[0].sha256, Some("e".repeat(64)));
+    assert!(c.iter().all(|c| c.upstream_ref == "Sources#package=tiny"));
     assert_eq!(
         c[0].source_fallback.as_deref(),
         Some("https://github.com/example/tiny/archive/refs/tags/1.2.3.tar.gz")

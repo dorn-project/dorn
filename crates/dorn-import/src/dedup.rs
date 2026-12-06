@@ -95,6 +95,13 @@ impl Canonicalizer {
                 }
                 let p = &release.provenance;
                 if let (Some(url), Some(reference)) = (&p.upstream_url, &p.upstream_ref) {
+                    if p.ecosystem == Ecosystem::Debian.as_str()
+                        && reference.strip_prefix("Sources#").is_some_and(|line| {
+                            !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit())
+                        })
+                    {
+                        continue;
+                    }
                     published_refs
                         .entry((p.ecosystem.as_str(), url.as_str(), reference.as_str()))
                         .or_default()

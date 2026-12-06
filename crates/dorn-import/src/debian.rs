@@ -37,12 +37,16 @@ pub fn scan_debian(
         .filter(|s| !s.trim().is_empty())
         .enumerate()
     {
-        let reference = format!("Sources#{}", i + 1);
         let fields = control(stanza);
         let get = |key| fields.as_ref().ok()?.get(key).map(String::as_str);
         let name = get("Package")
             .or_else(|| get("Source"))
             .unwrap_or("<unknown>");
+        let reference = if name == "<unknown>" {
+            format!("Sources#{}", i + 1)
+        } else {
+            format!("Sources#package={name}")
+        };
         let version = get("Version");
         let recipe = (|| {
             fields.as_ref().map_err(Clone::clone)?;
