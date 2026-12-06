@@ -146,7 +146,7 @@ impl CostModel for Model {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const MODES: &str = "expected pubgrub, exact, lns, guided-lns, hybrid, guided, auto, auto-guided, resolvo, bounds, core, warm, or lp";
+    const MODES: &str = "expected pubgrub, resolvo, exact, hybrid, or auto";
     let started = Instant::now();
     let profile = env::var_os("DORN_BENCH_PROFILE").is_some();
     let mut args = env::args().skip(1);
@@ -238,11 +238,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         print!("{}", lock.to_string()?);
         return Ok(());
     }
-    let guided_seed = if mode == "guided-lns" {
-        Some(ResolvoSolver.solve(&request, &registries)?)
-    } else {
-        None
-    };
     let variants_for = |id: &PackageId| {
         model
             .entries(id)
@@ -250,61 +245,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             .map(|entry| entry.variant(&abi))
             .collect()
     };
-    if mode == "bounds" {
-        dorn_resolver::research::miss_bounds(
-            &ExactSolver {
-                abis: std::slice::from_ref(&abi),
-                variants: &|_, id| variants_for(id),
-            },
-            &request,
-            &registries,
-            |cheap, lp| match lp {
-                Some(value) => println!("lp {value}"),
-                None => println!("cheap {cheap}"),
-            },
-        )?;
-        println!("done");
-        return Ok(());
-    }
-    if mode == "features" {
-        let extract = Instant::now();
-        let features = ExactSolver {
-            abis: std::slice::from_ref(&abi),
-            variants: &|_, id| variants_for(id),
-        }
-        .model_features(&request, &registries)?;
-        println!(
-            "{}",
-            serde_json::json!({
-                "candidates": features.candidates, "variables": features.variables,
-                "edges": features.edges, "binding_edges": features.binding_edges,
-                "path_transitions": features.path_transitions,
-                "spread": features.cost_spread,
-                "components": features.component_variables, "seconds": extract.elapsed().as_secs_f64()
-            })
-        );
-        return Ok(());
-    }
     let (lock, variants) = match mode.as_str() {
-        "guided-lns" => lns::research::search(
-            &request.roots[0],
-            &registries,
-            guided_seed.ok_or("missing Resolvo seed")?,
-            &variants_for,
-            Some(&abi),
-            lns::Budget {
-                started,
-                seconds: args
-                    .next()
-                    .ok_or("expected LNS budget in seconds")?
-                    .parse()?,
-            },
-            lns::research::Search::new(lns::research::Strategy::CostGuided, false),
-        )?,
-        "pubgrub" | "lns" | "hybrid" | "guided" | "auto" | "auto-guided" | "core" | "warm"
-        | "lp" => {
+        "pubgrub" | "hybrid" | "auto" => {
             let baseline = Instant::now();
-            let optimize = !matches!(mode.as_str(), "pubgrub" | "lns");
+            let optimize = mode != "pubgrub";
             let seed = if optimize {
                 lns::fallback_seed(&request, &registries).ok()
             } else {
@@ -385,7 +329,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     abis: std::slice::from_ref(&abi),
                     variants: &|_, id| variants_for(id),
                 };
-                let prepared = if matches!(mode.as_str(), "auto" | "auto-guided") {
+                let prepared = if mode == "auto" {
                     let extract = Instant::now();
                     let model = exact.prepare(&request, &registries)?;
                     let (choice, reason) = lns::auto_choice(&model.features, seconds);
@@ -436,48 +380,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                         (result.lock, result.variants)
                     })
-                } else if mode == "lp" {
-                    lns::research::lp_seed(&request, &registries, &variants_for, &abi).and_then(
-                        |(seed, lp)| {
-                            println!("lp-bound {} {}", lp.estimate, lp.lower_bound);
-                            lns::research::search(
-                                &request.roots[0],
-                                &registries,
-                                seed,
-                                &variants_for,
-                                Some(&abi),
-                                lns::Budget { started, seconds },
-                                lns::research::Search::new(lns::research::Strategy::Lp(lp), true),
-                            )
-                        },
-                    )
-                } else if mode == "warm" {
-                    (|| {
-                        let previous = Lockfile::from_str(&fs::read_to_string("previous.lock")?)?;
-                        let warm_request = ResolveRequest {
-                            policy: VersionPolicy::PreferLocked,
-                            locked: Some(previous),
-                            ..request.clone()
-                        };
-                        let warm_seed = PubGrubSolver.solve(&warm_request, &registries)?;
-                        lns::hybrid(
-                            &request,
-                            &registries,
-                            &variants_for,
-                            Some(&abi),
-                            lns::Budget { started, seconds },
-                            Some(warm_seed),
-                        )
-                    })()
-                } else if matches!(mode.as_str(), "guided" | "auto-guided") {
-                    lns::research::guided_hybrid(
-                        &request,
-                        &registries,
-                        &variants_for,
-                        Some(&abi),
-                        lns::Budget { started, seconds },
-                        seed,
-                    )
                 } else {
                     lns::hybrid(
                         &request,
@@ -485,11 +387,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &variants_for,
                         Some(&abi),
                         lns::Budget { started, seconds },
-                        if mode == "core" {
-                            Some(lock.clone())
-                        } else {
-                            seed
-                        },
+                        seed,
                     )
                 };
                 match result {
@@ -502,21 +400,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                         (lock, Vec::new())
                     }
                 }
-            } else if mode == "lns" {
-                let seconds = args
-                    .next()
-                    .ok_or("expected LNS budget in seconds")?
-                    .parse()?;
-                let seed = args.next().ok_or("expected LNS seed")?.parse()?;
-                lns::research::search(
-                    &request.roots[0],
-                    &registries,
-                    lock,
-                    &variants_for,
-                    Some(&abi),
-                    lns::Budget { started, seconds },
-                    lns::research::Search::new(lns::research::Strategy::Random(seed), false),
-                )?
             } else {
                 (lock, Vec::new())
             }

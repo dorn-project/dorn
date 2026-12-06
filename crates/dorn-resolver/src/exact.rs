@@ -3,9 +3,6 @@ use microlp::{ComparisonOp, OptimizationDirection, Problem, Variable};
 
 use super::*;
 
-pub mod research;
-use research::BoundObserver;
-
 type ReleaseVariables = BTreeMap<PackageKey, BTreeMap<Version, Variable>>;
 
 /// Target-local optimizer for feature-free dependency graphs.
@@ -170,11 +167,11 @@ impl ExactSolver<'_> {
             if let Some(path) = model.linear_path(target) {
                 return self.select_path(target, &model, &path, variants);
             }
-            return self.select(target, model, variants, None, None);
+            return self.select(target, model, variants, None);
         }
         let mut selected = Selection::new();
         for component in model.split(components) {
-            selected.extend(self.select(target, component, variants, None, None)?);
+            selected.extend(self.select(target, component, variants, None)?);
         }
         Ok(selected)
     }
@@ -336,7 +333,6 @@ impl ExactSolver<'_> {
                 model.target,
                 component,
                 &mut variants,
-                None,
                 refinement.as_mut(),
             )?);
         }
@@ -631,7 +627,6 @@ impl ExactSolver<'_> {
         target: &Target,
         model: CandidateGraph<'_>,
         selected_variants: &mut Vec<SelectedVariant>,
-        component_bound: Option<(bool, &mut BoundObserver<'_>)>,
         refinement: Option<&mut Refinement<'_>>,
     ) -> Result<Selection, Error> {
         let CandidateGraph {
@@ -653,16 +648,10 @@ impl ExactSolver<'_> {
             .sum::<u64>();
         let compile_weight = distance_weight.saturating_mul(1 + graph.len() as u64);
         let mut problem = Problem::new(OptimizationDirection::Minimize);
-        let certify = component_bound
-            .as_ref()
-            .is_some_and(|(certify, _)| *certify);
-        let mut rows = Vec::new();
-        let mut costs = Vec::new();
         let mut objective = BTreeMap::new();
         let mut variables = ReleaseVariables::new();
         let mut blocked = Vec::new();
         let mut options = BTreeMap::new();
-        let mut package_min = BTreeMap::new();
         let mut bound = 0u64;
         for (key, versions) in &graph {
             let mut choices = BTreeMap::new();
@@ -690,39 +679,20 @@ impl ExactSolver<'_> {
                 // Only versions affect the graph, so a worse variant cannot improve the solution.
                 let (miss, relaxed, config) = self.release_cost(target, abi, &summary.id)?;
                 options.insert(&summary.id, config);
-                let cost = if component_bound.is_some() {
-                    package_min
-                        .entry(key)
-                        .and_modify(|v: &mut u64| *v = (*v).min(miss))
-                        .or_insert(miss);
-                    choices.insert(version.clone(), problem.add_var(miss as f64, (0.0, 1.0)));
-                    if certify {
-                        costs.push(miss);
-                    }
-                    miss
-                } else {
-                    let cost = miss
-                        .saturating_mul(compile_weight)
-                        .saturating_add(relaxed.saturating_mul(distance_weight))
-                        .saturating_add(rank as u64);
-                    let var = problem.add_binary_var(cost as f64);
-                    if refinement.is_some() {
-                        objective.insert(var, cost);
-                    }
-                    choices.insert(version.clone(), var);
-                    cost
-                };
+                let cost = miss
+                    .saturating_mul(compile_weight)
+                    .saturating_add(relaxed.saturating_mul(distance_weight))
+                    .saturating_add(rank as u64);
+                let var = problem.add_binary_var(cost as f64);
+                if refinement.is_some() {
+                    objective.insert(var, cost);
+                }
+                choices.insert(version.clone(), var);
                 max = max.max(cost);
             }
             bound = bound.saturating_add(max);
             if !choices.is_empty() {
-                add_row(
-                    &mut problem,
-                    certify.then_some(&mut rows),
-                    choices.values().map(|&v| (v, 1.0)),
-                    ComparisonOp::Le,
-                    1.0,
-                );
+                problem.add_constraint(choices.values().map(|&v| (v, 1.0)), ComparisonOp::Le, 1.0);
             }
             variables.insert(key.clone(), choices);
         }
@@ -731,8 +701,7 @@ impl ExactSolver<'_> {
                 "exact solver objective exceeds numeric range",
             ));
         }
-        if component_bound.is_none()
-            && refinement.is_none()
+        if refinement.is_none()
             && blocked.is_empty()
             && variables.values().all(|choices| choices.len() <= 1)
         {
@@ -754,9 +723,7 @@ impl ExactSolver<'_> {
         };
         for key in &required {
             if !roots.iter().any(|dep| dep_key(dep) == *key) {
-                add_row(
-                    &mut problem,
-                    certify.then_some(&mut rows),
+                problem.add_constraint(
                     variables[key].values().map(|&var| (var, 1.0)),
                     ComparisonOp::Ge,
                     1.0,
@@ -764,9 +731,7 @@ impl ExactSolver<'_> {
             }
         }
         for dep in &roots {
-            add_row(
-                &mut problem,
-                certify.then_some(&mut rows),
+            problem.add_constraint(
                 allowed(dep).into_iter().map(|var| (var, 1.0)),
                 ComparisonOp::Ge,
                 1.0,
@@ -807,9 +772,7 @@ impl ExactSolver<'_> {
                             *terms.entry(parent).or_default() -= 1.0;
                         }
                     }
-                    add_row(
-                        &mut problem,
-                        certify.then_some(&mut rows),
+                    problem.add_constraint(
                         terms.into_iter().filter(|(_, coef)| *coef != 0.0),
                         ComparisonOp::Ge,
                         0.0,
@@ -827,15 +790,6 @@ impl ExactSolver<'_> {
                 blocked.into_iter().map(|(_, var, _)| (var, 1.0)),
                 ComparisonOp::Eq,
                 0.0,
-            );
-        }
-        if let Some((certify, emit)) = component_bound {
-            return research::solve_relaxation(
-                target,
-                (&graph, required, &visited),
-                (variables, package_min),
-                (problem, costs, rows),
-                (certify, emit),
             );
         }
         let objective_value = |selection: &Selection| -> Result<u64, Error> {
@@ -921,24 +875,6 @@ fn collect_selection<'a>(
         }
     }
     Ok(selected)
-}
-
-type Row = (Vec<(Variable, f64)>, ComparisonOp, f64);
-
-fn add_row(
-    problem: &mut Problem,
-    rows: Option<&mut Vec<Row>>,
-    terms: impl Iterator<Item = (Variable, f64)>,
-    op: ComparisonOp,
-    rhs: f64,
-) {
-    if let Some(rows) = rows {
-        let terms: Vec<_> = terms.collect();
-        problem.add_constraint(terms.iter().copied(), op, rhs);
-        rows.push((terms, op, rhs));
-    } else {
-        problem.add_constraint(terms, op, rhs);
-    }
 }
 
 fn mandatory_dependencies<'a>(
