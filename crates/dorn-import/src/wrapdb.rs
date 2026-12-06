@@ -189,6 +189,8 @@ pub fn scan_wrapdb(
             version,
             license,
             homepage: None,
+            repo_url: None,
+            repology_project: None,
             language: None,
             source_url,
             sha256: Some(sha256.to_ascii_lowercase()),

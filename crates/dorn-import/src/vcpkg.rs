@@ -691,6 +691,8 @@ fn convert_port(
         version,
         license,
         homepage,
+        repo_url: None,
+        repology_project: None,
         language: None,
         source_url,
         sha256: None,

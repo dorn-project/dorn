@@ -1,5 +1,27 @@
 //! Automated multi-ecosystem importer, validator, deduplicator, and registry publisher
 //! for Dorn Git registry format v1.
+//!
+//! # Source adapters
+//!
+//! In `src/<source>.rs`, expose a `pub fn scan_<source>(root: &Path,
+//! upstream_url: &str, upstream_revision: &str, candidates: &mut Vec<RawCandidate>,
+//! quarantine: &mut Vec<QuarantineEntry>) -> Result<(), String>`.
+//! A `[[sources]]` entry supplies the ecosystem, the local checkout or materialized
+//! snapshot path, the feed URL and an immutable revision. The caller prepares the
+//! pinned input; scanners read it statically without executing upstream recipes.
+//!
+//! Append one candidate per supported C/C++ release, with the original ecosystem
+//! name, normalized version and license, feed provenance, supported build backend
+//! and dependencies using their ecosystem names. Supply a strict HTTPS source URL
+//! and at least one hex SHA-256/SHA-512 pin from upstream or independently verified
+//! archive bytes. Hashing a download alone is not verification. Include the
+//! homepage and project repository when known. Leave Repology identity unset if
+//! unknown; Repology supplies identity and version signals, not recipes or hashes.
+//!
+//! Append a quarantine entry for each unsupported or invalid C/C++ recipe or
+//! release, then continue. Skip unrelated packages; return `Err` for source-wide
+//! failures (e.g. a missing input root). New adapters import metadata only, not
+//! patches or build scripts.
 
 pub mod archive;
 pub mod conan;
@@ -155,6 +177,7 @@ pub fn run_import(
                 &mut raw_candidates,
                 &mut quarantine,
             )?,
+            ecosystem => return Err(format!("no adapter for ecosystem {}", ecosystem.as_str())),
         }
         let added = raw_candidates.len() - before;
         eprintln!(
