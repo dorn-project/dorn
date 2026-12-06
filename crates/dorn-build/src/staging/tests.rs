@@ -76,7 +76,14 @@ fn stages_bzip2_and_zstd_tar_archives() {
     let mut bzip = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
     io::copy(&mut MultiGzDecoder::new(bytes.as_slice()), &mut bzip).unwrap();
     let zstd = zstd::stream::encode_all(MultiGzDecoder::new(bytes.as_slice()), 1).unwrap();
-    for (name, archive) in [("bz2", bzip.finish().unwrap()), ("zst", zstd)] {
+    let mut pzstd = vec![0x50, 0x2a, 0x4d, 0x18, 4, 0, 0, 0];
+    pzstd.extend_from_slice(&(zstd.len() as u32).to_le_bytes());
+    pzstd.extend_from_slice(&zstd);
+    for (name, archive) in [
+        ("bz2", bzip.finish().unwrap()),
+        ("zst", zstd),
+        ("pzstd", pzstd),
+    ] {
         let dest = dir.path().join(name);
         stage_source(&cas, &cas.put_bytes(&archive).unwrap(), &dest).unwrap();
         assert_eq!(fs::read(dest.join("main.c")).unwrap(), b"source");

@@ -116,7 +116,7 @@ pub fn stage_source_with(
             extraction.tar(XzDecoder::new_stream(source, stream))?;
         }
         [b'B', b'Z', b'h', ..] => extraction.tar(MultiBzDecoder::new(source))?,
-        [0x28, 0xb5, 0x2f, 0xfd, ..] => {
+        [0x28, 0xb5, 0x2f, 0xfd, ..] | [0x50..=0x5f, 0x2a, 0x4d, 0x18, ..] => {
             let mut decoder = zstd::stream::read::Decoder::with_buffer(source)?;
             decoder.window_log_max(27)?;
             extraction.tar(decoder)?;

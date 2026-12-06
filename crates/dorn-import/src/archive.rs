@@ -308,7 +308,7 @@ pub fn inspect_archive_layout(bytes: &[u8]) -> Result<(u32, BTreeSet<String>), S
             inspect_tar(XzDecoder::new_stream(bytes, stream))?
         }
         [b'B', b'Z', b'h', ..] => inspect_tar(MultiBzDecoder::new(bytes))?,
-        [0x28, 0xb5, 0x2f, 0xfd, ..] => {
+        [0x28, 0xb5, 0x2f, 0xfd, ..] | [0x50..=0x5f, 0x2a, 0x4d, 0x18, ..] => {
             let mut decoder = zstd::stream::read::Decoder::with_buffer(bytes)
                 .map_err(|e| format!("open zstd archive: {e}"))?;
             decoder
@@ -637,7 +637,10 @@ mod tests {
         let mut bzip = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
         io::copy(&mut MultiGzDecoder::new(gzip.as_slice()), &mut bzip).unwrap();
         let zstd = zstd::stream::encode_all(MultiGzDecoder::new(gzip.as_slice()), 1).unwrap();
-        for archive in [bzip.finish().unwrap(), zstd] {
+        let mut pzstd = vec![0x50, 0x2a, 0x4d, 0x18, 4, 0, 0, 0];
+        pzstd.extend_from_slice(&(zstd.len() as u32).to_le_bytes());
+        pzstd.extend_from_slice(&zstd);
+        for archive in [bzip.finish().unwrap(), zstd, pzstd] {
             assert_eq!(
                 inspect_archive_layout(&archive).unwrap(),
                 (1, BTreeSet::from(["CMakeLists.txt".to_owned()]))
