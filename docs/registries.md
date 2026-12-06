@@ -58,8 +58,9 @@ Git registries accept HTTPS, SSH, and local files or paths. Plaintext
   head never silently moves a lock.
 - `dorn fetch`, `dorn build`, and `dorn install` always replay the locked
   snapshot and verify BLAKE3, SHA-256, and SHA-512 before CAS import and on
-  every CAS hit. With `--offline`, Dorn replays cached snapshots without
-  fetching.
+  every CAS hit. With `--offline`, Dorn can replay the exact locked snapshot
+  from another mirror's cache without fetching. Unpinned heads are never shared
+  across origins.
 - See [examples/git-registry/README.md](../examples/git-registry/README.md) for
   a runnable local SHA-256 Git registry walkthrough.
 - Builds stage verified recipes and patches privately, strip the requested

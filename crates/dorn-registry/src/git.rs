@@ -169,14 +169,18 @@ impl GitRegistry {
     }
 
     fn command(&self, args: &[&str]) -> Command {
+        self.command_at(&self.dir, args, self.offline)
+    }
+
+    fn command_at(&self, dir: &Path, args: &[&str], offline: bool) -> Command {
         let mut command = Command::new("git");
         command
             .arg("--git-dir")
-            .arg(self.dir.join("repo.git"))
+            .arg(dir.join("repo.git"))
             // The cache directory may be user-chosen; never run hooks found in it.
             .args(["-c", "core.hooksPath=/dev/null"])
             .env("GIT_TERMINAL_PROMPT", "0");
-        if self.offline {
+        if offline {
             // The protocol allowlist also blocks lazy fetches on Git older than 2.45.
             command
                 .env("GIT_ALLOW_PROTOCOL", "")
@@ -246,10 +250,46 @@ impl GitRegistry {
 
     /// Reads unauthenticated metadata with a size cap so a mirror cannot exhaust memory.
     fn blob(&self, revision: &str, path: &str) -> Result<Vec<u8>, Error> {
-        let spec = format!("{revision}:{path}");
+        if self.offline && self.pin.is_some() {
+            let missing = match self.blob_at(&self.dir, revision, path, true) {
+                Err(error @ Error::Offline(_)) => error,
+                result => return result,
+            };
+            let Some(parent) = self.dir.parent() else {
+                return Err(missing);
+            };
+            let caches = match fs::read_dir(parent) {
+                Ok(caches) => caches,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(missing),
+                Err(error) => return Err(error.into()),
+            };
+            // Every pinned read names the exact commit; replay verifies the registry identity
+            // and locked manifest digest, and callers verify the manifest's blob digests.
+            for cache in caches {
+                let dir = cache?.path();
+                if dir != self.dir && dir.join("repo.git").is_dir() {
+                    match self.blob_at(&dir, revision, path, true) {
+                        Err(Error::Offline(_)) => continue,
+                        result => return result,
+                    }
+                }
+            }
+            return Err(missing);
+        }
+        self.blob_at(&self.dir, revision, path, self.offline)
+    }
+
+    fn blob_at(
+        &self,
+        dir: &Path,
+        revision: &str,
+        path: &str,
+        offline: bool,
+    ) -> Result<Vec<u8>, Error> {
+        let spec = format!("{revision}^{{commit}}:{path}");
         let args = ["cat-file", "blob", spec.as_str()];
         let mut child = self
-            .command(&args)
+            .command_at(dir, &args, offline)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
@@ -270,7 +310,7 @@ impl GitRegistry {
         let output = child.wait_with_output()?;
         if output.status.success() {
             Ok(bytes)
-        } else if self.offline {
+        } else if offline {
             Err(Error::Offline(format!(
                 "{path} at {revision} is not cached"
             )))
@@ -341,15 +381,10 @@ impl GitRegistry {
     fn replay(&self, pin: GitSnapshot) -> Result<Loaded, Error> {
         let revision: GitOid = pin.revision.parse().map_err(invalid)?;
         let commit = format!("{revision}^{{commit}}");
-        {
+        if !self.offline {
             let _guard = self.state_lock()?;
             self.init()?;
             if self.git(&["cat-file", "-e", &commit]).is_err() {
-                if self.offline {
-                    return Err(Error::Offline(format!(
-                        "locked registry commit {revision} is not cached"
-                    )));
-                }
                 let pinned = format!("+{revision}:refs/dorn/seen/{revision}");
                 if self.fetch(&pinned).is_err() {
                     self.fetch(&format!("+{}:refs/dorn/candidate", self.config.reference))?;
@@ -365,7 +400,9 @@ impl GitRegistry {
                 "registry commit {revision} does not match the locked manifest digest"
             )));
         }
-        self.retain(&pin)?;
+        if !self.offline {
+            self.retain(&pin)?;
+        }
         Ok(Loaded {
             snapshot: pin,
             manifest,

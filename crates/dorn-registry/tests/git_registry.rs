@@ -190,6 +190,33 @@ fn offline_heads_are_isolated_by_origin() {
 }
 
 #[test]
+fn replays_cached_pins_offline_after_switching_mirrors() {
+    let first = Upstream::new();
+    let second = Upstream::new();
+    let cache = tempfile::tempdir().unwrap();
+    first.publish(|_, _| {});
+    let original = open(&first, cache.path(), false, None);
+    let package = id("demo/base");
+    let sidecars = original.sidecars(&package).unwrap();
+    let pin = original.snapshot().unwrap();
+    let migrated = open(&second, cache.path(), true, Some(pin.clone()));
+    assert_eq!(migrated.snapshot().unwrap(), pin);
+    assert_eq!(migrated.sidecars(&package).unwrap(), sidecars);
+    assert!(matches!(
+        open(&second, cache.path(), true, None).snapshot(),
+        Err(Error::Offline(_))
+    ));
+    let wrong = GitSnapshot {
+        manifest: Digest::of(b"wrong manifest"),
+        ..pin
+    };
+    assert!(matches!(
+        open(&second, cache.path(), true, Some(wrong)).snapshot(),
+        Err(Error::Index(_))
+    ));
+}
+
+#[test]
 fn syncs_incrementally_and_pins_exact_commits() {
     let upstream = Upstream::new();
     let cache = tempfile::tempdir().unwrap();
