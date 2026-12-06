@@ -84,6 +84,16 @@ enum Leaf {
     File,
     Directory,
     Symlink,
+    FileOrSymlink,
+}
+
+impl Leaf {
+    fn installed(file: &InstalledFile) -> Self {
+        match file.strategy {
+            LinkStrategy::Symlink => Self::Symlink,
+            _ => Self::File,
+        }
+    }
 }
 
 // None means missing; parent links and incompatible path components are conflicts.
@@ -99,13 +109,17 @@ fn inspect(root: &Path, relative: &Path, leaf: Leaf) -> Result<Option<Metadata>,
                         continue;
                     }
                 } else if (leaf == Leaf::Directory && meta.is_dir())
-                    || (leaf == Leaf::File && meta.is_file())
+                    || (matches!(leaf, Leaf::File | Leaf::FileOrSymlink) && meta.is_file())
                 {
                     return Ok(Some(meta));
                 }
                 return Err(Error::Conflict(vec![path]));
             }
-            Ok(meta) if parts.peek().is_none() && leaf == Leaf::Symlink && meta.is_symlink() => {
+            Ok(meta)
+                if parts.peek().is_none()
+                    && matches!(leaf, Leaf::Symlink | Leaf::FileOrSymlink)
+                    && meta.is_symlink() =>
+            {
                 return Ok(Some(meta));
             }
             Ok(_) => return Err(Error::Conflict(vec![path])),
@@ -189,10 +203,7 @@ fn install_with_link_copies(
     let mut owners = BTreeMap::new();
     for receipt in installed.values() {
         for file in &receipt.files {
-            owners.insert(
-                file.path.to_lowercase(),
-                (&receipt.package, file.path.as_str()),
-            );
+            owners.insert(file.path.to_lowercase(), (&receipt.package, file));
         }
     }
     let mut names = BTreeSet::new();
@@ -245,12 +256,17 @@ fn install_with_link_copies(
             let key = name.to_lowercase();
             let owner = owners.get(&key);
             if protected(&path)
-                || owner.is_some_and(|(id, old_name)| *id != package || *old_name != name)
+                || owner.is_some_and(|(id, old)| *id != package || old.path != *name)
                 || planned.insert(key, relative).is_some()
             {
                 conflicts.insert(path);
                 continue;
             }
+            let leaf = if owner.is_some_and(|(_, old)| Leaf::installed(old) != leaf) {
+                Leaf::FileOrSymlink
+            } else {
+                leaf
+            };
             match inspect(&prefix, relative, leaf) {
                 Ok(Some(_)) if owner.is_none() => {
                     conflicts.insert(path);
@@ -548,11 +564,7 @@ fn can_hardlink(metadata: &Metadata, executable: bool) -> bool {
 
 fn matches(prefix: &Path, file: &InstalledFile) -> Result<Option<bool>, Error> {
     let relative = file_path(&file.path)?;
-    let leaf = if file.strategy == LinkStrategy::Symlink {
-        Leaf::Symlink
-    } else {
-        Leaf::File
-    };
+    let leaf = Leaf::installed(file);
     match inspect(prefix, relative, leaf) {
         Ok(Some(_)) if leaf == Leaf::Symlink => Ok(Some(
             fs::read_link(prefix.join(relative))?
@@ -750,6 +762,45 @@ mod tests {
         );
         assert!(!alias.exists());
         assert_eq!(cas.read(&digest).unwrap(), b"prefix=/build/demo\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reinstall_replaces_owned_files_and_symlinks_in_both_directions() {
+        use dorn_cache::ArtifactSymlink;
+
+        let (_temp, cas, mut req) = setup();
+        let original = file(&cas, "alias", b"first", false);
+        let target = file(&cas, "target", b"second", false);
+        req.packages.push((
+            package("demo"),
+            ArtifactManifest {
+                files: vec![original.clone(), target.clone()],
+                ..ArtifactManifest::default()
+            },
+        ));
+        install(&cas, &req).unwrap();
+
+        req.packages[0].1 = ArtifactManifest {
+            files: vec![target],
+            symlinks: vec![ArtifactSymlink {
+                path: "alias".into(),
+                target: "target".into(),
+            }],
+            ..ArtifactManifest::default()
+        };
+        install(&cas, &req).unwrap();
+        let alias = req.prefix.join("alias");
+        assert_eq!(fs::read_link(&alias).unwrap(), Path::new("target"));
+        verify(&req.prefix, &req.cache_root).unwrap();
+
+        req.packages[0].1.symlinks.clear();
+        req.packages[0].1.files.push(original);
+        install(&cas, &req).unwrap();
+        assert!(!fs::symlink_metadata(&alias).unwrap().is_symlink());
+        assert_eq!(fs::read(&alias).unwrap(), b"first");
+        assert_eq!(fs::read(req.prefix.join("target")).unwrap(), b"second");
+        verify(&req.prefix, &req.cache_root).unwrap();
     }
 
     fn package(name: &str) -> PackageId {
