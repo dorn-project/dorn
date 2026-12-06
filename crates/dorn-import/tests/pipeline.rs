@@ -551,7 +551,7 @@ fn license_policy_checks_expressions_and_uses_release_specific_cached_metadata()
         &RunOptions {
             verify_archives: false,
             github_license: Some(dorn_import::github_license::Options {
-                cache_path: license_cache,
+                cache_path: license_cache.clone(),
                 budget: 0,
                 offline: true,
             }),
@@ -577,6 +577,29 @@ fn license_policy_checks_expressions_and_uses_release_specific_cached_metadata()
             "{name} should be in {category}: {quarantine:?}"
         );
     }
+    let stats = run_import(
+        &config,
+        &out,
+        &RunOptions {
+            verify_archives: false,
+            only_packages: ["choice".to_owned()].into(),
+            github_license: Some(dorn_import::github_license::Options {
+                cache_path: license_cache,
+                budget: 0,
+                offline: true,
+            }),
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(stats.accepted_releases, 1);
+    let quarantine = fs::read_to_string(out.join("import/reports/quarantine.json")).unwrap();
+    let quarantine: Vec<serde_json::Value> = serde_json::from_str(&quarantine).unwrap();
+    assert!(
+        quarantine
+            .iter()
+            .any(|q| q["upstream_name"] == "cached" && q["category"] == "missing_license")
+    );
 }
 
 #[test]

@@ -89,7 +89,10 @@ struct DetectedLicense {
     spdx_id: Option<String>,
 }
 
-pub(crate) fn enrich(candidates: &mut [RawCandidate], options: &Options) -> Result<u32, String> {
+pub(crate) fn enrich<'a>(
+    candidates: impl IntoIterator<Item = &'a mut RawCandidate>,
+    options: &Options,
+) -> Result<u32, String> {
     let mut cache: BTreeMap<String, Entry> = match fs::read(&options.cache_path) {
         Ok(bytes) => {
             serde_json::from_slice(&bytes).map_err(|e| format!("GitHub license cache: {e}"))?
@@ -112,7 +115,7 @@ pub(crate) fn enrich(candidates: &mut [RawCandidate], options: &Options) -> Resu
     let mut spent = BTreeSet::new();
     let mut blocked = false;
     let mut dirty = false;
-    for candidate in candidates.iter_mut().filter(|c| c.license.is_empty()) {
+    for candidate in candidates.into_iter().filter(|c| c.license.is_empty()) {
         let Some(url) = lookup(&candidate.source_url) else {
             continue;
         };

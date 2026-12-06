@@ -482,8 +482,33 @@ pub fn run_import(
         cache.apply(&mut unchanged);
     }
 
+    let published = if raw_candidates.is_empty() {
+        Vec::new()
+    } else {
+        published_indexes(output_dir)?
+    };
+    let canonicalize = |candidates: &[RawCandidate]| {
+        Canonicalizer::build(
+            &config.canonical_names,
+            candidates.iter().chain(&unchanged),
+            &published,
+        )
+    };
     if let Some(options) = &opts.github_license {
-        stats.github_license_requests = github_license::enrich(&mut raw_candidates, options)?;
+        if opts.only_packages.is_empty() {
+            stats.github_license_requests = github_license::enrich(&mut raw_candidates, options)?;
+        } else {
+            let names = canonicalize(&raw_candidates)?;
+            stats.github_license_requests = github_license::enrich(
+                raw_candidates.iter_mut().filter(|c| {
+                    opts.only_packages.contains(&c.upstream_name)
+                        || names
+                            .resolve(c.ecosystem, &c.upstream_name)
+                            .is_some_and(|name| opts.only_packages.contains(&name.to_string()))
+                }),
+                options,
+            )?;
+        }
     }
 
     corroborate_candidates(&mut raw_candidates, &unchanged, &mut quarantine);
@@ -532,18 +557,6 @@ pub fn run_import(
     let mut cache = match &opts.cache_path {
         Some(p) => ArchiveCache::load(p)?,
         None => ArchiveCache::default(),
-    };
-    let published = if raw_candidates.is_empty() {
-        Vec::new()
-    } else {
-        published_indexes(output_dir)?
-    };
-    let canonicalize = |candidates: &[RawCandidate]| {
-        Canonicalizer::build(
-            &config.canonical_names,
-            candidates.iter().chain(&unchanged),
-            &published,
-        )
     };
     let mut canonicalizer = canonicalize(&raw_candidates)?;
     if let (Some(options), Some(repology_cache)) = (&opts.repology, &mut repology_cache) {
