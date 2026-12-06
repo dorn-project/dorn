@@ -80,9 +80,9 @@ dorn completions bash > ~/.local/share/bash-completion/completions/dorn
 ## Next steps
 
 - [Core concepts](concepts.md)
-- [CLI reference](reference/cli.md)
+- [CLI reference](reference/cli/index.md)
 - [Manifest and lockfile reference](manifest-and-lock.md)
-- [Configuration and environment](configuration.md)
+- [Configuration and environment](reference/configuration.md)
 - [Registries and binary caches](registries.md)
 - [Migrating from Conan or vcpkg](migration.md)
 - [Troubleshooting](troubleshooting.md)

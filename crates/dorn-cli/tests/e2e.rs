@@ -1975,7 +1975,9 @@ index = "ports"
     let prefix = root.join("prefix");
     let installed = run(&["install", "--prefix", prefix.to_str().unwrap()]);
     assert!(
-        installed.contains("\ninstalled vcpkg/demo 1.0.0+port.0 -> "),
+        installed
+            .lines()
+            .any(|l| l.starts_with("installed vcpkg/demo 1.0.0+port.0 -> ")),
         "{installed}"
     );
     assert!(prefix.join("include/demo.h").is_file());
