@@ -121,6 +121,9 @@ pub(crate) fn parse_debian(
         let [hash, _, file] = fields.as_slice() else {
             return Err("invalid Debian Checksums-Sha256 record".into());
         };
+        if file.ends_with(".asc") {
+            continue;
+        }
         if file.starts_with(&component_prefix) && file.contains(".tar.") {
             return Err("multiple Debian orig archive components".into());
         }

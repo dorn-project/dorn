@@ -5,4 +5,5 @@ Build-Depends: debhelper-compat (= 13), cmake,
  zlib1g-dev (>= 1.2)
 Checksums-Sha256:
  eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee 1234 tiny_1.2.3.orig.tar.gz
+ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 100 tiny_1.2.3.orig.tar.gz.asc
  ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff 123 tiny_1.2.3-4.debian.tar.xz
