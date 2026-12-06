@@ -1,7 +1,6 @@
 ---
 title: Package-manager benchmarks
 description: Measured dependency resolution, builds, cache reuse, installation, and storage.
-
 ---
 
 # Package-manager benchmarks

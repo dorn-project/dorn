@@ -46,10 +46,14 @@ see [troubleshooting toolchains](../troubleshooting.md#toolchains-and-compilers)
 
 ## Check package compatibility
 
-Dorn has built libraries including zlib, fmt, and nlohmann/json on Linux x64,
-macOS ARM64, and Windows x64. It has also built Windows libraries with
-MSBuild. These checks cover specific package versions and build options.
-Check that each package builds for your target, even if it's in a registry.
+CMake and Meson packages can build on Linux, macOS, and Windows. Use
+Autotools on Linux or macOS and MSBuild on Windows. A package can still
+require a particular compiler or support only some targets.
+
+Check the package's recipe or upstream build instructions for its build
+system and platform requirements. After adding the dependency, run
+`dorn lock` and `dorn build` on the target machine to check that Dorn can
+produce or reuse a compatible build.
 
 You can import supported Conan and vcpkg metadata, but imports don't execute
 foreign recipes. Review the [migration guide](../guides/migrating.md) before

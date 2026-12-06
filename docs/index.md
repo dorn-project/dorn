@@ -14,9 +14,18 @@ share with your team, so everyone builds against the same dependencies.
 
 ```sh
 dorn init
-# Add to dorn.toml:
-# [dependencies]
-# zlib = "=1.4.0"
+```
+
+Add this dependency to `dorn.toml`:
+
+```toml
+[dependencies]
+zlib = "^1.4"
+```
+
+Then install it:
+
+```sh
 dorn install
 ```
 

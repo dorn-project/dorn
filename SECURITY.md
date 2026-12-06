@@ -1,6 +1,10 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+This policy explains how to report a vulnerability and what security guarantees
+Dorn provides. For help choosing trusted sources and verifying installed files,
+see [Secure your builds](docs/guides/security.md).
+
+## Supported versions
 
 Security fixes are applied to the latest release series.
 
@@ -9,7 +13,7 @@ Security fixes are applied to the latest release series.
 | `0.1.x` | Yes |
 | `< 0.1.0` | No |
 
-## Reporting a Vulnerability
+## Report a vulnerability
 
 Please **do not** open a public GitHub issue for security vulnerabilities.
 
@@ -19,69 +23,60 @@ Report vulnerabilities privately through GitHub Security Advisories:
 
 Include:
 
-- A description of the vulnerability and affected component (CLI, registry
-  client, CAS, build staging, installer, or packaging).
+- A description of the vulnerability and the affected component, such as the
+  registry client, cache, build process, or installer.
 - Steps to reproduce or a minimal proof of concept.
 - Affected Dorn version, host OS, and architecture.
 - Any suggested mitigation or patch.
 
-### Response Timeline
+### Response timeline
 
 - **Acknowledgement:** within 3 business days.
 - **Triage and severity assessment:** within 7 business days.
 - **Fix and coordinated disclosure:** as soon as a verified fix is ready, with
   credit to the reporter unless anonymity is requested.
 
-## Scope and Trust Model
-
-For advice on choosing trusted sources and verifying installed files, see
-[Use Dorn securely](docs/guides/security.md).
-
-This document describes Dorn's security properties, trust boundaries, supply
-chain controls, and known limitations.
+## Scope and trust model
 
 ### Assets
 
 Dorn protects the following assets on developer and CI machines:
 
-- **Content-Addressed Store (CAS):** immutable source archives and build
-  artifacts stored under `<cache-dir>/cas/objects/`.
-- **Binary Cache Index:** mappings from `dorn-buildkey-v1` keys to artifact
-  manifests under `<cache-dir>/binary-cache/index-v1/`.
-- **Install Prefixes:** materialized headers, libraries, and binaries plus
-  per-package receipts under `<prefix>/.dorn/receipts/`.
-- **Project Inputs:** `dorn.toml` manifests and deterministic `dorn.lock` v1
-  lockfiles.
+- **Local cache:** immutable source archives and build artifacts, plus the
+  index that maps build keys to artifact manifests.
+- **Install prefixes:** installed headers, libraries, and binaries, plus
+  receipts that identify the files each package owns.
+- **Project inputs:** `dorn.toml` manifests and `dorn.lock` lockfiles.
 
-### Trust Boundaries
+### Trust boundaries
 
 | Boundary | Enforcement |
 | --- | --- |
 | Registry metadata | Git locks pin the exact commit and canonical manifest BLAKE3 digest; the manifest pins each package shard and release metadata pins recipes and patches. Local/sparse registry clients rely on the configured index for metadata. |
-| Source archive download & staging | Streamed through `LocalCas::put_reader_expect` to verify the locked BLAKE3 digest before publication. `dorn-build::staging` rejects path traversal (`..`), absolute paths, special files, collisions, and symlinks escaping the staged tree. |
-| Remote binary cache | Lookup requires a detached Ed25519 signature over `dorn-remote-cache-v1\n<path>\n<index-bytes>` matching a manifest-pinned key in `[cache].trusted-keys`. Every imported manifest and file blob is digest-verified before local publication. Unsigned or untrusted entries are rejected. |
-| Foreign adapters (Conan & vcpkg) | Static parsing only (`dorn-migrate`); foreign Python (`conanfile.py`) and CMake (`portfile.cmake`) recipes are never executed. Upstream SHA-256/SHA-512 pins are verified during migration/import before pinning BLAKE3 digests in `dorn.lock`. |
+| Source archive download and extraction | Dorn verifies the archive against the locked BLAKE3 digest before caching it. Extraction rejects path traversal, absolute paths, special files, path collisions, and symlinks that would escape the extraction directory. |
+| Remote binary cache | Dorn checks that a trusted Ed25519 key in `[cache].trusted-keys` signed the entry for the requested build key. It checks the digest of each artifact manifest and file before adding it to the local cache. |
+| Conan and vcpkg imports | Dorn parses foreign metadata without executing Python or CMake recipes. When you use `--fetch` to import a recipe, Dorn verifies the upstream checksum before recording a BLAKE3 digest. |
 | Recipe argv steps | Executed inside `bubblewrap` (Linux) or `sandbox-exec` (macOS) with network and filesystem isolation. Missing sandboxes fail closed; `--allow-unsandboxed` is required to opt in explicitly. Dorn never falls back after a sandbox failure. |
 | Prefix installation & uninstall | Preflight validates absolute paths, refuses cache-root overlap, and rejects file ownership conflicts. `dorn install --verify` detects post-install drift; `dorn uninstall` refuses to delete modified files. |
-| Memory safety & dependencies | All workspace crates set `unsafe_code = "forbid"`. HTTPS uses `ureq` with `rustls` and `webpki-roots` (standard TLS certificate validation; no insecure bypass flags). Dependencies are audited with `cargo deny check`. |
+| HTTPS connections | Dorn uses standard TLS certificate validation. It doesn't offer a flag to bypass certificate checks. |
 
-### Threats Mitigated
+### Threats Dorn mitigates
 
 - **Tampered archives or mirrors:** Detected by BLAKE3 verification against
-  `dorn.lock` before any bytes are published to CAS or extracted.
-- **Compromised remote cache server:** Rejected unless signed by a
-  manifest-pinned Ed25519 key binding the artifact manifest digest to the exact
-  `dorn-buildkey-v1` path.
-- **Malicious archive extraction (Zip Slip / symlink escape):** Rejected by
-  `dorn-build::staging` in a sibling temporary directory before atomic rename.
-- **CAS corruption or partial writes:** Objects are written to temporary files
-  and renamed atomically after hashing; `dorn cache verify` rehashes all stored
-  objects. Installs never mutate CAS objects (relocation operates on private
-  copies only).
+  `dorn.lock` before Dorn caches or extracts an archive.
+- **Compromised remote cache server:** A server can't substitute an artifact
+  unless it has a valid signature binding that artifact manifest to the
+  requested build key.
+- **Malicious archive extraction:** Dorn validates extraction paths in a
+  temporary directory before moving the extracted files into place.
+- **Local cache corruption or partial writes:** Dorn hashes the contents
+  before moving a complete file into the cache. Run `dorn cache verify` to
+  recheck cached contents. Dorn adjusts installation paths only in private
+  copies, not in the cache.
 - **Arbitrary code execution during metadata import:** Eliminated for Conan and
   vcpkg imports by static parsing.
 
-### Threats Out of Scope / Residual Risks
+### Threats out of scope and residual risks
 
 - **Upstream build scripts:** CMake, Meson, Autotools, and MSBuild scripts run
   during source builds execute arbitrary commands with the user's privileges.

@@ -31,6 +31,18 @@ to see the host target. Install a compiler for the requested target. See
 [platforms and toolchains](getting-started/platforms.md#set-up-your-host) for
 what to install.
 
+### Configuration failure
+
+```text
+error: cmake configure failed (exit status: 1); log: "/home/you/.cache/dorn/build/<build-key>/build/dorn-configure.log"
+```
+
+The lines after this message show the end of CMake's output. Open the
+`dorn-configure.log` file at the path in the error to read the full output
+and find the first CMake error, such as a missing SDK or an unsupported
+compiler option. Fix the reported problem, then retry with
+`dorn build -v` or `dorn install -v`, using the command that failed.
+
 ## Lockfiles and offline mode
 
 ### Missing lockfile

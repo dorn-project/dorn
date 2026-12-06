@@ -18,6 +18,12 @@ dorn --cache-dir "$PWD/dorn-cache" lock
 dorn --cache-dir "$PWD/dorn-cache" fetch
 ```
 
+If you don't use `--cache-dir`, run `dorn config` and look for the
+`cache-dir:` line. It shows the effective cache location and where the
+setting came from. See the
+[configuration reference](../reference/configuration.md) for defaults and
+overrides.
+
 `dorn lock` resolves your dependencies. `dorn fetch` downloads the archives
 and gets the registry data needed to build. Fetch defaults to the current
 host target. If the offline machine uses another target, make sure your
@@ -32,9 +38,9 @@ registries and path dependencies the project uses. Make sure the
 destination has the [compiler and build tools](../getting-started/platforms.md)
 the packages require. Fetching sources doesn't install those tools.
 
-If your project uses a Git registry at a local path, preserve that
-registry's absolute path on the destination machine. Dorn uses the
-resolved registry location to look up the cached snapshot.
+> **Important:** preserve the absolute path of any local Git registry on
+> the destination machine.
+> Dorn uses the resolved registry location to look up the cached snapshot.
 
 In the project directory on the offline machine, run:
 
@@ -54,8 +60,6 @@ resolve only against registry metadata already available offline.
 Add `offline = true` to your user configuration file, or set the
 `DORN_OFFLINE` environment variable to `1` for the environment where you
 run Dorn. Turn off that setting before you prepare a cache while connected.
-See the [configuration reference](../reference/configuration.md) for file
-locations and precedence.
 
 If Dorn reports a missing archive or registry snapshot, return to a
 connected machine and [prepare the cache](#prepare-the-cache) for the exact

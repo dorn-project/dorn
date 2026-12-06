@@ -64,40 +64,32 @@ On Windows, in PowerShell:
 irm https://github.com/dorn-project/dorn/releases/latest/download/install.ps1 | iex
 ```
 
-## Quick Start
+## Quick start
 
-Build and consume a small C library offline on Linux or macOS with `cc`.
-The [example](examples/c-recipe/README.md) includes the library source, its build
-recipe, and a consumer. The consumer's `app/dorn.toml` declares the dependency:
-
-```toml
-[package]
-name = "example/app"
-version = "0.1.0"
-
-[registries.local]
-protocol = "dorn"
-url = "https://example.invalid/"
-index = "registry"
-
-[dependencies]
-"example/greet" = { version = "^1", registry = "local" }
-```
-
-From the checkout, publish to the example's local registry and install. Dorn
-creates the lockfile and builds the library if no compatible artifact exists.
+From your own C or C++ project directory, initialize Dorn:
 
 ```sh
-cd examples/c-recipe
-dorn --manifest-path libgreet/dorn.toml publish --registry app/registry
-cd app
-dorn install --offline
-cc main.c -I.dorn/prefix/include .dorn/prefix/lib/libgreet.a -o app
-./app
-# hello from dorn
+dorn init
 ```
 
-## Platform Support
+Add zlib to the dependencies in `dorn.toml`:
+
+```toml
+[dependencies]
+zlib = "^1.4"
+```
+
+Install the dependency from the official registry:
+
+```sh
+dorn install
+```
+
+Dorn records the resolved version in `dorn.lock` and installs the headers
+and library in `.dorn/prefix`. Follow the [quickstart](docs/getting-started/quickstart.md)
+to link zlib from that prefix with CMake or a compiler command.
+
+## Platform support
 
 | Platform | Native support highlights |
 | --- | --- |

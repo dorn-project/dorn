@@ -12,9 +12,12 @@ TITLE = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\))"""
 
 
 def markdown(path):
+    source = path.read_text(encoding="utf-8").splitlines()
+    if source and source[0] == "---" and "---" in source[1:]:
+        source = source[source.index("---", 1) + 1:]
     lines = []
     fence = ""
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in source:
         marker = FENCE.match(line)
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip():
@@ -166,8 +169,8 @@ def main():
             checked += 1
     if Path("bench/charts/generate.py").exists():
         expected = {
-            "README.md": ("Overview", "Performance", "Features", "Installation", "Quick Start",
-                          "Platform Support", "Documentation", "Contributing", "License"),
+            "README.md": ("Overview", "Performance", "Features", "Installation", "Quick start",
+                          "Platform support", "Documentation", "Contributing", "License"),
             "docs/performance/benchmarks.md": (
                 "Dependency resolution", "Memory consumption", "Cold build",
                 "Binary cache reuse", "Installation", "Storage efficiency", "Solution quality",

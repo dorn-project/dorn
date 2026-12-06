@@ -1,7 +1,6 @@
 ---
 title: Solver benchmarks
 description: The resolution objective, solution quality, and proofs of optimality.
-
 ---
 
 # Solver benchmarks
@@ -27,7 +26,7 @@ The first three rows describe native package managers from the
 [package-manager benchmarks](benchmarks.md), not competitors running the
 normalized joint objective. The last four describe the baselines below.
 
-| Tool or Solver | Actual Algorithm | Optimization Objective | Optimality Guarantee | Source |
+| Tool or solver | Algorithm | Optimization objective | Optimality guarantee | Source |
 | --- | --- | --- | --- | --- |
 | Conan 2.17.1 | Dependency-graph expansion with range matching; enumerates matching references newest-first within the search results and checks conflicts against selections already made. | Local version-range preference; no global joint objective in this path. | No global optimum claim; the tested version reports conflicts on some satisfiable bounded graphs. | [Graph builder](https://github.com/conan-io/conan/blob/2.17.1/conan/internal/graph/graph_builder.py), [range resolver](https://github.com/conan-io/conan/blob/2.17.1/conan/internal/graph/range_resolver.py) |
 | vcpkg 2025.04.09 (tool `b8b513b`) | Versioned graph expansion with baseline and transitive minimum constraints; explicit overrides take precedence. | Select the lowest version satisfying supported constraints, absent an override. | Documented lowest-version policy for its versioning model, not a proof for a general bounded or joint objective. | [Versioning rules](https://learn.microsoft.com/en-us/vcpkg/users/versioning), [versioned graph implementation](https://github.com/microsoft/vcpkg-tool/blob/b8b513ba8778c918cff49c3e837aae5999d5d2aa/src/vcpkg/dependencies.cpp) |

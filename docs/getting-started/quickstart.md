@@ -48,7 +48,7 @@ In `dorn.toml`, add zlib to `[dependencies]`. Create the table if it's missing:
 
 ```toml
 [dependencies]
-zlib = "=1.4.0"
+zlib = "^1.4"
 ```
 
 Install the dependency:
@@ -57,9 +57,9 @@ Install the dependency:
 dorn install
 ```
 
-Dorn creates `dorn.lock` with the resolved version and puts the zlib headers
-and library in `.dorn/prefix`. Look for a line like this one, with your
-project's absolute path:
+Dorn pins the exact resolved version in `dorn.lock` and installs the zlib
+headers and library in `.dorn/prefix`. Look for a line like this one, with
+your project's absolute path:
 
 ```text
 installed zlib 1.4.0 -> /home/you/hello-zlib/.dorn/prefix

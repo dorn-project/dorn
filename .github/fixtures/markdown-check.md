@@ -1,3 +1,8 @@
+---
+title: A title in frontmatter
+description: "[not a body link](missing.md)"
+---
+
 # [Visible **title**](https://example.test/title "Ignored title")
 
 ## [Reference heading][ref]
