@@ -680,4 +680,18 @@ fn cppget_original_archive_requires_a_supported_root_backend() {
     let out = root.path().join("meson.build");
     let stats = run_import(&cfg, &out, &opts).unwrap();
     assert_eq!((stats.accepted_releases, stats.published_releases), (2, 1));
+    let provenance = out.join("import/provenance/demo.json");
+    let old: serde_json::Value = serde_json::from_slice(&fs::read(&provenance).unwrap()).unwrap();
+    let (bytes, hash, _) = make_tar_gz_with_file("demo", "meson.build", b"second release");
+    let mut cache = ArchiveCache::load(&cache_path).unwrap();
+    cache.entries.insert(
+        format!("{url}|||computed:2.0.0"),
+        verify_archive_bytes(&bytes, Some(&hash), None).unwrap(),
+    );
+    cache.save(&cache_path).unwrap();
+    assert_eq!(run_import(&cfg, &out, &opts).unwrap().published_releases, 2);
+    let new: serde_json::Value = serde_json::from_slice(&fs::read(provenance).unwrap()).unwrap();
+    assert_eq!(old["versions"]["1.0.0"]["hash_origin"], "computed");
+    assert_eq!(new["versions"]["1.0.0"], old["versions"]["1.0.0"]);
+    assert_eq!(new["versions"]["2.0.0"]["hash_origin"], "computed");
 }

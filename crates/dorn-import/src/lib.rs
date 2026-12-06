@@ -941,6 +941,16 @@ pub fn run_import(
 
         if !pkg_prov.versions.is_empty() {
             let prov_path = output_dir.join(format!("import/provenance/{pkg_name}.json"));
+            match fs::read(&prov_path) {
+                Ok(bytes) => {
+                    let mut old: PackageProvenance = serde_json::from_slice(&bytes)
+                        .map_err(|e| format!("parse provenance {}: {e}", prov_path.display()))?;
+                    old.versions.append(&mut pkg_prov.versions);
+                    pkg_prov.versions = old.versions;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("read provenance {}: {e}", prov_path.display())),
+            }
             if let Some(parent) = prov_path.parent() {
                 fs::create_dir_all(parent)
                     .map_err(|e| format!("create provenance dir {}: {e}", parent.display()))?;
