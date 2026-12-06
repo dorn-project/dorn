@@ -28,6 +28,7 @@ pub mod conan;
 pub mod dedup;
 pub mod model;
 pub mod patch;
+pub mod repology;
 pub mod spack;
 pub mod spdx_norm;
 pub mod vcpkg;
@@ -99,6 +100,9 @@ pub struct ImportStats {
     pub archive_cache_hits: usize,
     pub archive_fetches: usize,
     pub archive_failures: usize,
+    pub repology_requests: u32,
+    pub repology_matched: usize,
+    pub repology_newer_projects: usize,
 }
 
 pub struct RunOptions {
@@ -107,6 +111,7 @@ pub struct RunOptions {
     pub limit_packages: Option<usize>,
     pub only_packages: BTreeSet<String>,
     pub cache_path: Option<PathBuf>,
+    pub repology: Option<repology::Options>,
     /// Emit `packages/<name>/index.json` authoring inputs only (do not write `git-index/v1/packages/`),
     /// letting `dorn-index build` / `scripts/publish.sh` generate and sign `git-index/v1/**`.
     pub authoring_only: bool,
@@ -120,8 +125,32 @@ impl Default for RunOptions {
             limit_packages: None,
             only_packages: BTreeSet::new(),
             cache_path: None,
+            repology: None,
             authoring_only: false,
         }
+    }
+}
+
+fn scan_source(
+    src: &SourceConfig,
+    config: &ImportConfig,
+    out: &mut Vec<RawCandidate>,
+    skips: &mut Vec<QuarantineEntry>,
+) -> Result<(), String> {
+    let (path, url, rev) = (
+        &src.path,
+        src.upstream_url.as_str(),
+        src.upstream_revision.as_str(),
+    );
+    match src.ecosystem {
+        Ecosystem::Conan => conan::scan_conan_center(path, url, rev, out, skips),
+        Ecosystem::Vcpkg => vcpkg::scan_vcpkg(path, url, rev, out, skips),
+        Ecosystem::Xmake => xmake::scan_xmake(path, url, rev, out, skips),
+        Ecosystem::Spack => spack::scan_spack(path, url, rev, out, skips),
+        Ecosystem::Wrapdb => {
+            wrapdb::scan_wrapdb(path, url, rev, &config.wrapdb_licenses, out, skips)
+        }
+        ecosystem => Err(format!("no adapter for ecosystem {}", ecosystem.as_str())),
     }
 }
 
@@ -140,45 +169,7 @@ pub fn run_import(
             continue;
         }
         let before = raw_candidates.len();
-        match src.ecosystem {
-            Ecosystem::Conan => conan::scan_conan_center(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
-            Ecosystem::Vcpkg => vcpkg::scan_vcpkg(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
-            Ecosystem::Xmake => xmake::scan_xmake(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
-            Ecosystem::Spack => spack::scan_spack(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
-            Ecosystem::Wrapdb => wrapdb::scan_wrapdb(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &config.wrapdb_licenses,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
-            ecosystem => return Err(format!("no adapter for ecosystem {}", ecosystem.as_str())),
-        }
+        scan_source(src, config, &mut raw_candidates, &mut quarantine)?;
         let added = raw_candidates.len() - before;
         eprintln!(
             "[dorn-import] scanned {}: {} raw candidates",
@@ -193,6 +184,13 @@ pub fn run_import(
             .raw_candidates_by_ecosystem
             .entry(c.ecosystem.as_str().to_owned())
             .or_insert(0) += 1;
+    }
+
+    if let Some(options) = &opts.repology {
+        let repology = repology::enrich(&mut raw_candidates, options)?;
+        stats.repology_requests = repology.requests;
+        stats.repology_matched = repology.matched;
+        stats.repology_newer_projects = repology.newer_projects;
     }
 
     let canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
@@ -662,6 +660,12 @@ fn render_summary(stats: &ImportStats, total_quarantined: usize) -> String {
         stats.archive_fetches,
         stats.archive_failures,
     ));
+    if stats.repology_requests != 0 || stats.repology_matched != 0 {
+        out.push_str(&format!(
+            "- **Repology requests / matched candidates / projects with newer versions:** {} / {} / {}\n\n",
+            stats.repology_requests, stats.repology_matched, stats.repology_newer_projects,
+        ));
+    }
 
     out.push_str("## Raw Candidates by Ecosystem\n\n| Ecosystem | Raw Candidates | Quarantined |\n| --- | ---: | ---: |\n");
     let mut ecos: BTreeSet<&String> = stats.raw_candidates_by_ecosystem.keys().collect();

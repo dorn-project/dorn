@@ -577,6 +577,7 @@ dependencies = [
  "dorn-index",
  "dorn-recipe",
  "flate2",
+ "percent-encoding",
  "semver",
  "serde",
  "serde_json",
