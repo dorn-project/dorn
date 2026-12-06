@@ -518,8 +518,17 @@ pub fn run_import(
         Some(p) => ArchiveCache::load(p)?,
         None => ArchiveCache::default(),
     };
+    let published = if raw_candidates.is_empty() {
+        Vec::new()
+    } else {
+        published_indexes(output_dir)?
+    };
     let canonicalize = |candidates: &[RawCandidate]| {
-        Canonicalizer::build(&config.canonical_names, candidates.iter().chain(&unchanged))
+        Canonicalizer::build(
+            &config.canonical_names,
+            candidates.iter().chain(&unchanged),
+            &published,
+        )
     };
     let mut canonicalizer = canonicalize(&raw_candidates)?;
     if let (Some(options), Some(repology_cache)) = (&opts.repology, &mut repology_cache) {
@@ -1136,6 +1145,30 @@ pub fn validate_registry_dir(registry_dir: &Path) -> Result<(usize, usize), Stri
         total_packages += 1;
     }
     Ok((total_packages, total_releases))
+}
+
+fn published_indexes(dir: &Path) -> Result<Vec<PackageIndex>, String> {
+    let mut indexes = BTreeMap::new();
+    for (root, authoring) in [
+        (dir.join(PACKAGE_INDEX_DIR), false),
+        (dir.join("packages"), true),
+    ] {
+        if !root.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_json_files(&root, &mut files)?;
+        for path in files {
+            if authoring && path.file_name().is_none_or(|name| name != "index.json") {
+                continue;
+            }
+            let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            let index = PackageIndex::parse(&bytes)
+                .map_err(|e| format!("invalid package index {}: {e}", path.display()))?;
+            indexes.insert(index.name.clone(), index);
+        }
+    }
+    Ok(indexes.into_values().collect())
 }
 
 fn collect_json_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dorn_core::PackageName;
+use dorn_index::PackageIndex;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Ecosystem, RawCandidate, github_slug, sanitize_segment};
@@ -50,6 +51,7 @@ impl Canonicalizer {
     pub fn build<'a>(
         explicit_map: &BTreeMap<String, String>,
         candidates: impl IntoIterator<Item = &'a RawCandidate>,
+        published: &[PackageIndex],
     ) -> Result<Self, String> {
         let mut explicit = BTreeMap::new();
         for (k, v) in explicit_map {
@@ -82,6 +84,40 @@ impl Canonicalizer {
                 .or_else(|| c.homepage.as_deref().and_then(github_slug))
                 .or_else(|| github_slug(&c.source_url))
         };
+        let mut published_slugs = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut published_refs = BTreeMap::<_, BTreeSet<_>>::new();
+        for index in published {
+            for release in &index.versions {
+                if let Some(slug) = github_slug(&release.source.url)
+                    .or_else(|| release.metadata.homepage.as_deref().and_then(github_slug))
+                {
+                    published_slugs.entry(slug).or_default().insert(&index.name);
+                }
+                let p = &release.provenance;
+                if let (Some(url), Some(reference)) = (&p.upstream_url, &p.upstream_ref) {
+                    published_refs
+                        .entry((p.ecosystem.as_str(), url.as_str(), reference.as_str()))
+                        .or_default()
+                        .insert(&index.name);
+                }
+            }
+        }
+        let published_for = |c: &RawCandidate| {
+            published_refs
+                .get(&(
+                    c.ecosystem.as_str(),
+                    c.upstream_url.as_str(),
+                    c.upstream_ref.as_str(),
+                ))
+                .filter(|names| names.len() == 1)
+                .or_else(|| {
+                    published_slugs
+                        .get(&slug_for(c)?)
+                        .filter(|names| names.len() == 1)
+                })
+                .and_then(|names| names.first().copied())
+                .cloned()
+        };
         let mut project_to_name = BTreeMap::new();
         for &candidate in &candidates {
             if let Some(alias) = alias_for(candidate) {
@@ -92,6 +128,24 @@ impl Canonicalizer {
                 }
                 if let Some(slug) = slug_for(candidate) {
                     slug_to_name.entry(slug).or_insert(alias);
+                }
+            }
+        }
+        for &c in &candidates {
+            if let Some(name) = published_for(c) {
+                if let Some(slug) = slug_for(c) {
+                    slug_to_name.entry(slug).or_insert(name);
+                }
+            }
+        }
+        let preferred_slug = slug_to_name.clone();
+        for &c in &candidates {
+            if let Some(project) = &c.repology_project {
+                if let Some(name) = slug_for(c)
+                    .and_then(|slug| preferred_slug.get(&slug).cloned())
+                    .or_else(|| published_for(c))
+                {
+                    project_to_name.entry(project).or_insert(name);
                 }
             }
         }
@@ -116,6 +170,8 @@ impl Canonicalizer {
 
         for c in candidates {
             let chosen = alias_for(c)
+                .or_else(|| published_for(c))
+                .or_else(|| preferred_slug.get(&slug_for(c)?).cloned())
                 .or_else(|| project_to_name.get(c.repology_project.as_ref()?).cloned())
                 .or_else(|| {
                     let slug = slug_for(c)?;

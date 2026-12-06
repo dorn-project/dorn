@@ -453,7 +453,7 @@ mod tests {
             (stats.requests, stats.matched, stats.newer_projects),
             (0, 2, 1)
         );
-        let canonicalizer = Canonicalizer::build(&BTreeMap::new(), &candidates).unwrap();
+        let canonicalizer = Canonicalizer::build(&BTreeMap::new(), &candidates, &[]).unwrap();
         let resolve = |canonicalizer: &Canonicalizer| {
             canonicalizer
                 .resolve(Ecosystem::Conan, "demo-cpp")
@@ -462,7 +462,7 @@ mod tests {
         };
         assert_eq!(resolve(&canonicalizer), "demo");
         let aliases = BTreeMap::from([("vcpkg:libdemo".into(), "dorn-demo".into())]);
-        let canonicalizer = Canonicalizer::build(&aliases, &candidates).unwrap();
+        let canonicalizer = Canonicalizer::build(&aliases, &candidates, &[]).unwrap();
         assert_eq!(resolve(&canonicalizer), "dorn-demo");
         assert_eq!(
             project_name("/api/v1/project/libdemo%3Acpp").unwrap(),
@@ -552,7 +552,16 @@ mod tests {
         conan.repo_url.clone_from(&vcpkg.repo_url);
         conan.repology_project = Some("demo".into());
         let candidates = vec![vcpkg, conan];
-        let names = Canonicalizer::build(&BTreeMap::new(), &candidates).unwrap();
+        let names = Canonicalizer::build(&BTreeMap::new(), &candidates, &[]).unwrap();
+        let aliases = BTreeMap::from([("vcpkg:first".into(), "aliased-demo".into())]);
+        let aliased = Canonicalizer::build(&aliases, &candidates, &[]).unwrap();
+        assert_eq!(
+            aliased
+                .resolve(Ecosystem::Conan, "second")
+                .unwrap()
+                .to_string(),
+            "aliased-demo"
+        );
         let (selected, _) =
             crate::dedup::deduplicate(candidates, &names, &BTreeSet::new(), &BTreeSet::new());
         assert_eq!(selected.len(), 1);
@@ -568,7 +577,7 @@ mod tests {
         computed.allow_unpinned = true;
         computed.faithfulness = 100;
         let candidates = vec![computed.clone(), pinned];
-        let canonicalizer = Canonicalizer::build(&BTreeMap::new(), &candidates).unwrap();
+        let canonicalizer = Canonicalizer::build(&BTreeMap::new(), &candidates, &[]).unwrap();
         let (selection, _) = crate::dedup::deduplicate(
             candidates,
             &canonicalizer,

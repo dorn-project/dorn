@@ -389,10 +389,32 @@ patches:
     // Idempotent re-run: preserves existing releases byte-for-byte
     let zlib_shard = out.join(dorn_index::package_index_path(&"zlib".parse().unwrap()));
     let zlib_before = fs::read(&zlib_shard).unwrap();
-    let stats2 = run_import(&cfg, &out, &opts).unwrap();
+    let repology_dir = root.path().join("repology");
+    fs::create_dir(&repology_dir).unwrap();
+    fs::write(
+        repology_dir.join("repology-v1.json"),
+        r#"{"names":{"vcpkg":{"zlib":{"checked_at":1,"value":"renamed-zlib"}}}}"#,
+    )
+    .unwrap();
+    let stats2 = run_import(
+        &cfg,
+        &out,
+        &RunOptions {
+            repology: Some(dorn_import::repology::Options {
+                cache_dir: repology_dir,
+                budget: 0,
+                offline: true,
+            }),
+            cache_path: opts.cache_path.clone(),
+            verify_archives: false,
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
     assert_eq!(stats2.preserved_existing_releases, 6);
     let zlib_after = fs::read(&zlib_shard).unwrap();
     assert_eq!(zlib_before, zlib_after);
+    assert!(!out.join("packages/renamed-zlib").exists());
 
     let mut advanced = cfg.clone();
     advanced.sources[0].upstream_revision = "new-revision".into();
