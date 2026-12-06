@@ -11,15 +11,13 @@ use std::{
 
 use bzip2::read::MultiBzDecoder;
 use dorn_cas::LocalCas;
-use dorn_core::{Digest, SourceId};
+use dorn_core::{Digest, MAX_EXPANDED_SOURCE_BYTES as MAX_EXPANDED_BYTES, SourceId};
 use flate2::read::MultiGzDecoder;
 use liblzma::{
     read::XzDecoder,
     stream::{CONCATENATED, Stream},
 };
 use zip::ZipArchive;
-
-const MAX_EXPANDED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

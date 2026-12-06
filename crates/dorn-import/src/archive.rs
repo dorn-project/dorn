@@ -349,7 +349,11 @@ fn is_build_marker(name: &str) -> bool {
 type ArchiveLayout = (BTreeSet<(String, bool)>, BTreeSet<String>);
 
 fn inspect_tar(source: impl Read) -> Result<ArchiveLayout, String> {
-    let mut archive = Archive::new(source);
+    inspect_tar_with_limit(source, dorn_core::MAX_EXPANDED_SOURCE_BYTES)
+}
+
+fn inspect_tar_with_limit(source: impl Read, limit: u64) -> Result<ArchiveLayout, String> {
+    let mut archive = Archive::new(source.take(limit + 1));
     let mut tops = BTreeSet::new();
     let mut depth1 = BTreeSet::new();
     let entries = archive
@@ -379,8 +383,14 @@ fn inspect_tar(source: impl Read) -> Result<ArchiveLayout, String> {
             }
         }
     }
-    io::copy(&mut archive.into_inner(), &mut io::sink())
+    let mut source = archive.into_inner();
+    io::copy(&mut source, &mut io::sink())
         .map_err(|e| format!("invalid compressed tar archive: {e}"))?;
+    if source.limit() == 0 {
+        return Err(format!(
+            "source archive exceeds the {limit}-byte expanded size limit"
+        ));
+    }
     Ok((tops, depth1))
 }
 
@@ -536,6 +546,19 @@ mod tests {
             )
             .unwrap(),
             pinned
+        );
+    }
+
+    #[test]
+    fn bounds_expanded_tar_inspection() {
+        let bytes = make_tar_gz(&[("pkg/CMakeLists.txt", b"project(pkg)\n")]);
+        let reader = || MultiGzDecoder::new(bytes.as_slice());
+        let len = io::copy(&mut reader(), &mut io::sink()).unwrap();
+        assert!(inspect_tar_with_limit(reader(), len).is_ok());
+        assert!(
+            inspect_tar_with_limit(reader(), len - 1)
+                .unwrap_err()
+                .contains("expanded size limit")
         );
     }
 
