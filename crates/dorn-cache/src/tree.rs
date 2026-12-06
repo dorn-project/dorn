@@ -317,6 +317,11 @@ impl ArtifactManifest {
             layout.link_targets = tree.targets;
             return Ok(layout);
         }
+        const MAX_COPY_ENTRIES: usize = 65_536;
+        let expansion_limit = || Error::CopyExpansionLimit(MAX_COPY_ENTRIES);
+        let mut remaining = MAX_COPY_ENTRIES
+            .checked_sub(tree.targets.len())
+            .ok_or_else(expansion_limit)?;
         let children = tree.children();
         let mut pending: Vec<_> = tree
             .targets
@@ -331,6 +336,9 @@ impl ArtifactManifest {
                 Node::Link(_) => pending.push((dest, &tree.targets[source])),
                 Node::Directory => {
                     if let Some(entries) = children.get(source) {
+                        remaining = remaining
+                            .checked_sub(entries.len())
+                            .ok_or_else(expansion_limit)?;
                         for &child in entries {
                             let name = child.rsplit('/').next().expect("child name");
                             pending.push((format!("{dest}/{name}"), child));
@@ -343,5 +351,38 @@ impl ArtifactManifest {
         }
         layout.symlinks = &[];
         Ok(layout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dorn_core::Digest;
+
+    use super::*;
+
+    #[test]
+    fn bounds_copy_expansion_of_acyclic_directory_aliases() {
+        let manifest = ArtifactManifest {
+            files: vec![ArtifactFile {
+                path: "level0/payload".into(),
+                digest: Digest::of(b"payload"),
+                executable: false,
+                needs_relocation: false,
+            }],
+            symlinks: (1..=16)
+                .flat_map(|level| {
+                    ["left", "right"].map(|alias| ArtifactSymlink {
+                        path: format!("level{level}/{alias}"),
+                        target: format!("../level{}", level - 1),
+                    })
+                })
+                .collect(),
+            ..ArtifactManifest::default()
+        };
+        assert_eq!(manifest.layout(false).unwrap().symlinks.len(), 32);
+        assert!(matches!(
+            manifest.layout(true),
+            Err(Error::CopyExpansionLimit(_))
+        ));
     }
 }

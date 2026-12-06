@@ -36,6 +36,8 @@ pub enum Error {
         path: std::path::PathBuf,
         reason: &'static str,
     },
+    #[error("artifact symlink copy plan exceeds {0} expanded entries")]
+    CopyExpansionLimit(usize),
     #[error("binary cache key {key} already maps to {existing}, not {new}")]
     Conflict {
         key: Digest,
