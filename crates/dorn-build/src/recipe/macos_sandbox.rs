@@ -95,12 +95,14 @@ pub(super) fn command(
         if !dirs.is_empty() {
             dirs.dedup();
             let path = vars.entry("PATH".into()).or_default();
-            *path = std::env::join_paths(
-                dirs.into_iter()
-                    .map(Path::to_path_buf)
-                    .chain(std::env::split_paths(path)),
-            )
-            .map_err(io::Error::other)?;
+            let mut search_dirs = std::env::split_paths(path).collect::<Vec<_>>();
+            // Bypass the system shims without shadowing earlier compiler wrappers.
+            let before = search_dirs
+                .iter()
+                .position(|dir| dir == Path::new("/usr/bin"))
+                .unwrap_or(search_dirs.len());
+            search_dirs.splice(before..before, dirs.into_iter().map(Path::to_path_buf));
+            *path = std::env::join_paths(search_dirs).map_err(io::Error::other)?;
         }
         vars.entry("SDKROOT".into())
             .or_insert_with(|| sdk.as_os_str().into());
