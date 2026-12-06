@@ -1,0 +1,12 @@
+_realname=tiny
+pkgbase=mingw-w64-${_realname}
+pkgver=1.2.3
+url=https://example.org
+license=('spdx:MIT')
+depends=("${MINGW_PACKAGE_PREFIX}-zlib")
+makedepends=("${MINGW_PACKAGE_PREFIX}-cmake")
+source=("https://example.org/releases/${_realname}-${pkgver}.tar.gz"{,.asc}
+        distro.patch)
+sha256sums=('cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+            'SKIP'
+            'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff')
