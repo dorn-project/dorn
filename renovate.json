@@ -5,6 +5,7 @@
     "schedule:weekly"
   ],
   "platformAutomerge": false,
+  "platformCommit": "disabled",
   "prConcurrentLimit": 5,
   "enabledManagers": [
     "cargo",
