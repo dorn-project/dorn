@@ -255,6 +255,8 @@ pub fn scan_conan_center(
                 version,
                 license: folder_data.license.clone(),
                 homepage: folder_data.homepage.clone(),
+                repo_url: None,
+                repology_project: None,
                 language: folder_data.language.clone(),
                 source_url: url,
                 sha256: Some(source.sha256.to_ascii_lowercase()),

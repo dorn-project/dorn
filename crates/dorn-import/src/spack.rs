@@ -297,6 +297,8 @@ fn parse_spack_package(
             version,
             license: license.clone(),
             homepage: homepage.clone(),
+            repo_url: None,
+            repology_project: None,
             language: None,
             source_url,
             sha256: Some(sha256),

@@ -15,6 +15,27 @@ pub enum Ecosystem {
     Wrapdb,
     Xmake,
     Spack,
+    Hunter,
+    Build2,
+    Clib,
+    Buckaroo,
+    Cget,
+    Nixpkgs,
+    Debian,
+    Freebsd,
+    Guix,
+    Gentoo,
+    #[serde(rename = "conda-forge")]
+    CondaForge,
+    Macports,
+    Homebrew,
+    Msys2,
+    Buildroot,
+    Yocto,
+    Pkgsrc,
+    Openwrt,
+    Alpine,
+    Arch,
 }
 
 impl Ecosystem {
@@ -25,6 +46,26 @@ impl Ecosystem {
             Self::Wrapdb => "wrapdb",
             Self::Xmake => "xmake",
             Self::Spack => "spack",
+            Self::Hunter => "hunter",
+            Self::Build2 => "build2",
+            Self::Clib => "clib",
+            Self::Buckaroo => "buckaroo",
+            Self::Cget => "cget",
+            Self::Nixpkgs => "nixpkgs",
+            Self::Debian => "debian",
+            Self::Freebsd => "freebsd",
+            Self::Guix => "guix",
+            Self::Gentoo => "gentoo",
+            Self::CondaForge => "conda-forge",
+            Self::Macports => "macports",
+            Self::Homebrew => "homebrew",
+            Self::Msys2 => "msys2",
+            Self::Buildroot => "buildroot",
+            Self::Yocto => "yocto",
+            Self::Pkgsrc => "pkgsrc",
+            Self::Openwrt => "openwrt",
+            Self::Alpine => "alpine",
+            Self::Arch => "arch",
         }
     }
 }
@@ -35,12 +76,18 @@ impl Ecosystem {
 pub struct RawCandidate {
     pub ecosystem: Ecosystem,
     pub upstream_name: String,
+    /// URL of the ecosystem feed, not the software project's repository.
     pub upstream_url: String,
+    /// Entry path relative to the feed root, or a stable record identifier.
     pub upstream_ref: String,
     pub upstream_revision: String,
     pub version: Version,
     pub license: String,
     pub homepage: Option<String>,
+    /// Source-code repository of the software project, when known from metadata.
+    pub repo_url: Option<String>,
+    /// Exact, verified Repology project name, if known; never guess from a package name.
+    pub repology_project: Option<String>,
     pub language: Option<String>,
     pub source_url: String,
     pub sha256: Option<String>,

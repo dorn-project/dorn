@@ -40,6 +40,24 @@ fn make_tar_gz(dir: &str) -> (Vec<u8>, String, String) {
 }
 
 #[test]
+fn rejects_enabled_source_without_an_adapter() {
+    let config: ImportConfig = toml::from_str(
+        r#"
+        [[sources]]
+        ecosystem = "conda-forge"
+        path = "snapshot"
+        upstream_url = "https://example.org/metadata"
+        upstream_revision = "snapshot-sha256"
+        "#,
+    )
+    .unwrap();
+    assert_eq!(config.sources[0].ecosystem, Ecosystem::CondaForge);
+    let output = tempfile::tempdir().unwrap();
+    let err = run_import(&config, output.path(), &RunOptions::default()).unwrap_err();
+    assert_eq!(err, "no adapter for ecosystem conda-forge");
+}
+
+#[test]
 fn end_to_end_multi_ecosystem_dedup_quarantine_and_idempotency() {
     let root = tempfile::tempdir().unwrap();
     let (tar_1_0, sha256_1_0, sha512_1_0) = make_tar_gz("zlib-1.3.1");
