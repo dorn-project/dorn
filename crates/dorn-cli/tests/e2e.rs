@@ -220,7 +220,7 @@ backend = "msbuild"
             Command::new(env!("CARGO_BIN_EXE_dorn"))
                 .current_dir(root)
                 .env("CC", &clang_cl)
-                .args(["--cache-dir", "cache", "--offline", "lock"]),
+                .args(["--cache-dir", "cache", "--offline", "-v", "lock"]),
         );
         let clang_install = Command::new(env!("CARGO_BIN_EXE_dorn"))
             .current_dir(root)
