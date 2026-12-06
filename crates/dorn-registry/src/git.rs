@@ -414,13 +414,17 @@ impl GitRegistry {
         if oids.is_empty() {
             return Ok(());
         }
-        // Offline flags, so the check itself never fetches (`GIT_NO_LAZY_FETCH` needs Git 2.45).
+        // Offline flags, so the check itself never fetches.
         let check = self.command_at(&self.dir, &["cat-file", "--batch-check"], true);
-        let missing = String::from_utf8_lossy(&run_with_input(check, oids.as_bytes())?)
-            .lines()
-            .filter_map(|line| line.strip_suffix(" missing"))
-            .map(|oid| format!("{oid}\n"))
-            .collect::<String>();
+        let missing = match run_with_input(check, oids.as_bytes()) {
+            Ok(output) => String::from_utf8_lossy(&output)
+                .lines()
+                .filter_map(|line| line.strip_suffix(" missing"))
+                .map(|oid| format!("{oid}\n"))
+                .collect::<String>(),
+            // Git < 2.45 ignores `GIT_NO_LAZY_FETCH` and dies on the blocked fetch instead.
+            Err(_) => oids,
+        };
         if missing.is_empty() {
             return Ok(());
         }
