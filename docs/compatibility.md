@@ -111,7 +111,7 @@ URLs; missing tools or downloads fail their tests rather than counting as passes
 ```sh
 cargo test -p dorn-cli --test compat -- --ignored --test-threads=2 --nocapture
 cargo test -p dorn-cli --test e2e -- --ignored
-cargo test -p dorn-cli --test phase3 -- --ignored
+cargo test -p dorn-cli --test workflows -- --ignored
 ```
 
 The existing ignored suites also passed on this Linux host. They cover a

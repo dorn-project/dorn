@@ -33,7 +33,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
     `[registries.default]` with `protocol = "git"`.
   - Lockfile `[[registry]]` snapshot records, per-package `sha512` and
     `[package.provenance]`, and CycloneDX 1.5 SBOM `SHA-512` + license export.
-  - `dorn-index` maintainer CLI (`keygen`, `build`, `sign`, `verify`) and
+  - `dorn-index` maintainer CLI (`build`, `verify`) and
     runnable local Git registry walkthrough in `examples/git-registry/`.
 - **Documentation & examples**:
   - User guides under `docs/`: `getting-started.md`, `concepts.md`,
@@ -49,20 +49,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   - SHA-256-verified installers (`install.sh`, `install.ps1`) and Homebrew,
     Scoop, and Winget manifest templates under `dist/packaging/`.
 
-### Changed
-
-- Upgraded `ed25519-dalek` to `3.0.0` (`curve25519-dalek 5.1.0`) and removed
-  the `time` crate in favor of a `std::time::SystemTime` RFC 3339 formatter,
-  clearing the `curve25519-dalek` and `time` advisory ignores in `deny.toml`.
-- Reset all internally owned Dorn format versions to v1 (`dorn.lock` v1,
-  `recipe.toml` v1, `git-index/v1`, `abi-v1`, `buildkey-v1`).
-- Prepared workspace version `0.1.0` and updated crate repository/homepage
-  metadata to `https://github.com/dorn-project/dorn` (still `publish = false`
-  until the coordinator authorizes publication).
-
-## [0.1.0] — Pre-release baseline
-
-Initial feature set established across Phases 0–3:
+### Core functionality
 
 - Declarative `dorn.toml` manifests, workspaces, and deterministic universal
   lockfiles (`version = 1`) with automatic adaptive resolution.

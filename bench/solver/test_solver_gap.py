@@ -17,12 +17,12 @@ from bench.solver.universe import FAMILIES, structured
 class SolverGapTest(unittest.TestCase):
     @patch("bench.solver.solver_gap.score", return_value=(2, 0, 0))
     @patch("bench.solver.solver_gap.measure_process", return_value=(137, 5, 1024))
-    def test_guided_runs_with_budget_and_retains_the_fallback(self, measure, score):
+    def test_hybrid_runs_with_budget_and_retains_the_fallback(self, measure, score):
         with TemporaryDirectory() as scratch:
             output = Path(scratch)
             (output / "events").write_text('fallback "seed"\n')
-            row = rust_trial("joint_bench", output, output, {}, {}, "guided", 5)
-            measure.assert_called_once_with(["joint_bench", "guided", "5"], output, 5,
+            row = rust_trial("joint_bench", output, output, {}, {}, "hybrid", 5)
+            measure.assert_called_once_with(["joint_bench", "hybrid", "5"], output, 5,
                                             cwd=output, finish_baseline=True)
             self.assertEqual(row["status"], "fallback")
             score.assert_called_once_with({}, {}, {}, "seed", True)

@@ -44,7 +44,6 @@ impl fmt::Display for Range {
 struct CdclProvider<'a, 'b> {
     pool: Pool<Range, PackageKey>,
     provider: &'a Provider<'b>,
-    preferred: &'a BTreeMap<PackageKey, Version>,
     root_requirements: BTreeMap<PackageKey, Vec<&'a VersionReq>>,
     error: RefCell<Option<Error>>,
     stats: Cell<ResolvoStats>,
@@ -150,9 +149,6 @@ impl DependencyProvider for CdclProvider<'_, '_> {
                 }
                 let id = self.pool.intern_solvable(name, version.clone());
                 result.candidates.push(id);
-                if self.preferred.get(key) == Some(version) {
-                    result.favored = Some(id);
-                }
                 if !self.eager
                     && self.provider.catalog.registries[&key.source].can_prefetch_versions()
                     && active(&summary.dependencies, self.provider.target)
@@ -236,37 +232,18 @@ impl ResolvoSolver {
         req: &ResolveRequest,
         registries: &Registries,
     ) -> Result<(Lockfile, ResolvoStats), Error> {
-        self.solve_preferring(req, registries, &BTreeMap::new())
-    }
-
-    pub fn solve_preferring(
-        &self,
-        req: &ResolveRequest,
-        registries: &Registries,
-        preferred: &BTreeMap<PackageKey, Version>,
-    ) -> Result<(Lockfile, ResolvoStats), Error> {
-        self.solve_checked(req, registries, preferred, |_| Ok(()))
+        self.solve_validating(req, registries, |_| Ok(()))
     }
 
     pub fn solve_validating(
         &self,
         req: &ResolveRequest,
         registries: &Registries,
-        validate: impl FnMut(&PackageSummary) -> Result<(), Error>,
-    ) -> Result<(Lockfile, ResolvoStats), Error> {
-        self.solve_checked(req, registries, &BTreeMap::new(), validate)
-    }
-
-    fn solve_checked(
-        &self,
-        req: &ResolveRequest,
-        registries: &Registries,
-        preferred: &BTreeMap<PackageKey, Version>,
         mut validate: impl FnMut(&PackageSummary) -> Result<(), Error>,
     ) -> Result<(Lockfile, ResolvoStats), Error> {
         let mut stats = ResolvoStats::default();
         let lock = solve(req, registries, |provider| {
-            let selected = select(provider, preferred, &mut stats)?;
+            let selected = select(provider, &mut stats)?;
             for (key, version) in &selected {
                 provider.catalog.with_versions(key, |versions| {
                     let summary = versions
@@ -281,11 +258,7 @@ impl ResolvoSolver {
     }
 }
 
-fn select(
-    provider: &Provider<'_>,
-    preferred: &BTreeMap<PackageKey, Version>,
-    stats: &mut ResolvoStats,
-) -> Result<Selection, Error> {
+fn select(provider: &Provider<'_>, stats: &mut ResolvoStats) -> Result<Selection, Error> {
     let start = Instant::now();
     let roots = || {
         provider
@@ -304,7 +277,6 @@ fn select(
     let cdcl = CdclProvider {
         pool: Pool::default(),
         provider,
-        preferred,
         root_requirements,
         error: RefCell::default(),
         stats: Cell::default(),

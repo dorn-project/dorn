@@ -123,9 +123,7 @@ modular 4,000-package instance needed a separate longer-budget proof.
 The harness measures startup, fixture loading, setup, solve, and teardown.
 The watchdog requests termination at its deadline; actual wall time can
 exceed it. The production strategy is measured through the harness; it has
-the same fixed five-second optimization budget in the CLI. Archived labels
-refer to the project's former name. Historical internal search variants are
-preserved in the raw archive, not treated as separate products here.
+the same fixed five-second optimization budget in the CLI.
 
 ## Reproduction Instructions
 
@@ -140,6 +138,6 @@ python -B -m bench.solver.solver_gap "$HOME/dorn-gap-trials" "$HOME/dorn-gap-res
 ```
 
 Use a fresh scratch directory; the solver selector above is for the benchmark
-runner only. The [solver recipes](../bench/solver/README.md) include exact
-independent checks and longer-budget follow-ups. Regenerate the charts with
+runner only. The [solver recipes](../bench/solver/README.md) include a longer-budget
+independent proof check. Regenerate the charts with
 `python3 -B bench/charts/generate.py` from the committed raw results.

@@ -5,8 +5,6 @@ mod resolvo;
 #[cfg(test)]
 mod tests;
 
-#[doc(hidden)]
-pub use exact::research;
 pub use exact::{
     BuildVariant, ExactSolver, ExactSubset, ModelFeatures, PreparedExact, SelectedVariant,
 };

@@ -51,9 +51,7 @@ pub fn render_error(error: &Error, color: bool) -> String {
 
 pub fn hint_for(error: &Error) -> Option<String> {
     match error {
-        Error::Unimplemented(_) => {
-            Some("see ROADMAP.md for planned commands and current alternatives".into())
-        }
+        Error::Unimplemented(_) => Some("run `dorn --help` for available commands".into()),
         Error::ManifestExists(_) => Some(
             "remove the existing dorn.toml or pass another directory to `dorn init <dir>`".into(),
         ),
