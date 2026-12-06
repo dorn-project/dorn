@@ -59,12 +59,12 @@ impl ExpectedHashes<'_> {
     fn is_pinned(self) -> bool {
         self.sha1.is_some() || self.sha256.is_some() || self.sha512.is_some()
     }
-    pub fn key(self, url: &str) -> String {
+    pub fn key(self, url: &str, version: &dorn_core::Version) -> String {
         let key = ArchiveCache::key(url, self.sha256, self.sha512);
         if let Some(sha1) = self.sha1 {
             format!("{key}|sha1:{sha1}")
         } else if self.allow_unpinned && self.sha256.is_none() && self.sha512.is_none() {
-            format!("{key}|computed")
+            format!("{key}|computed:{version}")
         } else {
             key
         }

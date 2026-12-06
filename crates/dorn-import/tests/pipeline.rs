@@ -655,7 +655,7 @@ fn cppget_original_archive_requires_a_supported_root_backend() {
         let (bytes, hash, _) = make_tar_gz_with_file("demo", file, b"fixture");
         let mut cache = ArchiveCache::default();
         cache.entries.insert(
-            format!("{url}|||computed"),
+            format!("{url}|||computed:1.0.0"),
             verify_archive_bytes(&bytes, Some(&hash), None).unwrap(),
         );
         cache.save(&cache_path).unwrap();
@@ -672,4 +672,12 @@ fn cppget_original_archive_requires_a_supported_root_backend() {
             assert!(report.contains("missing_root_build_file"));
         }
     }
+    let mut contents = fs::read_to_string(&manifest).unwrap();
+    contents.push_str(&format!(
+        ":\nname: demo\nversion: 2.0\nlanguage: c++\nlicense: MIT\nsrc-url: {url}\n"
+    ));
+    fs::write(&manifest, contents).unwrap();
+    let out = root.path().join("meson.build");
+    let stats = run_import(&cfg, &out, &opts).unwrap();
+    assert_eq!((stats.accepted_releases, stats.published_releases), (2, 1));
 }

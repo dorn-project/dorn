@@ -516,7 +516,7 @@ pub fn run_import(
                 }
                 let expected = expected_hashes(c);
                 archive::source_metadata(&c.source_url, expected).ok()?;
-                let archive = cache.entries.get(&expected.key(&c.source_url));
+                let archive = cache.entries.get(&expected.key(&c.source_url, &c.version));
                 if c.detect_backend {
                     let archive = archive?;
                     if c.backend == Backend::Recipe {
@@ -591,7 +591,7 @@ pub fn run_import(
     for (_, list) in &pkg_list {
         for sc in list {
             let expected = expected_hashes(&sc.winner);
-            let key = expected.key(&sc.winner.source_url);
+            let key = expected.key(&sc.winner.source_url, &sc.winner.version);
             let cache_fresh = cache
                 .entries
                 .get(&key)
@@ -695,7 +695,7 @@ pub fn run_import(
             if versions_by_str.contains_key(&ver_str) {
                 continue;
             }
-            let key = expected_hashes(&sc.winner).key(&sc.winner.source_url);
+            let key = expected_hashes(&sc.winner).key(&sc.winner.source_url, &sc.winner.version);
             let verified = match cache.entries.get(&key) {
                 Some(v) => v.clone(),
                 None => {
