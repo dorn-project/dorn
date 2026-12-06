@@ -418,12 +418,24 @@ patches:
 
     let mut advanced = cfg.clone();
     advanced.sources[0].upstream_revision = "new-revision".into();
+    let mut without_override = cfg.clone();
+    without_override.wrapdb_licenses.clear();
     let incremental = RunOptions {
         baseline: Some(cfg),
         ..opts
     };
     let stats3 = run_import(&advanced, &out, &incremental).unwrap();
     assert!(stats3.raw_candidates_by_ecosystem.is_empty());
+    let old_config = RunOptions {
+        baseline: Some(without_override),
+        ..incremental
+    };
+    let stats4 = run_import(&advanced, &out, &old_config).unwrap();
+    assert_eq!(
+        stats4.raw_candidates_by_ecosystem,
+        BTreeMap::from([("wrapdb".into(), 1)])
+    );
+    assert_eq!(stats4.accepted_releases, 1);
 }
 
 #[test]

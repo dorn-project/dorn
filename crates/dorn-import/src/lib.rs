@@ -396,9 +396,15 @@ pub fn run_import(
                 })
                 .map(|source| (config, source))
         });
-        if opts.baseline.is_some()
-            && baseline.is_some_and(|(_, old)| old.upstream_revision == src.upstream_revision)
-        {
+        let same_revision =
+            baseline.is_some_and(|(_, old)| old.upstream_revision == src.upstream_revision);
+        let overrides_changed = baseline.is_some_and(|(old, _)| match src.ecosystem {
+            Ecosystem::Wrapdb => old.wrapdb_licenses != config.wrapdb_licenses,
+            Ecosystem::Hunter => old.hunter_licenses != config.hunter_licenses,
+            Ecosystem::Cget => old.cget_licenses != config.cget_licenses,
+            _ => false,
+        });
+        if opts.baseline.is_some() && same_revision && (!overrides_changed || !src.path.exists()) {
             if src.path.exists() {
                 scan_source(src, config, &mut unchanged, &mut Vec::new())?;
             }
@@ -406,11 +412,20 @@ pub fn run_import(
         }
         let before = raw_candidates.len();
         if let Some((old_config, old)) = baseline.filter(|(_, old)| {
-            old.upstream_revision != src.upstream_revision && !old.path.as_os_str().is_empty()
+            if same_revision {
+                overrides_changed && src.path.exists()
+            } else {
+                !old.path.as_os_str().is_empty()
+            }
         }) {
             let mut previous = Vec::new();
             let mut current = Vec::new();
-            scan_source(old, old_config, &mut previous, &mut Vec::new())?;
+            scan_source(
+                if same_revision { src } else { old },
+                old_config,
+                &mut previous,
+                &mut Vec::new(),
+            )?;
             scan_source(src, config, &mut current, &mut quarantine)?;
             let mut previous_by_key = BTreeMap::<_, Vec<_>>::new();
             for candidate in &mut previous {
