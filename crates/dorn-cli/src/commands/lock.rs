@@ -114,8 +114,15 @@ fn lock_with(
         registry.prefetch(
             roots
                 .iter()
-                .flat_map(|root| &root.dependencies)
-                .filter(|dep| dep.source == *source)
+                .flat_map(|root| {
+                    root.dependencies.iter().filter(|dep| {
+                        dep.source == *source
+                            && !dep.optional
+                            && dep.cfg.as_ref().is_none_or(|cfg| {
+                                root.targets.iter().any(|target| cfg.eval(target))
+                            })
+                    })
+                })
                 .map(|dep| dep.name.clone()),
         );
     }
