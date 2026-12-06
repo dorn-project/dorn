@@ -21,14 +21,14 @@ every build variant.
 | `nlohmann_json` | nlohmann/json 3.12.0 | CMake; header-only | Local Dorn v1 | Pass | Pass | Pass |
 | `catch2` | Catch2 3.8.1 | CMake; static | Local Dorn v1 | Pass | Pass | Pass |
 | `googletest` | GoogleTest 1.17.0 | CMake; static, no GoogleMock | Local Dorn v1 | Pass | Pass | Pass |
-| `libpng` | libpng 1.6.47 | CMake; static, zlib dependency, alias-copy patch | Local Dorn v1 | Pass | Pass | Pass |
+| `libpng` | libpng 1.6.47 | CMake; static, zlib dependency | Local Dorn v1 | Pass | Pass | Pass |
 | `sqlite` | SQLite 3.49.1 | Declarative recipe; static amalgamation, loadable extensions disabled | Local Dorn v1 | Pass | Pass | Pass |
 | `lua` | Lua 5.4.8 | Unix: upstream Makefile (`posix`); Windows: declarative recipe with MSVC; static | Local Dorn v1 | Pass | Pass | Pass |
 | `pcre2` | PCRE2 10.45 | CMake; static, 8-bit API | Local Dorn v1 | Pass | Pass | Pass |
 | `libuv` | libuv 1.51.0 | CMake; static | Local Dorn v1 | Pass | Pass | Pass |
 | `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Pass (CMake policy minimum 3.5) | Pass (CMake policy minimum 3.5) |
 | `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Pass (`libinih.a`) | Pass |
-| `libogg` | libogg 1.3.5 | Autotools; static | Local Dorn v1 | Pass | Not applicable (Autotools backend) | Pass |
+| `libogg` | libogg 1.3.5 | Autotools (Unix), MSVC recipe (Windows); static | Local Dorn v1 | Pass | Untested | Pass |
 | `zstd` | zstd 1.5.7 | CMake; static, upstream CMake subdirectory | Local Dorn v1 | Pass | Pass | Pass |
 | `openssl` | OpenSSL 3.5.1 | Unix: Configure/Make; Windows: Configure `VC-WIN64A`/NMake; static, no apps or modules | Local Dorn v1 | Pass | Pass | Pass |
 | `libjpeg_turbo` | libjpeg-turbo 3.1.1 | CMake; static, no SIMD | Local Dorn v1 | Pass | Pass | Pass |
@@ -77,43 +77,25 @@ without spdlog and verifies that the lock still references the original
 revision. With the repository unavailable, Dorn reinstalls into an empty
 prefix from cache, where the CMake consumer builds and runs.
 
-zlib 1.3.1's CMake project always generates both static and shared targets.
-The fixture disables versioned SONAME symlinks, as in the existing zlib e2e
-tests, and links the static archive. On Unix, the libpng fixture switches its
-CMake alias helper from symlinks to copies; the package's compiled sources are
-unchanged. The Unix OpenSSL recipe removes two build-directory symlinks that
-upstream's out-of-tree build creates and does not need after installation. The
-Unix ICU recipe installs copies of its versioned Make configuration aliases. The zstd fixture
-adds a top-level CMake file that delegates to upstream's `build/cmake`.
+The zstd fixture adds a top-level CMake file that delegates to upstream's
+`build/cmake`.
 In each repacked fixture Dorn verifies the resulting archive's BLAKE3 checksum.
 
-### Symlink boundary
+### Symlink coverage
 
-- **Recipe step outputs:** after each successful argv step,
-  `crates/dorn-build/src/recipe.rs:350–355` checks both build and install
-  trees. `check_step_outputs` rejects non-regular entries without following
-  symlinks (`recipe.rs:374–383`). This is the first rejection for the
-  OpenSSL and ICU recipes; OpenSSL's two links are build-only.
-- **Artifact capture:** all backends that finish installation reach
-  `ArtifactManifest::capture` (`crates/dorn-build/src/executor.rs:182–191`).
-  Stock zlib 1.3.1 without the fixture's CMake override installed the chain
-  `libz.so → libz.so.1 → libz.so.1.3.1` into staging, then failed on
-  `libz.so` at `crates/dorn-cache/src/local.rs:316–324`. The CMake backend
-  does not run recipe step validation. Capture stops before any user-prefix
-  materialization, so a build-only or install-only change cannot preserve
-  these links under the current artifact format.
+The zlib, libpng and ICU fixtures keep upstream aliases, including zlib's
+`libz.so → libz.so.1 → libz.so.1.3.1` chain on Linux and ICU's `lib/icu/current`
+directory alias on Unix. The Unix OpenSSL recipe builds in a writable copy of
+the source: upstream's out-of-tree build generates links back to its separate
+source tree, which are outside the allowed build-output tree.
 
-Proposed cache contract: version the manifest and represent symlinks as
-typed entries with a relative target, not as dereferenced CAS blobs. Validate
-at capture and on manifest read that each target resolves within the same
-artifact; reject escaping, dangling, and cyclic links. Materialize only
-declared links in private dependency and user prefixes after their targets
-exist. Do not follow existing links in destination paths, and verify and
-uninstall links using their recorded targets without modifying CAS content.
-File-link chains cover zlib and libpng; ICU additionally needs directory
-aliases and coordinated recipe validation. OpenSSL's build-only links
-require a separate recipe output rule. The fixtures retain their workarounds
-until those boundaries support stock output.
+Dorn validates recipe output trees and stores artifact symlinks as relative
+path/target pairs in the schema-1 manifest, not as file blobs. Absolute,
+escaping, dangling, and cyclic links are rejected. Unix installations and
+private dependency prefixes recreate the links; Windows copies the declared
+targets without requiring symlink privileges. Verification and uninstall do
+not follow installed links, and neither materialization changes CAS content.
+The matrix's Windows and macOS results predate this symlink change.
 
 ## Run
 

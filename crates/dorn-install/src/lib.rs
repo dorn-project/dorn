@@ -45,6 +45,7 @@ pub enum LinkStrategy {
     Reflink,
     Hardlink,
     Copy,
+    Symlink,
 }
 
 pub const DEFAULT_STRATEGIES: [LinkStrategy; 2] = [LinkStrategy::Reflink, LinkStrategy::Copy];
@@ -67,7 +68,7 @@ pub struct InstallReceipt {
 #[serde(deny_unknown_fields)]
 pub struct InstalledFile {
     pub path: String,
-    /// Digest of installed bytes, measured after any relocation.
+    /// Digest of installed bytes after any relocation, or of a symlink's target text.
     pub digest: Digest,
     pub strategy: LinkStrategy,
 }
@@ -83,7 +84,11 @@ pub fn choose_strategy(file: &ArtifactFile, preferred: &[LinkStrategy]) -> LinkS
     preferred
         .iter()
         .copied()
-        .find(|strategy| *strategy != LinkStrategy::Hardlink || !file.needs_relocation)
+        .find(|strategy| match strategy {
+            LinkStrategy::Hardlink => !file.needs_relocation,
+            LinkStrategy::Symlink => false,
+            _ => true,
+        })
         .unwrap_or(LinkStrategy::Copy)
 }
 

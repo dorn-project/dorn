@@ -89,14 +89,21 @@ impl BuildBackend for RecipeBackend {
         let recipe = load(ctx)?;
         let outputs = ctx.build_dir.join("out");
         if outputs.is_dir() {
-            let outputs = outputs.canonicalize()?;
-            copy_tree(&outputs, &outputs, &ctx.install_dir)?;
+            let outputs = checked(&ctx.build_dir.canonicalize()?, &outputs)?;
+            check_step_outputs(&outputs)?;
+            copy_tree(&outputs, &outputs, &ctx.install_dir, &ctx.install_dir, true)?;
         }
         let root = ctx.source_dir.canonicalize()?;
         for rule in recipe.install {
             dorn_cache::validate_path(&rule.to).map_err(|e| invalid(e.to_string()))?;
             let input = root.join(rule.from);
-            copy_tree(&root, &input, &ctx.install_dir.join(rule.to))?;
+            copy_tree(
+                &root,
+                &input,
+                &ctx.install_dir,
+                &ctx.install_dir.join(rule.to),
+                false,
+            )?;
         }
         Ok(())
     }
@@ -161,19 +168,60 @@ fn label(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn copy_tree(root: &Path, from: &Path, to: &Path) -> Result<(), Error> {
+fn create_output_dir(root: &Path, dir: &Path) -> Result<(), Error> {
+    let relative = dir
+        .strip_prefix(root)
+        .map_err(|err| invalid(err.to_string()))?;
+    let mut path = root.to_path_buf();
+    for component in std::iter::once(None).chain(relative.iter().map(Some)) {
+        if let Some(component) = component {
+            path.push(component);
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if metadata.file_attributes() & 0x400 != 0 {
+                        return Err(invalid(format!(
+                            "installation directory is a reparse point: {path:?}"
+                        )));
+                    }
+                }
+            }
+            Ok(_) => return Err(invalid(format!("not an installation directory: {path:?}"))),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => fs::create_dir(&path)?,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
+fn copy_tree(
+    root: &Path,
+    from: &Path,
+    install: &Path,
+    to: &Path,
+    preserve_links: bool,
+) -> Result<(), Error> {
     checked(root, from)?;
     let metadata = fs::symlink_metadata(from)?;
     if metadata.is_dir() {
-        fs::create_dir_all(to)?;
+        create_output_dir(install, to)?;
         let mut entries = fs::read_dir(from)?.collect::<Result<Vec<_>, _>>()?;
         entries.sort_by_key(fs::DirEntry::file_name);
         for entry in entries {
-            copy_tree(root, &entry.path(), &to.join(entry.file_name()))?;
+            copy_tree(
+                root,
+                &entry.path(),
+                install,
+                &to.join(entry.file_name()),
+                preserve_links,
+            )?;
         }
     } else if metadata.is_file() {
         if let Some(dir) = to.parent() {
-            fs::create_dir_all(dir)?;
+            create_output_dir(install, dir)?;
         }
         let mut target = fs::OpenOptions::new()
             .write(true)
@@ -181,6 +229,13 @@ fn copy_tree(root: &Path, from: &Path, to: &Path) -> Result<(), Error> {
             .open(to)?;
         std::io::copy(&mut fs::File::open(from)?, &mut target)?;
         target.set_permissions(metadata.permissions())?;
+    } else if preserve_links && metadata.is_symlink() {
+        let dir = to
+            .parent()
+            .ok_or_else(|| invalid("missing installation directory"))?;
+        create_output_dir(install, dir)?;
+        let target = fs::read_link(from)?;
+        crate::staging::make_symlink(&target, to, fs::metadata(from)?.is_dir())?;
     } else {
         return Err(invalid(format!(
             "installation source is not a regular file: {}",
@@ -380,19 +435,12 @@ fn process(
 }
 
 fn check_step_outputs(dir: &Path) -> Result<(), Error> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            check_step_outputs(&entry.path())?;
-        } else if !kind.is_file() {
-            return Err(invalid(format!(
-                "recipe step produced a non-regular output: {:?}",
-                entry.path()
-            )));
-        }
-    }
-    Ok(())
+    dorn_cache::validate_outputs(dir).map_err(|error| {
+        invalid(format!(
+            "invalid recipe outputs in {}: {error}",
+            dir.display()
+        ))
+    })
 }
 
 fn direct_command(
@@ -948,6 +996,31 @@ fn build_library(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn recipe_outputs_preserve_links_without_writing_through_destination_aliases() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let outputs = temp.path().canonicalize().unwrap().join("out");
+        let install = temp.path().join("install");
+        fs::create_dir_all(outputs.join("lib")).unwrap();
+        fs::write(outputs.join("lib/version"), b"bytes").unwrap();
+        symlink("version", outputs.join("lib/latest")).unwrap();
+        check_step_outputs(&outputs).unwrap();
+        copy_tree(&outputs, &outputs, &install, &install, true).unwrap();
+        assert_eq!(
+            fs::read_link(install.join("lib/latest")).unwrap(),
+            Path::new("version")
+        );
+        assert_eq!(fs::read(install.join("lib/latest")).unwrap(), b"bytes");
+
+        fs::remove_dir_all(install.join("lib")).unwrap();
+        symlink(&outputs, install.join("lib")).unwrap();
+        assert!(copy_tree(&outputs, &outputs, &install, &install, true).is_err());
+        assert!(!outputs.join("version").exists());
+    }
 
     #[test]
     fn registry_recipe_replaces_the_archive_recipe_after_staging() {
@@ -1550,7 +1623,7 @@ link = ["mixed"]
         assert!(log.contains("Failed to connect"), "{log}");
         assert!(matches!(
             run_step(&ctx, &step("/bin/sh", &["-ec", "ln -s /usr/bin/true \"$DORN_BUILD_DIR/unsafe\""])),
-            Err(Error::Recipe(message)) if message.contains("non-regular output")
+            Err(Error::Recipe(message)) if message.contains("target must be a relative portable path")
         ));
         eprintln!("bubblewrap denied host TCP and source writes; writable outputs worked");
     }
