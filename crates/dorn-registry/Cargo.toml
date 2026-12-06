@@ -12,8 +12,6 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-base64.workspace = true
-ed25519-dalek.workspace = true
 dorn-core.workspace = true
 dorn-cas.workspace = true
 dorn-index.workspace = true

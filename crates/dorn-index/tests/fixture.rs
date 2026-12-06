@@ -1,44 +1,64 @@
 use std::{fs, path::Path};
 
-use dorn_core::{Digest, PackageName};
+use dorn_core::PackageName;
 use dorn_index::{
     Backend, ConversionStatus, Error, GitOid, MANIFEST_PATH, Manifest, PackageIndex,
-    SIGNATURES_PATH, Signatures, package_index_path, release_dir, verify_blob,
+    package_index_path, release_dir, verify_blob,
 };
 use sha2::{Digest as _, Sha256, Sha512};
 
 const MANIFEST: &[u8] = include_bytes!("fixtures/canonical/git-index/v1/manifest.json");
-const SIGNATURES: &[u8] = include_bytes!("fixtures/canonical/git-index/v1/manifest.sig.json");
 const ARCHIVE: &[u8] = include_bytes!("fixtures/sources/example.tar");
 
-fn pin() -> String {
-    include_str!("fixtures/TEST-KEY.txt")
-        .lines()
-        .find_map(|line| line.strip_prefix("pin: "))
-        .unwrap()
-        .into()
+#[test]
+fn source_subdir_is_optional_and_uses_relative_path_components() {
+    let original = include_bytes!("fixtures/canonical/git-index/v1/packages/demo/wrapper.json");
+    let mut shard = PackageIndex::parse(original).unwrap();
+    assert_eq!(shard.versions[0].build.source_subdir, None);
+    assert_eq!(shard.canonical_bytes().unwrap(), original);
+
+    shard.versions[0].build.source_subdir = Some("build/cmake".into());
+    let encoded = shard.canonical_bytes().unwrap();
+    assert_eq!(PackageIndex::parse(&encoded).unwrap(), shard);
+
+    let encoded = std::str::from_utf8(&encoded).unwrap();
+    for invalid in [
+        "",
+        ".",
+        "..",
+        "build/./cmake",
+        "build/../cmake",
+        "/build",
+        "build/",
+        "build//cmake",
+        "C:build",
+        "C:/build",
+        r"C:\build",
+        r"build\cmake",
+        "build\0cmake",
+    ] {
+        let invalid = serde_json::to_string(invalid).unwrap();
+        let bytes = encoded.replace("\"build/cmake\"", &invalid);
+        assert!(
+            matches!(
+                PackageIndex::parse(bytes.as_bytes()),
+                Err(Error::Invalid("build source_subdir"))
+            ),
+            "{invalid}"
+        );
+    }
 }
 
 #[test]
-fn canonical_fixture_authenticates_every_blob() {
+fn canonical_fixture_verifies_every_blob() {
     let manifest = Manifest::parse(MANIFEST).unwrap();
-    let signatures = Signatures::parse(SIGNATURES).unwrap();
-    signatures
-        .verify(&manifest, &manifest.registry, &[pin()])
-        .unwrap();
     assert_eq!(manifest.canonical_bytes().unwrap(), MANIFEST);
-    assert_eq!(signatures.canonical_bytes().unwrap(), SIGNATURES);
-    assert_eq!(
-        Signatures::sign(&manifest, &[[42; 32]]).unwrap(),
-        signatures
-    );
     assert_eq!(
         manifest.digest().unwrap().to_string(),
-        "blake3:6ebc886dd948b0fda04f7675b03e6bec6fc6e11a13cfff260ad39dc3416b3e53"
+        "blake3:f7fdd11bd323592d78cf7a935bd505661e2df078d5749a145c26708053a6db43"
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/canonical");
     assert_eq!(fs::read(root.join(MANIFEST_PATH)).unwrap(), MANIFEST);
-    assert_eq!(fs::read(root.join(SIGNATURES_PATH)).unwrap(), SIGNATURES);
     assert_eq!(manifest.packages.len(), 2);
     for (name, digest) in &manifest.packages {
         let bytes = fs::read(root.join(package_index_path(name))).unwrap();
@@ -114,83 +134,10 @@ fn rejects_noncanonical_and_mismatched_metadata() {
 }
 
 #[test]
-fn authentication_and_head_policy_are_independent() {
-    let mut manifest = Manifest::parse(MANIFEST).unwrap();
-    let signatures = Signatures::parse(SIGNATURES).unwrap();
+fn git_oid_requires_a_full_nonzero_lowercase_sha256() {
     let revision: GitOid = "a".repeat(64).parse().unwrap();
-    let mirror_revision: GitOid = "b".repeat(64).parse().unwrap();
-    let next: GitOid = "c".repeat(64).parse().unwrap();
+    assert_eq!(revision.to_string(), "a".repeat(64));
     assert!("a".repeat(40).parse::<GitOid>().is_err());
     assert!("A".repeat(64).parse::<GitOid>().is_err());
     assert!("0".repeat(64).parse::<GitOid>().is_err());
-    let when = manifest.issued_at;
-    assert!(matches!(
-        signatures.verify(&manifest, &manifest.registry, &[]),
-        Err(Error::TrustRoot)
-    ));
-    assert!(matches!(
-        signatures.verify(&manifest, &manifest.registry, &[pin(), "bogus-key".into()]),
-        Err(Error::TrustRoot)
-    ));
-    assert!(matches!(
-        signatures.verify(&manifest, "https://wrong.example.test", &[pin()]),
-        Err(Error::RegistryIdentity)
-    ));
-    let overlap = Signatures::sign(&manifest, &[[42; 32], [43; 32]]).unwrap();
-    overlap
-        .verify(&manifest, &manifest.registry, &[pin()])
-        .unwrap();
-    assert!(matches!(
-        manifest.check_head(&revision, manifest.expires_at, 0, None),
-        Err(Error::Freshness)
-    ));
-    assert!(matches!(
-        manifest.check_head(&revision, when, manifest.sequence + 1, None),
-        Err(Error::Rollback)
-    ));
-    let old = manifest.check_head(&revision, when, 0, None).unwrap();
-    assert_eq!(
-        manifest.check_head(&revision, when, 0, Some(&old)).unwrap(),
-        old
-    );
-    let mirrored = manifest
-        .check_head(&mirror_revision, when, 0, Some(&old))
-        .unwrap();
-    assert_eq!(mirrored.revision, mirror_revision);
-    assert_eq!(mirrored.sequence, old.sequence);
-    assert_eq!(mirrored.manifest, old.manifest);
-    let mut conflicting = manifest.clone();
-    conflicting.expires_at += 1;
-    assert!(matches!(
-        conflicting.check_head(&next, when, 0, Some(&old)),
-        Err(Error::Rollback)
-    ));
-    manifest.sequence -= 1;
-    assert!(matches!(
-        manifest.check_head(&next, when, 0, Some(&old)),
-        Err(Error::Rollback)
-    ));
-    manifest.sequence += 2;
-    assert!(matches!(
-        signatures.verify(&manifest, &manifest.registry, &[pin()]),
-        Err(Error::Signature)
-    ));
-    Signatures::sign(&manifest, &[[42; 32]])
-        .unwrap()
-        .verify(&manifest, &manifest.registry, &[pin()])
-        .unwrap();
-    // A fresh signed update needs no relationship to the last mirror's commit.
-    let updated = manifest
-        .check_head(&next, when, 0, Some(&mirrored))
-        .unwrap();
-    assert_eq!(updated.revision, next);
-    assert_eq!(updated.sequence, old.sequence + 1);
-    assert_eq!(
-        manifest
-            .check_head(&revision, when, 0, Some(&old))
-            .unwrap()
-            .sequence,
-        old.sequence + 1
-    );
-    assert_ne!(old.manifest, Digest::of(b"changed"));
 }

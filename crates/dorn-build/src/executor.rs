@@ -196,7 +196,7 @@ fn execute_unit(
     backend.build(&context)?;
     backend.install(&context)?;
     if let Some(option) = context.options.get("dorn.vcpkg-copyright") {
-        install_copyright(&context.source_dir, &context.install_dir, option)?;
+        install_copyright(&source, &context.install_dir, option)?;
     }
     let mut manifest = ArtifactManifest::capture(ctx.cache.cas, &context.install_dir)?;
     manifest.non_hermetic = non_hermetic;

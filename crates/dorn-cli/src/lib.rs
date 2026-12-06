@@ -147,8 +147,6 @@ enum Command {
     Publish {
         #[arg(long)]
         registry: PathBuf,
-        #[arg(long)]
-        signing_key: Option<PathBuf>,
     },
     /// Import a Conan or vcpkg project, recipe, or directory of recipes without executing them.
     Migrate {
@@ -322,10 +320,7 @@ pub fn run() -> ExitCode {
     };
     let result = match cli.command {
         Command::Init { path } => commands::init::run(&path),
-        Command::Publish {
-            registry,
-            signing_key,
-        } => commands::publish::run(&cli.manifest_path, &registry, signing_key.as_deref()),
+        Command::Publish { registry } => commands::publish::run(&cli.manifest_path, &registry),
         Command::Migrate {
             ecosystem,
             path,

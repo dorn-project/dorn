@@ -59,7 +59,7 @@ See [examples/c-recipe/README.md](../examples/c-recipe/README.md).
 
 ## Git registry quickstart
 
-To create a local signed SHA-256 Git registry (`git-index/v1`), lock an
+To create a local SHA-256 Git registry (`git-index/v1`), lock an
 unqualified dependency via `[registries.default]`, replay the lock offline, and
 export a CycloneDX 1.5 SBOM with SHA-512 and license metadata, follow
 [examples/git-registry/README.md](../examples/git-registry/README.md).
@@ -81,7 +81,7 @@ protocol = "git"
 
 Then add your `[dependencies]` entries and run `dorn lock` or `dorn install`.
 Commit both `dorn.toml` and `dorn.lock` to version control. See
-[Registries and binary caches](registries.md) for mirror URLs, `trusted-keys`,
+[Registries and binary caches](registries.md) for mirror URLs
 and local/HTTPS registries.
 
 ## Shell completions

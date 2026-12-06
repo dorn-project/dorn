@@ -7,7 +7,7 @@ use std::{
 
 use dorn_core::{Digest, PackageName};
 use dorn_index::{
-    INDEX_PATH, MANIFEST_PATH, Manifest, PackageIndex, SIGNATURES_PATH, package_index_path,
+    INDEX_PATH, MANIFEST_PATH, Manifest, PACKAGE_INDEX_DIR, PackageIndex, package_index_path,
     release_dir, verify_blob,
 };
 
@@ -196,38 +196,36 @@ impl Checkout {
     fn extras<'a>(
         &'a self,
         expected: &'a BTreeMap<PathBuf, Vec<u8>>,
-        signatures: &'a Path,
     ) -> impl Iterator<Item = &'a PathBuf> {
         self.generated
             .iter()
-            .filter(move |path| *path != signatures && !expected.contains_key(*path))
+            .filter(move |path| !expected.contains_key(*path))
     }
 
-    pub fn check_previous(&self, previous_root: &Path, manifest: &Manifest) -> Result<()> {
-        let path = previous_root.join(MANIFEST_PATH);
-        let previous = at(&path, Manifest::parse(&read(&path)?))?;
-        if *manifest == previous {
-            return Ok(());
-        }
-        if manifest.registry != previous.registry || manifest.sequence <= previous.sequence {
-            return Err(format!(
-                "{}: a changed snapshot requires the same registry identity and a higher sequence",
-                path.display()
-            )
-            .into());
-        }
-        for (name, digest) in &previous.packages {
-            let path = previous_root.join(package_index_path(name));
-            let Some(current) = manifest.packages.get(name) else {
-                return Err(
-                    format!("{}: published package {name} was removed", path.display()).into(),
-                );
+    pub fn check_previous(&self, previous_root: &Path) -> Result<()> {
+        for path in files(&previous_root.join(PACKAGE_INDEX_DIR))? {
+            let bytes = read(&path)?;
+            let old = at(&path, PackageIndex::parse(&bytes))?;
+            if path != previous_root.join(package_index_path(&old.name)) {
+                return Err(format!(
+                    "{}: misplaced published shard for {}",
+                    path.display(),
+                    old.name
+                )
+                .into());
+            }
+            let Some(current) = self.shards.get(&old.name) else {
+                return Err(format!(
+                    "{}: published package {} was removed",
+                    path.display(),
+                    old.name
+                )
+                .into());
             };
-            if current == digest {
+            if *current == bytes {
                 continue;
             }
-            let old = at(&path, previous.verify_package(name, &read(&path)?))?;
-            let new = at(&path, PackageIndex::parse(&self.shards[name]))?;
+            let new = at(&path, PackageIndex::parse(current))?;
             let versions = new
                 .versions
                 .into_iter()
@@ -258,26 +256,42 @@ impl Checkout {
 
     pub fn build(&self, mut manifest: Manifest, previous: Option<&Path>) -> Result<()> {
         let path = self.root.join(MANIFEST_PATH);
-        let signatures = self.root.join(SIGNATURES_PATH);
         let expected = self.expected(&mut manifest)?;
-        let changed = if self.generated.contains(&path) {
-            self.check_previous(&self.root, &manifest)?;
-            read(&path)? != expected[&path]
-        } else {
-            true
-        };
-        if let Some(previous) = previous {
-            self.check_previous(previous, &manifest)?;
+        if self.generated.contains(&path) {
+            let current = self.manifest()?;
+            if current.registry != manifest.registry {
+                return Err(format!(
+                    "{}: a changed snapshot requires the same registry identity",
+                    path.display()
+                )
+                .into());
+            }
+            if current != manifest {
+                for (name, digest) in current.packages {
+                    if manifest.packages.get(&name) != Some(&digest) {
+                        let path = self.root.join(package_index_path(&name));
+                        if !manifest.packages.contains_key(&name) {
+                            return Err(format!(
+                                "{}: published package {name} was removed",
+                                path.display()
+                            )
+                            .into());
+                        }
+                        at(&path, verify_blob(&read(&path)?, &digest))?;
+                    }
+                }
+                self.check_previous(&self.root)?;
+            }
         }
-        if let Some(extra) = self.extras(&expected, &signatures).next() {
+        if let Some(previous) = previous {
+            self.check_previous(previous)?;
+        }
+        if let Some(extra) = self.extras(&expected).next() {
             return Err(format!(
                 "{}: extra generated file; remove it explicitly before rebuilding",
                 extra.display()
             )
             .into());
-        }
-        if changed && self.generated.contains(&signatures) {
-            at(&signatures, fs::remove_file(&signatures))?;
         }
         for (path, bytes) in expected {
             write(&path, &bytes)?;
@@ -288,8 +302,7 @@ impl Checkout {
     pub fn check(&self) -> Result<Manifest> {
         let manifest = self.manifest()?;
         let expected = self.expected(&mut manifest.clone())?;
-        let signatures = self.root.join(SIGNATURES_PATH);
-        if let Some(extra) = self.extras(&expected, &signatures).next() {
+        if let Some(extra) = self.extras(&expected).next() {
             return Err(format!("{}: extra generated file", extra.display()).into());
         }
         for (path, bytes) in expected {

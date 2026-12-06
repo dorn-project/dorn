@@ -93,8 +93,7 @@ compatibility tests and examples. Current versions: ABI `abi-v1`, build key
 - Add external dependencies under `[workspace.dependencies]` first, then inherit them in
   crate manifests. Respect the existing DAG and MSRV.
 - Write tests for implemented behaviors, including empty and error cases where applicable.
-- Trust registry signing keys only when pinned in the manifest, not when advertised by
-  the registry. Keep resolved features target-specific, separate from cfg evaluation.
+- Keep resolved features target-specific, separate from cfg evaluation.
 - Remote cache imports require a pinned key signature binding the digest to the build
   key. ABI relaxation never changes the producer key or drops source, options or
   dependency keys from candidate matching.
@@ -111,7 +110,7 @@ compatibility tests and examples. Current versions: ABI `abi-v1`, build key
   cache references must hold the shared CAS GC lock; the collector holds it exclusively.
 - Keep joint resolution and planning orchestration in the CLI; planners accept
   candidate locks and do not depend on the resolver.
-- Local publication must refuse duplicate versions and must re-sign a signed index.
+- Local publication must refuse duplicate versions.
   The SBOM reads provenance from the lock; it must not query mutable registry metadata.
 - Cross builds derive runtime from target headers and never invoke a target test or emulator.
 - Use Conventional Commits (e.g. `feat: add local binary cache lookup`). Keep commits

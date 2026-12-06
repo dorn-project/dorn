@@ -1,1 +1,1 @@
-{"expires_at":1735776000,"issued_at":1735689600,"packages":{"demo/base":"blake3:305ee173014f8e2d5e9e746e73b5d5062a0d23dc8f8e5e5815c45b2898e67e6d","demo/wrapper":"blake3:7433e112c274132fa0a0543721730617233b86b072c73a7028412e810ec4f4ab"},"registry":"https://fixture.example.test/registry","schema":1,"sequence":7}
+{"packages":{"demo/base":"blake3:305ee173014f8e2d5e9e746e73b5d5062a0d23dc8f8e5e5815c45b2898e67e6d","demo/wrapper":"blake3:7433e112c274132fa0a0543721730617233b86b072c73a7028412e810ec4f4ab"},"registry":"https://fixture.example.test/registry","schema":1}

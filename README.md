@@ -11,9 +11,8 @@ It orchestrates existing build systems rather than replacing them.
   package sources, versions, checksums, and per-target dependency graphs.
 - Automatic resolution that preserves compatible locked versions, with
   `--locked` to check for changes and `--offline` to avoid HTTP requests.
-- Signed Git registries (`git-index/v1`, opt-in `dorn-project/registry`
-  default), local registries, and sparse HTTPS registries with manifest-pinned
-  signing keys. Static Conan and vcpkg imports do not execute foreign recipes.
+- Git registries (`git-index/v1`, opt-in `dorn-project/registry`
+  default), local registries, and sparse HTTPS registries with archive checksum verification. Static Conan and vcpkg imports do not execute foreign recipes.
 - ABI-aware artifact selection, content-addressed storage, and signed remote
   binary caches. Installation receipts support verification and safe uninstall.
 - CMake, Meson, Unix Autotools, Windows MSBuild, and Dorn recipes for source
@@ -62,7 +61,7 @@ a metadata fixture; it does not ship a buildable source archive.
 
 For a complete offline C library publish, build, install, link, verify, and
 uninstall walkthrough (requiring only a C compiler), see the
-[C recipe example](examples/c-recipe/README.md). For signed Git registry
+[C recipe example](examples/c-recipe/README.md). For Git registry
 (`git-index/v1`) locking, snapshot pinning, and offline replay, see the
 [Git registry example](examples/git-registry/README.md).
 
@@ -81,7 +80,7 @@ default. Commit the project's manifest and lock together.
 - [Migrating from Conan or vcpkg](docs/migration.md) — static project and recipe import (`dorn migrate`)
 - [Troubleshooting](docs/troubleshooting.md) — common errors and recovery steps
 - [Security and threat model](docs/security.md) and [SECURITY.md](SECURITY.md) — trust boundaries and vulnerability reporting
-- [Release packaging and checklist](dist/README.md) — local release builds, installers, key rotation, tagging, and crates.io publish order
+- [Release packaging and checklist](dist/README.md) — local release builds, installers, tagging, and crates.io publish order
 - [Architecture](ARCHITECTURE.md) — subsystem contracts and encoding versions
 
 ## Architecture
@@ -138,8 +137,7 @@ reuse measure real libraries. Build phases are not identical across tools.
 - [Remote execution](docs/remote-execution.md) is specification-only. Remote
   binary caching is implemented; publishing packages is local-only.
 - The default `dorn-project/registry` Git registry is opt-in via
-  `[registries.default]` with `protocol = "git"` (using the staging signing key
-  until the first public release).
+  `[registries.default]` with `protocol = "git"`.
 - Static adapters accept a subset of Conan and vcpkg recipes; unsupported
   versions may require reviewed overlays. vcpkg Git-tree registries are not
   supported, and its upstream SHA-512 pins are not stored in the lock:

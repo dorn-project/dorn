@@ -20,7 +20,7 @@ Dorn protects the following assets on developer and CI machines:
 
 | Boundary | Enforcement |
 | --- | --- |
-| Registry metadata (local & sparse HTTP) | Optional Ed25519 `verify_strict` over exact index bytes against manifest-pinned `trusted-keys`. Advertised keys in `config.toml` are never trusted automatically. |
+| Registry metadata | Git locks pin the exact commit and canonical manifest BLAKE3 digest; the manifest pins each package shard and release metadata pins recipes and patches. Local/sparse registry clients rely on the configured index for metadata. |
 | Source archive download & staging | Streamed through `LocalCas::put_reader_expect` to verify the locked BLAKE3 digest before publication. `dorn-build::staging` rejects path traversal (`..`), absolute paths, special files, collisions, and symlinks escaping the staged tree. |
 | Remote binary cache | Lookup requires a detached Ed25519 signature over `dorn-remote-cache-v1\n<path>\n<index-bytes>` matching a manifest-pinned key in `[cache].trusted-keys`. Every imported manifest and file blob is digest-verified before local publication. Unsigned or untrusted entries are rejected. |
 | Foreign adapters (Conan & vcpkg) | Static parsing only (`dorn-migrate`); foreign Python (`conanfile.py`) and CMake (`portfile.cmake`) recipes are never executed. Upstream SHA-256/SHA-512 pins are verified during migration/import before pinning BLAKE3 digests in `dorn.lock`. |
@@ -49,13 +49,9 @@ Dorn protects the following assets on developer and CI machines:
 - **Upstream build scripts:** CMake, Meson, Autotools, and MSBuild scripts run
   during source builds execute arbitrary commands with the user's privileges.
   Review dependencies and use signed binary caches when building untrusted code.
-- **Unsigned registries:** If a manifest omits `trusted-keys` on a registry
-  alias, index metadata is not signature-verified (archive checksums in
-  `dorn.lock` still apply).
-- **Freshness / rollback protection:** Ed25519 index signatures provide
-  authenticity, not TUF-style timestamp/snapshot rollback protection. Commit
-  `dorn.lock` and run `dorn lock --locked` in CI to prevent unexpected version
-  changes.
+- **Registry origins:** A new resolution trusts its configured registry source.
+  Content digests and Git revisions do not establish publisher identity or
+  freshness. Commit `dorn.lock` and run `dorn lock --locked` in CI.
 - **Windows recipe argv steps:** No native OS sandbox is wired on Windows yet;
   recipe argv steps require explicit `--allow-unsandboxed` opt-in.
 - **vcpkg upstream SHA-512 pins:** Stored only for source builds, not in
@@ -65,8 +61,7 @@ Dorn protects the following assets on developer and CI machines:
 ## 5. Hardening Checklist for Users
 
 1. Commit `dorn.lock` and run `dorn lock --locked` in CI.
-2. Pin `trusted-keys = ["ed25519:..."]` on every registry alias and `[cache]`
-   remote that supports signing.
+2. Pin `trusted-keys = ["ed25519:..."]` for any configured `[cache]` remote.
 3. Keep `bubblewrap` installed on Linux build hosts and avoid
    `--allow-unsandboxed` in CI.
 4. Periodically run `dorn cache verify` and `dorn install --verify`.

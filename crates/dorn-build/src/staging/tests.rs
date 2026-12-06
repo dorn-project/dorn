@@ -161,6 +161,38 @@ fn keeps_internal_symlinks_after_stripping() {
 }
 
 #[test]
+fn selects_build_subdirectory_after_stripping() {
+    let dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+    let digest = cas
+        .put_bytes(&tar(&[(
+            "wrapper/build/cmake/CMakeLists.txt",
+            EntryType::Regular,
+            b"project(demo)",
+        )]))
+        .unwrap();
+    let dest = dir.path().join("source");
+    let mut sidecars = SourceSidecars {
+        strip_components: 1,
+        source_subdir: Some("build/cmake/CMakeLists.txt".into()),
+        ..Default::default()
+    };
+    for subdir in ["build/cmake/CMakeLists.txt", "missing", "../cas"] {
+        sidecars.source_subdir = Some(subdir.into());
+        assert!(matches!(
+            stage_source_with(&cas, &digest, &dest, Some(&sidecars)),
+            Err(Error::SourceSubdir(_))
+        ));
+        assert!(!dest.exists());
+    }
+    sidecars.source_subdir = Some("build/cmake".into());
+    let source = stage_source_with(&cas, &digest, &dest, Some(&sidecars)).unwrap();
+    assert_eq!(source, dest.join("build/cmake"));
+    assert!(source.join("CMakeLists.txt").is_file());
+    assert!(!dest.join("CMakeLists.txt").exists());
+}
+
+#[test]
 fn explicit_strip_counts_and_ordered_patches_leave_cas_untouched() {
     let strip = |strip_components| SourceSidecars {
         strip_components,
@@ -192,6 +224,7 @@ fn explicit_strip_counts_and_ordered_patches_leave_cas_untouched() {
     };
     let sidecars = SourceSidecars {
         strip_components: 2,
+        source_subdir: None,
         recipe: None,
         patches: vec![patch("one", "two"), patch("two", "three")],
     };

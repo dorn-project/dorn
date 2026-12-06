@@ -1,6 +1,6 @@
 # Git registry (v1) locking and offline replay
 
-This example creates a local signed SHA-256 Git registry (`git-index/v1`),
+This example creates a local SHA-256 Git registry (`git-index/v1`),
 configures it as `[registries.default]` with `protocol = "git"`, locks an
 unqualified dependency without downloading any source archive, replays the
 locked snapshot offline, and exports a CycloneDX 1.5 SBOM with SHA-512 and
@@ -10,31 +10,23 @@ From this directory, with `dorn` and `dorn-index` on `PATH` (or built via
 `cargo build --bin dorn --bin dorn-index` from the workspace root):
 
 ```sh
-# 1. Generate a throwaway Ed25519 signing keypair and build a signed SHA-256 Git registry
-rm -rf registry-repo signing.key signing.pub dorn.lock .dorn
-dorn-index keygen --key signing.key --public-key signing.pub
+# 1. Build a SHA-256 Git registry
+rm -rf registry-repo dorn.lock .dorn
 
 git init --object-format=sha256 -b main registry-repo
 mkdir -p registry-repo/packages/demo/hello
 cp packages/demo/hello/index.json registry-repo/packages/demo/hello/index.json
 
-NOW=$(date +%s)
 dorn-index build \
   --root registry-repo \
-  --registry https://example.invalid/registry \
-  --sequence 1 \
-  --issued-at "$((NOW - 60))" \
-  --expires-at "$((NOW + 86400))"
-dorn-index sign --root registry-repo --key signing.key
+  --registry https://example.invalid/registry
 dorn-index verify \
   --root registry-repo \
-  --registry https://example.invalid/registry \
-  --trusted-key signing.pub
-PIN=$(cat signing.pub)
+  --registry https://example.invalid/registry
 
 git -C registry-repo add -A
 git -C registry-repo -c user.name=dorn-example -c user.email=example@dorn.invalid \
-  commit -m "initial signed snapshot"
+  commit -m "initial snapshot"
 
 # 2. Configure [registries.default] pointing at the local Git registry
 cat > dorn.toml <<EOF
@@ -47,7 +39,6 @@ targets = ["x86_64-linux-gnu", "aarch64-linux-gnu", "aarch64-macos", "x86_64-win
 protocol = "git"
 url = "https://example.invalid/registry"
 index = "registry-repo"
-trusted-keys = ["$PIN"]
 
 [dependencies]
 "demo/hello" = "^1.0"
@@ -62,8 +53,8 @@ dorn --cache-dir "$PWD/.dorn/cache" sbom --offline --target x86_64-linux-gnu
 ## Live `dorn-project/registry` quickstart (network + C/C++ toolchain + CMake)
 
 To lock, build, install, and replay offline directly from the public
-`https://github.com/dorn-project/registry.git` registry (omitting `url`,
-`index`, and `trusted-keys` so Dorn uses the compiled-in trust root):
+`https://github.com/dorn-project/registry.git` registry (omitting `url`
+and `index` to use the defaults):
 
 ```sh
 mkdir -p /tmp/dorn-live-example && cd /tmp/dorn-live-example
@@ -91,9 +82,8 @@ dorn sbom --offline --target x86_64-linux-gnu
 
 That selects `https://github.com/dorn-project/registry`
 (`index = "https://github.com/dorn-project/registry.git"`,
-`ref = "refs/heads/main"`) and verifies snapshots against Dorn's compiled-in
-trust root.
+`ref = "refs/heads/main"`).
 
-The local walkthrough above demonstrates signed Git registry resolution,
+The local walkthrough above demonstrates Git registry resolution,
 snapshot pinning (`[[registry]]` in `dorn.lock`), offline replay, and SBOM
 export without network access or a C/C++ compiler.

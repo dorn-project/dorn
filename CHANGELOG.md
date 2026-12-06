@@ -26,12 +26,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   - `deny.toml` (`cargo-deny`) configuration covering advisories, licenses,
     bans, and sources.
 - **Git registry (`git-index/v1`) & `dorn-project/registry`**:
-  - Signed SHA-256 Git registry client (`protocol = "git"`) with shallow
-    blobless caching, Ed25519 snapshot verification, monotonic rollback
-    protection, metadata-only locking, offline replay, and BLAKE3 + SHA-256 +
+  - SHA-256 Git registry client (`protocol = "git"`) with shallow
+    blobless caching, commit and manifest digest pinning, metadata-only locking, offline replay, and BLAKE3 + SHA-256 +
     SHA-512 verification.
   - Opt-in default `dorn-project/registry` configuration via
-    `[registries.default]` with `protocol = "git"` and compiled-in trust root.
+    `[registries.default]` with `protocol = "git"`.
   - Lockfile `[[registry]]` snapshot records, per-package `sha512` and
     `[package.provenance]`, and CycloneDX 1.5 SBOM `SHA-512` + license export.
   - `dorn-index` maintainer CLI (`keygen`, `build`, `sign`, `verify`) and
@@ -70,8 +69,8 @@ Initial feature set established across Phases 0–3:
 - Content-addressed storage (BLAKE3), ABI fingerprints (`abi-v1`),
   dependency-aware build keys (`dorn-buildkey-v1`), and local/remote signed binary
   caches (`dorn cache gc|verify|push`).
-- Local and sparse HTTPS Dorn registries (`index = 1`) with manifest-pinned
-  Ed25519 signatures, local publishing (`dorn publish`), and static Conan/vcpkg
+- Local and sparse HTTPS Dorn registries (`index = 1`) with checksum verification,
+  local publishing (`dorn publish`), and static Conan/vcpkg
   migration (`dorn migrate`).
 - Build backends for CMake, Meson, Unix Autotools, Windows MSBuild, and
   declarative Dorn recipes (`recipe = 1`) with fail-closed sandboxing on Linux

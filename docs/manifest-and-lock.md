@@ -17,7 +17,6 @@ targets = ["x86_64-linux-gnu", "aarch64-macos", "x86_64-windows-msvc"]
 protocol = "dorn"
 url = "https://registry.example/"
 index = "registry" # optional local mirror directory (project-relative, no '..')
-trusted-keys = ["ed25519:<base64-public-key>"] # optional pinned signing keys
 
 [dependencies]
 "madler/zlib" = { version = "^1.3", registry = "example" }
@@ -58,8 +57,6 @@ Members share one `dorn.lock` at the workspace root.
 | `url` | Canonical source identity URL (HTTPS required for `git`; optional on `[registries.default]` with `protocol = "git"`, where it defaults to `https://github.com/dorn-project/registry`). |
 | `index` | Optional local directory (relative to the project, without `..`), `file://`, `https://`, or (for `git`) `ssh://` transport URL. Defaults to `https://github.com/dorn-project/registry.git` for the default Git registry. |
 | `ref` | Full Git ref name for `protocol = "git"` (must start with `refs/`, default `refs/heads/main`). |
-| `minimum-sequence` | Optional minimum accepted snapshot sequence number for `protocol = "git"` (default `0`). |
-| `trusted-keys` | Pinned `ed25519:<base64>` public keys. Required for `protocol = "git"` except `[registries.default]` targeting `dorn-project/registry`, which uses Dorn's compiled-in trust root unless overridden. |
 
 ### `[dependencies]` and `[target.<cfg>.dependencies]`
 
@@ -82,8 +79,8 @@ Key fields:
 
 - `version = 1` and top-level `targets = [...]`
 - `[[roots]]`: workspace/project roots and their target sets
-- `[[registry]]`: signed Git registry snapshots (`source`, `format = 1`,
-  SHA-256 commit `revision`, `sequence`, and `manifest` BLAKE3 digest)
+- `[[registry]]`: Git registry snapshots (`source`, `format = 1`,
+  SHA-256 commit `revision` and `manifest` BLAKE3 digest)
 - `[[package]]`: resolved `name`, `version`, `source`, BLAKE3 `checksum`,
   optional upstream `sha256`, `sha512`, `download_url`, and
   `[package.provenance]` (`ecosystem`, `status`, `license`), and

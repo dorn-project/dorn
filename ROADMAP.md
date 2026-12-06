@@ -63,7 +63,7 @@ Agree on file boundaries before parallel edits within a crate; see [AGENTS.md](A
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
 | [x] **G2** Sparse HTTP | registry | F1 | Any | HTTPS index v1 with ETag revalidation, offline cache, and verified archive streaming. |
-| [x] **G3** Registry trust | registry, cli | G2, C2 | Any | Manifest-pinned Ed25519 index signatures and overlapping rotation keys. |
+| [x] **G3** Registry integrity | registry, cli | G2, C2 | Any | Archive checksum verification and exact Git snapshot pins. |
 | [x] **G4** Foreign version mapping | registry | F1 | Any | Helpers for vcpkg SemVer plus numeric port-version and Conan recipe revision sources. |
 | [x] **G5** Conan adapter | registry, migrate | G4 | Any | `ForeignRegistry` + `ConanCenter` map static recipes to digest-verified summaries; reviewed overlays replace patched or imperative versions. Manifest `protocol = "conan"` aliases take `index`/`overlay`; `dorn lock` pins selected archive BLAKE3 digests. Limitation: Conan `#rrev` not derived (archive digest pinned). Verified on Linux x86-64 only; Windows x86-64/ARM64, macOS x86-64/ARM64 and Linux ARM64 unverified. |
 | [x] **G6** vcpkg adapter | registry, migrate | G4 | Any | `ForeignRegistry` + `VcpkgFilesystem` map static filesystem-registry ports (newest port revision per version, locked as `+port.N`; older revisions not selectable); reviewed overlays cover imperative ports. Manifest `protocol = "vcpkg"` aliases take `index`/`overlay`; offline tests cover overlays and staging literal vcpkg copyright files. Limitation: Git-tree registries unsupported. Verified on Linux x86-64 only; Windows x86-64/ARM64, macOS x86-64/ARM64 and Linux ARM64 unverified. |
@@ -94,7 +94,7 @@ the controls that stayed out of production. Performance was measured on Linux x8
 | [x] **X1** Cross-compilation (Linux baseline) | toolchain, build | A1, B1, B2, C4 | Linux | Compiler-managed sysroots; x86-64 → AArch64 verified with zlib and LZ4. Windows ARM64 has separate MSBuild cross-build coverage in B6. |
 | [ ] **X2** Remote execution | build, cache | B4, K2, X1 | Any | [Specification only](docs/remote-execution.md); no runtime is implemented. |
 | [x] **S1** SBOM | cli, lockfile | G3, C4 | Any | Deterministic target-specific CycloneDX 1.5 with locked provenance. |
-| [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, atomic index append, and optional signatures. HTTP publishing is deferred. |
+| [x] **G7** Publish (local) | registry, cli | G3 | Any | Deterministic archives, and atomic index append. HTTP publishing is deferred. |
 | [x] **G8** Static migration | migrate, cli | G4 | Any | Import Conan and vcpkg metadata into native manifests and reviewed local registry entries; no foreign runtime. |
 | [x] **E1** IDE output | build, cli | C3, X1 | Any | Per-target compile commands, consumer flags (target, sysroot, system headers) and CMake toolchain/presets. Host installs keep `.dorn/prefix`; non-host installs and consumer settings use `.dorn/targets/<triple>/prefix`. x86-64 → AArch64 consumer preset verified on Linux with both targets installed. Windows and macOS unverified; Meson/Autotools command export deferred. |
 
@@ -102,8 +102,8 @@ the controls that stayed out of production. Performance was measured on Linux x8
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [x] **G9** Git registry v1 format | index | G2, G3 | Ubuntu | Registry spec, schemas and fixture; wire encoding, validation and signing API. Verified on Linux x86-64; Linux ARM64, Windows and macOS unverified. |
-| [ ] **G10** Git registry maintenance | index | G9 | Any | Deterministic index generation, local verification and signing tools, key management, CI, and golden packages. |
+| [x] **G9** Git registry v1 format | index | G2, G3 | Ubuntu | Registry spec, schemas and fixture; wire encoding and validation. Verified on Linux x86-64; Linux ARM64, Windows and macOS unverified. |
+| [ ] **G10** Git registry maintenance | index | G9 | Any | Deterministic index generation, local verification, CI, and golden packages. |
 
 ### Product readiness (first public release preparation)
 
@@ -119,7 +119,7 @@ the controls that stayed out of production. Performance was measured on Linux x8
 
 | Item | Crates | Needs | Agent OS | Notes |
 | --- | --- | --- | --- | --- |
-| [x] **G11** Git registry v1 client | registry, lockfile, manifest, cli | G9 | Ubuntu | Partial-clone SHA-256 cache, signed checkpoints and rollback protection, lazy shards, lock snapshots, SHA-512 and provenance (no lock version bump), offline replay, BLAKE3+SHA-256/SHA-512 checks on every CAS hit, opt-in `dorn-project/registry` default. Verified on Linux x86-64 with `file://` fixtures; Windows and macOS unverified. |
+| [x] **G11** Git registry v1 client | registry, lockfile, manifest, cli | G9 | Ubuntu | Partial-clone SHA-256 cache, commit and manifest digest pinning, lazy shards, lock snapshots, SHA-512 and provenance (no lock version bump), offline replay, BLAKE3+SHA-256/SHA-512 checks on every CAS hit, opt-in `dorn-project/registry` default. Verified on Linux x86-64 with `file://` fixtures; Windows and macOS unverified. |
 | [x] **G12** Git registry sidecar staging | build, registry | G11 | Linux x86-64 | Apply recipe sidecars, ordered patches and `strip_components` at build time without mutating CAS. Explicit strips need a single-directory chain; patch application uses `git apply`. |
 
 ## Remaining limitations

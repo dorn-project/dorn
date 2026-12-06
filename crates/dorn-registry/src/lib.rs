@@ -3,7 +3,6 @@
 pub mod foreign;
 mod git;
 mod local;
-pub mod signing;
 mod sparse;
 
 use std::collections::BTreeMap;
@@ -18,8 +17,6 @@ pub use sparse::SparseHttpRegistry;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("registry signature: {0}")]
-    Signature(String),
     #[error("registry I/O: {0}")]
     Io(#[from] std::io::Error),
     #[error("invalid registry index: {0}")]

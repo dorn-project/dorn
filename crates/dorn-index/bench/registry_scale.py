@@ -12,8 +12,6 @@ import tempfile
 
 
 REGISTRY = "https://scale.example.test/registry"
-ISSUED = "1735689600"
-EXPIRES = "1735776000"
 
 
 def run(*args, cwd, **kwargs):
@@ -119,20 +117,13 @@ def benchmark(binary, work, count):
         root.mkdir()
         git(root, "init", "-q", "--object-format=sha256")
         populate(root, count)
-        seed = work / "test.seed"
-        pin = work / "test.pin"
-        run(binary, "keygen", "--key", seed, "--public-key", pin, cwd=root)
-
-        def publish(sequence, label):
-            measure(binary, root, f"{label} build", "build", "--registry", REGISTRY,
-                    "--sequence", str(sequence), "--issued-at", ISSUED, "--expires-at", EXPIRES)
-            run(binary, "sign", "--key", seed, cwd=root)
+        def publish(label):
+            measure(binary, root, f"{label} build", "build", "--registry", REGISTRY)
             return commit(root, label)
 
         print(f"{count} packages, 3 versions/package, up to 3 dependencies/release", flush=True)
-        old = publish(1, "initial")
-        measure(binary, root, "initial verify", "verify", "--registry", REGISTRY,
-                "--trusted-key", pin, "--now", ISSUED)
+        old = publish("initial")
+        measure(binary, root, "initial verify", "verify", "--registry", REGISTRY)
         manifest = (root / "git-index/v1/manifest.json").read_bytes()
         zstd = run("zstd", "-q", "-3", "-c", cwd=root, input=manifest, stdout=subprocess.PIPE).stdout
         manifest_oid = git(root, "rev-parse", "HEAD:git-index/v1/manifest.json", stdout=subprocess.PIPE).stdout
@@ -140,14 +131,14 @@ def benchmark(binary, work, count):
         print(f"manifest: {len(manifest)} B raw, {len(gzip.compress(manifest, mtime=0))} B gzip-9,"
               f" {len(zstd)} B zstd-3, {len(manifest_pack)} B standalone Git pack", flush=True)
         # Yank a single version per selected package, including changes across namespaces.
-        for sequence, changed in enumerate((1, 100), start=2):
+        for changed in (1, 100):
             start = 0 if changed == 1 else 1
             for i in range(start, start + changed):
                 path = source(root, i)
                 doc = json.loads(path.read_bytes())
                 doc["versions"][0]["yanked"] = True
                 encode(path, doc)
-            new = publish(sequence, f"{changed} changed package(s)")
+            new = publish(f"{changed} changed package(s)")
             total, manifest_entry = update_pack(root, old, new)
             print(f"{changed} changed package(s) thin Git pack: {total} B ({manifest_entry} B manifest)",
                   flush=True)

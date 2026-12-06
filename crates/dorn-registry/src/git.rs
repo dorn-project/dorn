@@ -1,5 +1,5 @@
-//! Signed Git registry v1 snapshots read from a local bare partial clone.
-//! `dorn-index` owns the wire format; this adapter owns transport, checkpoints and lazy reads.
+//! Git registry v1 snapshots read from a local bare partial clone.
+//! `dorn-index` owns the wire format; this adapter owns transport and lazy reads.
 
 use std::{
     cell::RefCell,
@@ -9,7 +9,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use dorn_cas::LocalCas;
@@ -17,45 +16,34 @@ use dorn_core::{
     DependencySpec, Digest, PackageBuild, PackageId, PackageName, PackageSummary, SourceId,
 };
 use dorn_index::{
-    Checkpoint, GitOid, MANIFEST_PATH, Manifest, PackageIndex, Release, SIGNATURES_PATH,
-    Signatures, SourcePin, package_index_path, release_dir, verify_blob,
+    GitOid, MANIFEST_PATH, Manifest, PackageIndex, Release, SourcePin, package_index_path,
+    release_dir, verify_blob,
 };
 use fs2::FileExt;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256, Sha512};
 
 use crate::{Error, Registry};
 
 const MAX_METADATA_BYTES: u64 = 64 << 20;
 
-/// Local trust and transport policy for one Git registry; never read from a lockfile.
+/// Local transport policy for one Git registry; never read from a lockfile.
 #[derive(Clone, Debug)]
 pub struct GitRegistryConfig {
-    /// The exact HTTPS identity signed into every manifest.
+    /// The exact HTTPS identity recorded in every manifest.
     pub identity: String,
     /// Git URL or local path to fetch from.
     pub location: String,
     pub reference: String,
-    pub trusted_keys: Vec<String>,
-    pub minimum_sequence: u64,
 }
 
 /// Verified `recipe.toml` bytes, if any, and ordered patch bytes.
 pub type Sidecars = (Option<Vec<u8>>, Vec<Vec<u8>>);
 
-/// A pinned signed head as recorded by lockfiles.
+/// A pinned snapshot as recorded by lockfiles.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitSnapshot {
     pub revision: String,
-    pub sequence: u64,
     pub manifest: Digest,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct State {
-    reference: String,
-    checkpoint: Checkpoint,
 }
 
 struct Loaded {
@@ -68,7 +56,6 @@ pub struct GitRegistry {
     config: GitRegistryConfig,
     dir: PathBuf,
     offline: bool,
-    now: u64,
     pin: Option<GitSnapshot>,
     loaded: RefCell<Option<Rc<Loaded>>>,
     shards: RefCell<BTreeMap<PackageName, Rc<PackageIndex>>>,
@@ -78,16 +65,12 @@ fn invalid(error: impl std::fmt::Display) -> Error {
     Error::Index(error.to_string())
 }
 
-fn trust(error: dorn_index::Error) -> Error {
-    Error::Signature(error.to_string())
-}
-
 impl GitRegistry {
     /// Opens lazily: no Git command runs until metadata is first needed. With `pin`, every
-    /// read replays that locked commit; without it, the first read authenticates the head.
+    /// read replays that locked commit; without it, the first read reads the configured head.
     pub fn open(
         source: SourceId,
-        config: GitRegistryConfig,
+        mut config: GitRegistryConfig,
         cache_root: &Path,
         offline: bool,
         pin: Option<GitSnapshot>,
@@ -98,33 +81,46 @@ impl GitRegistry {
                 config.identity
             )));
         }
-        // Checkpoints are per identity and ref, so projects tracking different refs coexist.
-        let key = Digest::of(format!("{}\0{}", config.identity, config.reference).as_bytes()).hex();
+        config.location = if config.location.contains("://") {
+            let location = url::Url::parse(&config.location).map_err(invalid)?;
+            if !matches!(location.scheme(), "https" | "ssh" | "file") {
+                return Err(invalid(format!(
+                    "Git registry transport '{}' is not allowed; use HTTPS, SSH, or a local file",
+                    location.scheme()
+                )));
+            }
+            location.into()
+        } else {
+            // The mirror need not exist when replaying a cached snapshot offline.
+            std::path::absolute(&config.location)?
+                .to_str()
+                .ok_or_else(|| invalid("Git registry path is not UTF-8"))?
+                .to_owned()
+        };
+        let key = Digest::of(
+            format!(
+                "{}\0{}\0{}",
+                config.identity, config.reference, config.location
+            )
+            .as_bytes(),
+        )
+        .hex();
         Ok(Self {
             source,
             config,
             dir: cache_root.join("git").join(&key[..32]),
             offline,
-            now: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |time| time.as_secs()),
             pin,
             loaded: RefCell::new(None),
             shards: RefCell::new(BTreeMap::new()),
         })
     }
 
-    /// Overrides the trusted local time used for manifest freshness.
-    pub fn at_time(mut self, now: u64) -> Self {
-        self.now = now;
-        self
-    }
-
     pub fn source(&self) -> &SourceId {
         &self.source
     }
 
-    /// The authenticated snapshot every answer of this adapter comes from.
+    /// The exact snapshot every answer of this adapter comes from.
     pub fn snapshot(&self) -> Result<GitSnapshot, Error> {
         Ok(self.load()?.snapshot.clone())
     }
@@ -152,9 +148,8 @@ impl GitRegistry {
         let dir = release_dir(&id.name, &id.version);
         let read = |path: String, digest: &Digest| {
             let bytes = self.blob(&revision, &path)?;
-            verify_blob(&bytes, digest).map_err(|_| {
-                Error::Signature(format!("{path} does not match its signed digest"))
-            })?;
+            verify_blob(&bytes, digest)
+                .map_err(|_| Error::Index(format!("{path} does not match its registry digest")))?;
             Ok::<_, Error>(bytes)
         };
         let recipe = release
@@ -174,18 +169,24 @@ impl GitRegistry {
     }
 
     fn command(&self, args: &[&str]) -> Command {
+        self.command_at(&self.dir, args, self.offline)
+    }
+
+    fn command_at(&self, dir: &Path, args: &[&str], offline: bool) -> Command {
         let mut command = Command::new("git");
         command
             .arg("--git-dir")
-            .arg(self.dir.join("repo.git"))
+            .arg(dir.join("repo.git"))
             // The cache directory may be user-chosen; never run hooks found in it.
             .args(["-c", "core.hooksPath=/dev/null"])
             .env("GIT_TERMINAL_PROMPT", "0");
-        if self.offline {
-            // `protocol.allow=never` also blocks lazy fetches on Git older than 2.45.
+        if offline {
+            // The protocol allowlist also blocks lazy fetches on Git older than 2.45.
             command
-                .args(["-c", "protocol.allow=never"])
+                .env("GIT_ALLOW_PROTOCOL", "")
                 .env("GIT_NO_LAZY_FETCH", "1");
+        } else {
+            command.env("GIT_ALLOW_PROTOCOL", "https:ssh:file");
         }
         command.args(args);
         command
@@ -249,10 +250,46 @@ impl GitRegistry {
 
     /// Reads unauthenticated metadata with a size cap so a mirror cannot exhaust memory.
     fn blob(&self, revision: &str, path: &str) -> Result<Vec<u8>, Error> {
-        let spec = format!("{revision}:{path}");
+        if self.offline && self.pin.is_some() {
+            let missing = match self.blob_at(&self.dir, revision, path, true) {
+                Err(error @ Error::Offline(_)) => error,
+                result => return result,
+            };
+            let Some(parent) = self.dir.parent() else {
+                return Err(missing);
+            };
+            let caches = match fs::read_dir(parent) {
+                Ok(caches) => caches,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(missing),
+                Err(error) => return Err(error.into()),
+            };
+            // Every pinned read names the exact commit; replay verifies the registry identity
+            // and locked manifest digest, and callers verify the manifest's blob digests.
+            for cache in caches {
+                let dir = cache?.path();
+                if dir != self.dir && dir.join("repo.git").is_dir() {
+                    match self.blob_at(&dir, revision, path, true) {
+                        Err(Error::Offline(_)) => continue,
+                        result => return result,
+                    }
+                }
+            }
+            return Err(missing);
+        }
+        self.blob_at(&self.dir, revision, path, self.offline)
+    }
+
+    fn blob_at(
+        &self,
+        dir: &Path,
+        revision: &str,
+        path: &str,
+        offline: bool,
+    ) -> Result<Vec<u8>, Error> {
+        let spec = format!("{revision}^{{commit}}:{path}");
         let args = ["cat-file", "blob", spec.as_str()];
         let mut child = self
-            .command(&args)
+            .command_at(dir, &args, offline)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
@@ -273,7 +310,7 @@ impl GitRegistry {
         let output = child.wait_with_output()?;
         if output.status.success() {
             Ok(bytes)
-        } else if self.offline {
+        } else if offline {
             Err(Error::Offline(format!(
                 "{path} at {revision} is not cached"
             )))
@@ -294,11 +331,12 @@ impl GitRegistry {
         Ok(loaded)
     }
 
-    fn manifest(&self, revision: &str) -> Result<(Manifest, Signatures), Error> {
+    fn manifest(&self, revision: &str) -> Result<Manifest, Error> {
         let manifest = Manifest::parse(&self.blob(revision, MANIFEST_PATH)?).map_err(invalid)?;
-        let signatures =
-            Signatures::parse(&self.blob(revision, SIGNATURES_PATH)?).map_err(invalid)?;
-        Ok((manifest, signatures))
+        if manifest.registry != self.config.identity {
+            return Err(invalid(dorn_index::Error::RegistryIdentity));
+        }
+        Ok(manifest)
     }
 
     fn state_lock(&self) -> Result<fs::File, Error> {
@@ -311,7 +349,7 @@ impl GitRegistry {
     fn update(&self) -> Result<Loaded, Error> {
         let _guard = self.state_lock()?;
         self.init()?;
-        // Fetched heads stay candidates until authenticated; offline reuses the accepted head.
+        // Fetched heads stay candidates until validated; offline reuses the accepted head.
         let head = if self.offline {
             "refs/dorn/head"
         } else {
@@ -329,54 +367,24 @@ impl GitRegistry {
         let revision: GitOid = String::from_utf8_lossy(revision.trim_ascii())
             .parse()
             .map_err(invalid)?;
-        let previous = self.state()?;
-        if let Some(previous) = &previous {
-            if previous.reference != self.config.reference {
-                return Err(Error::Signature(format!(
-                    "configured ref changed from {} to {}; delete {} to rebootstrap",
-                    previous.reference,
-                    self.config.reference,
-                    self.dir.display()
-                )));
-            }
-        }
-        let (manifest, signatures) = self.manifest(&revision.to_string())?;
-        signatures
-            .verify(&manifest, &self.config.identity, &self.config.trusted_keys)
-            .map_err(trust)?;
-        let checkpoint = manifest
-            .check_head(
-                &revision,
-                self.now,
-                self.config.minimum_sequence,
-                previous.as_ref().map(|state| &state.checkpoint),
-            )
-            .map_err(trust)?;
+        let manifest = self.manifest(&revision.to_string())?;
         let snapshot = GitSnapshot {
             revision: revision.to_string(),
-            sequence: checkpoint.sequence,
-            manifest: checkpoint.manifest,
+            manifest: manifest.digest().map_err(invalid)?,
         };
         self.retain(&snapshot)?;
-        // Move the head before the checkpoint so an interrupted update never floors above it.
         self.git(&["update-ref", "refs/dorn/head", &snapshot.revision])?;
-        self.persist(&checkpoint)?;
         Ok(Loaded { snapshot, manifest })
     }
 
-    /// Locked replay checks signature, identity and digest, not freshness or ancestry.
+    /// Locked replay checks the exact commit, registry identity and manifest digest.
     fn replay(&self, pin: GitSnapshot) -> Result<Loaded, Error> {
         let revision: GitOid = pin.revision.parse().map_err(invalid)?;
         let commit = format!("{revision}^{{commit}}");
-        {
+        if !self.offline {
             let _guard = self.state_lock()?;
             self.init()?;
             if self.git(&["cat-file", "-e", &commit]).is_err() {
-                if self.offline {
-                    return Err(Error::Offline(format!(
-                        "locked registry commit {revision} is not cached"
-                    )));
-                }
                 let pinned = format!("+{revision}:refs/dorn/seen/{revision}");
                 if self.fetch(&pinned).is_err() {
                     self.fetch(&format!("+{}:refs/dorn/candidate", self.config.reference))?;
@@ -386,52 +394,19 @@ impl GitRegistry {
                 })?;
             }
         }
-        let (manifest, signatures) = self.manifest(&pin.revision)?;
-        let digest = manifest.digest().map_err(invalid)?;
-        if manifest.registry != self.config.identity
-            || digest != pin.manifest
-            || manifest.sequence != pin.sequence
-        {
-            return Err(Error::Signature(format!(
-                "registry commit {revision} does not match the locked sequence and manifest"
+        let manifest = self.manifest(&pin.revision)?;
+        if manifest.digest().map_err(invalid)? != pin.manifest {
+            return Err(invalid(format!(
+                "registry commit {revision} does not match the locked manifest digest"
             )));
         }
-        // Caches are shared across projects, so every replay re-authenticates under this
-        // project's trusted keys; keep a rotated-out key listed to replay older locks.
-        signatures
-            .verify(&manifest, &self.config.identity, &self.config.trusted_keys)
-            .map_err(trust)?;
-        self.retain(&pin)?;
+        if !self.offline {
+            self.retain(&pin)?;
+        }
         Ok(Loaded {
             snapshot: pin,
             manifest,
         })
-    }
-
-    fn state(&self) -> Result<Option<State>, Error> {
-        match fs::read(self.dir.join("checkpoint.json")) {
-            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).map_err(invalid)?)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    /// Atomically records the accepted checkpoint for this identity and ref.
-    fn persist(&self, checkpoint: &Checkpoint) -> Result<(), Error> {
-        let mut staged = tempfile::NamedTempFile::new_in(&self.dir)?;
-        serde_json::to_writer(
-            &mut staged,
-            &State {
-                reference: self.config.reference.clone(),
-                checkpoint: checkpoint.clone(),
-            },
-        )
-        .map_err(invalid)?;
-        staged.as_file().sync_all()?;
-        staged
-            .persist(self.dir.join("checkpoint.json"))
-            .map_err(|error| error.error)?;
-        Ok(())
     }
 
     /// Keeps the commit reachable for later lock replay.
@@ -458,7 +433,7 @@ impl GitRegistry {
             loaded
                 .manifest
                 .verify_package(name, &bytes)
-                .map_err(trust)?,
+                .map_err(invalid)?,
         );
         self.shards
             .borrow_mut()
@@ -469,25 +444,27 @@ impl GitRegistry {
     fn summary(&self, name: &PackageName, release: &Release) -> PackageSummary {
         let mut options = release.build.options.clone();
         // Sidecars change the staged tree, so they key builds for lock planning and build alike.
-        options.insert(
-            "dorn.git-sidecars".into(),
-            format!(
-                "strip={};recipe={};patches={}",
-                release.source.strip_components,
-                release
-                    .build
-                    .recipe
-                    .map(|digest| digest.to_string())
-                    .unwrap_or_default(),
-                release
-                    .build
-                    .patches
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
+        let mut sidecars = format!(
+            "strip={};recipe={};patches={}",
+            release.source.strip_components,
+            release
+                .build
+                .recipe
+                .map(|digest| digest.to_string())
+                .unwrap_or_default(),
+            release
+                .build
+                .patches
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
         );
+        if let Some(path) = &release.build.source_subdir {
+            sidecars.push_str(";source_subdir=");
+            sidecars.push_str(path);
+        }
+        options.insert("dorn.git-sidecars".into(), sidecars);
         PackageSummary {
             id: PackageId {
                 name: name.clone(),

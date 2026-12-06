@@ -31,19 +31,11 @@ sh install.sh --version <version> --from-dir target/dist --prefix /tmp/dorn-test
 
 ## Release checklist (for maintainers)
 
-### 1. Registry signing key rotation (`dorn-project/registry`)
+### 1. Registry snapshot validation
 
-1. Publish a snapshot of `dorn-project/registry` signed by the production
-   Ed25519 key (and, during a live rotation, by both the old and new keys for
-   the overlap window).
-2. Verify the published checkout with `dorn-index verify` against the
-   production public pin.
-3. Update `DORN_PROJECT_REGISTRY_KEYS` in `crates/dorn-manifest/src/lib.rs`
-   from the staging key to the production pin (removing the staging key once
-   the cutover is complete), and update `docs/registries.md` / `README.md` to
-   remove the staging-key note.
-4. Run `dorn lock` against `https://github.com/dorn-project/registry.git` and
-   verify offline replay (`dorn lock --offline --locked`).
+Run the registry validator against the published checkout. Use `dorn lock`
+against `https://github.com/dorn-project/registry.git` and verify offline
+replay with `dorn lock --offline --locked`.
 
 ### 2. Pre-release validation
 

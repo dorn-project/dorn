@@ -53,11 +53,9 @@ mod git_registry {
 
     use assert_cmd::Command;
     use dorn_cas::LocalCas;
-    use dorn_index::{MANIFEST_PATH, Manifest, SIGNATURES_PATH, Signatures};
+    use dorn_index::MANIFEST_PATH;
     use dorn_lockfile::Lockfile;
     use predicates::prelude::*;
-
-    const PIN: &str = "ed25519:GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=";
 
     fn fixtures() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../dorn-index/tests/fixtures")
@@ -92,25 +90,12 @@ mod git_registry {
         }
     }
 
-    /// Re-signs the fixture with a window around the real clock, as `dorn` uses system time.
-    fn publish(work: &Path, sequence: u64) -> String {
-        let path = work.join(MANIFEST_PATH);
-        let mut manifest = Manifest::parse(&fs::read(&path).unwrap()).unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        (manifest.sequence, manifest.issued_at, manifest.expires_at) =
-            (sequence, now - 60, now + 3600);
-        fs::write(&path, manifest.canonical_bytes().unwrap()).unwrap();
-        let signatures = Signatures::sign(&manifest, &[[42; 32]]).unwrap();
-        fs::write(
-            work.join(SIGNATURES_PATH),
-            signatures.canonical_bytes().unwrap(),
-        )
-        .unwrap();
+    fn publish(work: &Path) -> String {
         git(work, &["add", "-A"]);
-        git(work, &["commit", "--quiet", "-m", "publish"]);
+        git(
+            work,
+            &["commit", "--quiet", "--allow-empty", "-m", "publish"],
+        );
         git(work, &["rev-parse", "HEAD"])
     }
 
@@ -125,7 +110,7 @@ mod git_registry {
             &["init", "--quiet", "--object-format=sha256", "-b", "main"],
         );
         copy_tree(&fixtures().join("canonical"), &work);
-        let first = publish(&work, 7);
+        let first = publish(&work);
         fs::write(
             path.join("dorn.toml"),
             format!(
@@ -137,7 +122,6 @@ targets = ["x86_64-linux-gnu"]
 protocol = "git"
 url = "https://fixture.example.test/registry"
 index = "{index}"
-trusted-keys = ["{PIN}"]
 [dependencies]
 "demo/wrapper" = "1"
 "#,
@@ -158,12 +142,10 @@ trusted-keys = ["{PIN}"]
         let lock = Lockfile::from_str(&text).unwrap();
         assert_eq!(lock.version, dorn_lockfile::FORMAT_VERSION);
         assert_eq!(lock.registries.len(), 1, "{text}");
+        assert_eq!(lock.registries[0].revision, first);
         assert_eq!(
-            (
-                lock.registries[0].revision.as_str(),
-                lock.registries[0].sequence
-            ),
-            (first.as_str(), 7)
+            lock.registries[0].manifest,
+            dorn_core::Digest::of(&fs::read(work.join(MANIFEST_PATH)).unwrap())
         );
         let names: Vec<_> = lock.packages.iter().map(|p| p.name.to_string()).collect();
         assert!(names.contains(&"demo/base".into()), "{text}");
@@ -178,8 +160,8 @@ trusted-keys = ["{PIN}"]
         let cas = LocalCas::open(path.join("cache/cas")).unwrap();
         assert!(!cas.contains(&wrapper.checksum.unwrap()));
 
-        // A newer signed head does not move an existing lock; offline replay reproduces it.
-        publish(&work, 8);
+        // A newer head does not move an existing lock; offline replay reproduces it.
+        let second = publish(&work);
         dorn(&["lock"]).assert().success();
         assert_eq!(fs::read_to_string(path.join("dorn.lock")).unwrap(), text);
         dorn(&["--offline", "lock", "--locked"]).assert().success();
@@ -199,11 +181,11 @@ trusted-keys = ["{PIN}"]
             .stdout(predicate::str::contains("SHA-512"))
             .stdout(predicate::str::contains("MIT OR Apache-2.0"));
 
-        // Deleting the lock relocks from the latest signed head.
+        // Deleting the lock relocks from the latest head.
         fs::remove_file(path.join("dorn.lock")).unwrap();
         dorn(&["lock"]).assert().success();
         let relocked =
             Lockfile::from_str(&fs::read_to_string(path.join("dorn.lock")).unwrap()).unwrap();
-        assert_eq!(relocked.registries[0].sequence, 8);
+        assert_eq!(relocked.registries[0].revision, second);
     }
 }

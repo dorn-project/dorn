@@ -311,57 +311,6 @@ index = "registry"
 }
 
 #[test]
-fn manifest_pins_make_an_unsigned_local_index_an_error() {
-    use std::fs;
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path();
-    fs::create_dir_all(path.join("registry/index")).unwrap();
-    let key = "ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
-    fs::write(
-        path.join("registry/config.toml"),
-        format!(
-            "index = 1\nprotocol = 'dorn'\nurl = 'https://fixtures.example/'\nkeys = ['{key}']\n"
-        ),
-    )
-    .unwrap();
-    fs::write(
-        path.join("registry/index/lib.toml"),
-        format!(
-            r#"
-[[version]]
-version = "1.0.0"
-checksum = "{}"
-archive = "source.tar.gz"
-"#,
-            dorn_core::Digest::of(b"archive")
-        ),
-    )
-    .unwrap();
-    let unpinned = r#"
-[package]
-name = "consumer"
-version = "1.0.0"
-[dependencies]
-lib = { version = "1", registry = "fixture" }
-[registries.fixture]
-url = "registry"
-"#;
-    let manifest = path.join("dorn.toml");
-    fs::write(&manifest, unpinned).unwrap();
-    let run = || {
-        let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("dorn"));
-        cmd.current_dir(path).args(["--cache-dir", "cache", "lock"]);
-        cmd
-    };
-    run().assert().success();
-    fs::write(manifest, format!("{unpinned}trusted-keys = ['{key}']\n")).unwrap();
-    run().assert().failure().stderr(predicate::str::contains(
-        "missing or invalid signature for index/lib.toml",
-    ));
-}
-
-#[test]
 fn workspace_members_share_one_lock_and_union_features() {
     use std::fs;
 

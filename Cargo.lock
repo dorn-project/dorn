@@ -501,7 +501,6 @@ dependencies = [
  "dorn-abi",
  "dorn-cas",
  "dorn-core",
- "dorn-registry",
  "ed25519-dalek",
  "goblin",
  "serde",
@@ -597,12 +596,9 @@ dependencies = [
 name = "dorn-index"
 version = "0.1.0"
 dependencies = [
- "base64",
  "clap",
  "dorn-core",
  "dorn-recipe",
- "ed25519-dalek",
- "getrandom 0.4.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -610,7 +606,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "url",
- "zeroize",
 ]
 
 [[package]]
@@ -697,11 +692,9 @@ dependencies = [
 name = "dorn-registry"
 version = "0.1.0"
 dependencies = [
- "base64",
  "dorn-cas",
  "dorn-core",
  "dorn-index",
- "ed25519-dalek",
  "fs2",
  "serde",
  "serde_json",

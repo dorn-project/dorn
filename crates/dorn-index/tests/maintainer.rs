@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
-use dorn_index::{MANIFEST_PATH, Manifest, PackageIndex, SIGNATURES_PATH, package_index_path};
+use dorn_index::{MANIFEST_PATH, Manifest, PackageIndex, package_index_path};
 
 fn cli(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_dorn-index"))
@@ -28,47 +28,30 @@ fn published_releases_only_allow_yanks_and_additions() {
     shard.versions.push(second);
     for root in [old.path(), candidate.path()] {
         fs::create_dir_all(root.join("packages/demo/wrapper")).unwrap();
-        fs::write(root.join("test.seed"), [42; 32]).unwrap();
-        fs::write(
-            root.join("test.pin"),
-            include_str!("fixtures/TEST-KEY.txt")
-                .lines()
-                .find_map(|line| line.strip_prefix("pin: "))
-                .unwrap(),
-        )
-        .unwrap();
     }
     let input = "packages/demo/wrapper/index.json";
     let registry = "https://example.test/registry";
-    let build = |sequence| {
-        [
-            "build",
-            "--registry",
-            registry,
-            "--sequence",
-            sequence,
-            "--issued-at",
-            "1735689600",
-            "--expires-at",
-            "1735776000",
-        ]
-    };
+    let build = ["build", "--registry", registry];
     fs::write(old.path().join(input), shard.canonical_bytes().unwrap()).unwrap();
-    ok(cli(old.path(), &build("1")));
-    ok(cli(old.path(), &["sign", "--key", "test.seed"]));
+    ok(cli(old.path(), &build));
+    let published = tempfile::tempdir().unwrap();
+    let shard_path = package_index_path(&shard.name);
+    let published_shard = published.path().join(&shard_path);
+    fs::create_dir_all(published_shard.parent().unwrap()).unwrap();
+    fs::copy(old.path().join(&shard_path), published_shard).unwrap();
+    let mut signed_manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(old.path().join(MANIFEST_PATH)).unwrap()).unwrap();
+    signed_manifest["sequence"] = 2.into();
+    signed_manifest["issued_at"] = 1735689600.into();
+    signed_manifest["expires_at"] = 1735776000.into();
+    fs::write(
+        published.path().join(MANIFEST_PATH),
+        serde_json::to_vec(&signed_manifest).unwrap(),
+    )
+    .unwrap();
     let baseline = shard.clone();
-    let previous = old.path().to_str().unwrap();
-    let verify = [
-        "verify",
-        "--registry",
-        registry,
-        "--trusted-key",
-        "test.pin",
-        "--now",
-        "1735689600",
-        "--previous",
-        previous,
-    ];
+    let previous = published.path().to_str().unwrap();
+    let verify = ["verify", "--registry", registry, "--previous", previous];
     for (change, error) in [
         ("rewrite", "immutable except for yanked"),
         ("drop version", "published version 1.0.0 was removed"),
@@ -90,12 +73,11 @@ fn published_releases_only_allow_yanks_and_additions() {
                 fs::write(root.join(input), shard.canonical_bytes().unwrap()).unwrap();
             }
         }
-        bad(cli(old.path(), &build("2")), error);
-        let mut with_previous = build("2").to_vec();
+        bad(cli(old.path(), &build), error);
+        let mut with_previous = build.to_vec();
         with_previous.extend(["--previous", previous]);
         bad(cli(candidate.path(), &with_previous), error);
-        ok(cli(candidate.path(), &build("2")));
-        ok(cli(candidate.path(), &["sign", "--key", "test.seed"]));
+        ok(cli(candidate.path(), &build));
         bad(cli(candidate.path(), &verify), error);
         fs::remove_dir_all(candidate.path().join(dorn_index::INDEX_PATH)).unwrap();
         shard = baseline.clone();
@@ -109,10 +91,9 @@ fn published_releases_only_allow_yanks_and_additions() {
         shard.canonical_bytes().unwrap(),
     )
     .unwrap();
-    let mut with_previous = build("2").to_vec();
+    let mut with_previous = build.to_vec();
     with_previous.extend(["--previous", previous]);
     ok(cli(candidate.path(), &with_previous));
-    ok(cli(candidate.path(), &["sign", "--key", "test.seed"]));
     ok(cli(candidate.path(), &verify));
 }
 
@@ -144,7 +125,7 @@ fn copy(source: &Path, target: &Path) {
 }
 
 #[test]
-fn fixture_build_sign_verify_and_tamper_detection() {
+fn fixture_build_verify_and_tamper_detection() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/canonical");
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -161,17 +142,7 @@ fn fixture_build_sign_verify_and_tamper_detection() {
         )
         .unwrap();
     }
-    let build = [
-        "build",
-        "--registry",
-        &manifest.registry,
-        "--sequence",
-        "7",
-        "--issued-at",
-        "1735689600",
-        "--expires-at",
-        "1735776000",
-    ];
+    let build = ["build", "--registry", &manifest.registry];
     ok(cli(root, &build));
     assert_eq!(fs::read(root.join(MANIFEST_PATH)).unwrap(), original);
     for name in manifest.packages.keys() {
@@ -181,26 +152,9 @@ fn fixture_build_sign_verify_and_tamper_detection() {
             fs::read(fixture.join(path)).unwrap()
         );
     }
-    fs::write(root.join("test.seed"), [42; 32]).unwrap();
-    let pin = include_str!("fixtures/TEST-KEY.txt")
-        .lines()
-        .find_map(|line| line.strip_prefix("pin: "))
-        .unwrap();
-    fs::write(root.join("test.pin"), pin).unwrap();
-    ok(cli(root, &["sign", "--key", "test.seed"]));
-    let signature = fs::read(root.join(SIGNATURES_PATH)).unwrap();
-    assert_eq!(signature, fs::read(fixture.join(SIGNATURES_PATH)).unwrap());
     ok(cli(root, &build));
-    assert_eq!(fs::read(root.join(SIGNATURES_PATH)).unwrap(), signature);
-    let verify = [
-        "validate",
-        "--registry",
-        &manifest.registry,
-        "--trusted-key",
-        "test.pin",
-        "--now",
-        "1735689600",
-    ];
+    assert_eq!(fs::read(root.join(MANIFEST_PATH)).unwrap(), original);
+    let verify = ["validate", "--registry", &manifest.registry];
     ok(cli(root, &verify));
 
     let base = PackageIndex::parse(&fs::read(root.join("packages/demo/base/index.json")).unwrap())
@@ -236,33 +190,4 @@ fn fixture_build_sign_verify_and_tamper_detection() {
     fs::write(&extra, b"{}\n").unwrap();
     bad(cli(root, &verify), "extra generated file");
     fs::remove_file(extra).unwrap();
-
-    ok(cli(
-        root,
-        &[
-            "keygen",
-            "--key",
-            "generated.seed",
-            "--public-key",
-            "generated.pin",
-        ],
-    ));
-    bad(
-        cli(
-            root,
-            &[
-                "keygen",
-                "--key",
-                "generated.seed",
-                "--public-key",
-                "generated.pin",
-            ],
-        ),
-        "refusing to overwrite",
-    );
-    ok(cli(root, &["sign", "--key", "generated.seed"]));
-    bad(cli(root, &verify), "no valid signature");
-    let mut rotated = verify;
-    rotated[4] = "generated.pin";
-    ok(cli(root, &rotated));
 }

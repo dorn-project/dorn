@@ -46,12 +46,12 @@ and a `hint:` when a recovery step is known.
   `--allow-unsandboxed` only if you trust the recipe's commands. Dorn never
   silently falls back after a sandbox failure.
 
-## Registry signature or checksum failure
+## Registry integrity failure
 
-- **Symptom:** Ed25519 signature verification fails or archive digest mismatches.
-- **Fix:** Verify `trusted-keys` in `dorn.toml` matches the publisher's public
-  key and that `.toml.sig` matches the index file bytes. Do not remove
-  `trusted-keys` to silence a mismatch without investigating.
+- **Symptom:** A manifest, shard, or archive digest does not match.
+- **Fix:** Verify the configured registry or mirror and the exact commit in
+  `dorn.lock`. Check the locked archive URL and upstream checksum. Do not
+  replace a digest to silence a mismatch without investigating.
 
 ## Install conflict or verification failure
 

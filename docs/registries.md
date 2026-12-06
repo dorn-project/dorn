@@ -1,6 +1,6 @@
 # Registries and binary caches
 
-Dorn supports signed Git registries (`protocol = "git"`, `git-index/v1`),
+Dorn supports Git registries (`protocol = "git"`, `git-index/v1`),
 local Dorn registries, and sparse HTTPS registries. Declare the registries your
 project uses in `dorn.toml`.
 
@@ -19,23 +19,19 @@ miniz = "^3.1"
 
 When `url` is omitted on `[registries.default]`:
 
-- `url` defaults to `https://github.com/dorn-project/registry` (the signed
+- `url` defaults to `https://github.com/dorn-project/registry` (the
   registry identity recorded in `dorn.lock`).
 - `index` defaults to `https://github.com/dorn-project/registry.git` (override
   with an `https://`, `ssh://`, `file://`, or project-relative path for a
   mirror).
 - `ref` defaults to `refs/heads/main`.
-- `trusted-keys` defaults to Dorn's compiled-in trust root for
-  `https://github.com/dorn-project/registry` (currently the staging signing key
-  until the first public release). Setting `trusted-keys` explicitly replaces
-  the compiled-in key list.
 - Unqualified dependencies (such as `miniz = "^3.1"`) resolve from
   `[registries.default]`.
 
 ### Custom Git registries and mirrors
 
 Any registry alias can use `protocol = "git"`. Non-default aliases must set an
-HTTPS `url` (the signed registry identity) and explicit `trusted-keys`:
+HTTPS `url` (the registry identity):
 
 ```toml
 [registries.corp]
@@ -43,35 +39,32 @@ protocol = "git"
 url = "https://packages.example.com/registry"
 index = "ssh://git@mirror.example.com/registry.git"
 ref = "refs/heads/main"
-minimum-sequence = 1
-trusted-keys = ["ed25519:<base64-public-key>"]
 ```
 
-`overlay` is not allowed on Git registries.
+Git registries accept HTTPS, SSH, and local files or paths. Plaintext
+`http://` and `git://` are not supported. `overlay` is not allowed.
 
 ### Caching, snapshot pinning, and offline replay
 
 - Dorn caches each Git registry as a bare SHA-256 repository under
-  `<cache-dir>/registry/git/<blake3(identity NUL ref)>/` using shallow
+  `<cache-dir>/registry/git/<hash of identity, ref, and origin>/` using shallow
   blobless fetches (`--depth=1 --filter=blob:none`).
-- Only snapshots whose canonical `git-index/v1/manifest.json` passes Ed25519
-  verification, expiry checks, `minimum-sequence`, and monotonic checkpoint
-  checks are promoted. Lower sequences or a different manifest digest at the
-  same sequence are rejected.
+- Dorn validates the canonical `git-index/v1/manifest.json` and registry identity
+  before accepting a head, and verifies each shard against its manifest digest.
 - `dorn lock` is metadata-only (no source archives are downloaded) and records a
-  `[[registry]]` snapshot (`source`, `format = 1`, `revision`, `sequence`,
+  `[[registry]]` snapshot (`source`, `format = 1`, `revision`,
   `manifest`) plus per-package `sha512` and `[package.provenance]` in
-  `dorn.lock`. Existing locks replay their pinned snapshot so a newer signed
+  `dorn.lock`. Existing locks replay their pinned snapshot so a newer
   head never silently moves a lock.
 - `dorn fetch`, `dorn build`, and `dorn install` always replay the locked
   snapshot and verify BLAKE3, SHA-256, and SHA-512 before CAS import and on
-  every CAS hit. With `--offline`, Dorn replays cached snapshots without
-  fetching.
+  every CAS hit. With `--offline`, Dorn can replay the exact locked snapshot
+  from another mirror's cache without fetching. Unpinned heads are never shared
+  across origins.
 - See [examples/git-registry/README.md](../examples/git-registry/README.md) for
   a runnable local SHA-256 Git registry walkthrough.
-- **Current limitation:** building Git registry releases that require recipe or
-  patch sidecars, or `strip_components != 1`, fails explicitly until sidecar
-  staging is implemented.
+- Builds stage verified recipes and patches privately, strip the requested
+  leading directories, and configure from `build.source_subdir` when set.
 
 ## Local and sparse TOML registry v1
 
@@ -103,9 +96,6 @@ project directory:
 dorn --manifest-path libgreet/dorn.toml publish --registry app/registry
 ```
 
-Pass `--signing-key <32-byte-seed-file>` to write a detached Ed25519
-`.toml.sig` signature over the exact index bytes.
-
 ### Sparse HTTPS registries
 
 Point `[registries.<alias>]` at an HTTPS URL serving the same index layout:
@@ -114,26 +104,10 @@ Point `[registries.<alias>]` at an HTTPS URL serving the same index layout:
 [registries.corp]
 protocol = "dorn"
 url = "https://packages.example.com/"
-trusted-keys = ["ed25519:<base64-public-key>"]
 ```
 
 Metadata and ETags are cached under `<cache-dir>/registry/`. With `--offline`,
 Dorn uses cached metadata and CAS-stored archives without making HTTP requests.
-
-### Trust pinning
-
-Keys advertised inside a registry's `config.toml` are **not** trusted
-automatically. Pin public keys out of band in `trusted-keys` in `dorn.toml`.
-When `trusted-keys` is set, every index file must have a valid adjacent
-`.toml.sig` verified with strict Ed25519 verification against one of the pinned
-keys. Multiple keys may be listed during key rotation.
-
-## Git registry v1
-
-The [Git registry specification](https://github.com/dorn-project/registry/blob/main/SPEC.md)
-defines signed snapshots under `git-index/v1/`. This is a separate format from
-the local/sparse TOML index above. `dorn-index` maintains and verifies Git
-snapshots; the `dorn` CLI does not yet fetch them.
 
 ## Remote binary cache
 
@@ -143,7 +117,6 @@ Configure a read-only remote binary cache in the project or workspace root
 ```toml
 [cache]
 remote = "https://cache.example.com/"
-trusted-keys = ["ed25519:<base64-public-key>"]
 ```
 
 On a local cache miss, Dorn checks the remote cache and imports artifacts only

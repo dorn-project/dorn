@@ -45,7 +45,7 @@ every build variant.
 | `yaml_log_filter_cli` | YAML log-filter CLI | CMake app; yaml-cpp, PCRE2, spdlog → fmt | Local Dorn v1 | Pass | Pass | Pass |
 | `bsdtar` | libarchive 3.8.1 | Upstream CMake CLI; gzip via zlib and Zstandard via zstd | Local Dorn v1 | Pass | Pass (`zstd_static.lib`) | Pass |
 | `sparse_https_json` | nlohmann/json 3.12.0 | CMake; header-only, downloaded through Dorn | Sparse HTTPS | Pass | Pass | Pass |
-| `native_git_registry` | spdlog 1.15.3, fmt 11.2.0, nlohmann/json 3.12.0 | CMake; spdlog → fmt, separate C++ consumer | Native Git (local signed snapshots) | Pass | Pass | Pass |
+| `native_git_registry` | spdlog 1.15.3, fmt 11.2.0, nlohmann/json 3.12.0 | CMake; spdlog → fmt, separate C++ consumer | Native Git (local snapshots) | Pass | Pass | Pass |
 | `conan_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-256 archive pin | Conan metadata fixture | Pass | Pass | Pass |
 | `vcpkg_json` | nlohmann/json 3.12.0 | CMake; header-only, SHA-512 archive pin | vcpkg filesystem fixture | Pass | Pass | Pass |
 | `lz4_msbuild` | LZ4 1.10.0 | MSBuild; upstream VS2022 project, static | Local Dorn v1 | Not applicable (MSBuild backend) | Pass | Not applicable (MSBuild backend) |
@@ -70,7 +70,7 @@ supported static metadata layouts, not the full upstream ports or package
 managers. They prefill the pinned-archive cache after fetching the upstream
 archive; Dorn verifies the foreign pin when resolving and building offline.
 
-The native Git test commits signed metadata to a temporary Git repository;
+The native Git test commits metadata to a temporary Git repository;
 Dorn downloads the SHA-256-pinned archives from upstream over HTTPS. It
 locks, builds, and installs three libraries, then publishes a new snapshot
 without spdlog and verifies that the lock still references the original

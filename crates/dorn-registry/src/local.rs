@@ -5,13 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use dorn_cas::LocalCas;
 use dorn_core::{
     DependencySpec, Digest, PackageBuild, PackageId, PackageName, PackageSummary, SourceId,
     Version, VersionReq, cfg::CfgExpr,
 };
-use ed25519_dalek::{Signer, SigningKey};
 use serde::Deserialize;
 
 use crate::{Error, Registry};
@@ -20,7 +18,6 @@ pub struct LocalRegistry {
     root: PathBuf,
     source: SourceId,
     url: String,
-    keys: Vec<ed25519_dalek::VerifyingKey>,
 }
 
 #[derive(Deserialize)]
@@ -29,8 +26,6 @@ struct Config {
     index: u32,
     protocol: String,
     url: String,
-    #[serde(default)]
-    keys: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +77,6 @@ impl LocalRegistry {
         name: &PackageName,
         mut entry: toml::Table,
         archive: impl Read,
-        seed: Option<&Path>,
     ) -> Result<(), Error> {
         let safe_dir = |relative: &Path| -> Result<PathBuf, Error> {
             let mut dir = self.root.clone();
@@ -121,22 +115,6 @@ impl LocalRegistry {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error.into()),
         };
-        let sig = index.with_extension("toml.sig");
-        let existing_signature = read(&sig)?;
-        if seed.is_none() && existing_signature.is_some() {
-            return Err(Error::Signature(
-                "publishing to a signed index requires --signing-key".into(),
-            ));
-        }
-        let signer = seed
-            .map(|path| {
-                let bytes = fs::read(path)?;
-                let seed: [u8; 32] = bytes
-                    .try_into()
-                    .map_err(|_| Error::Signature("expected a 32-byte Ed25519 seed".into()))?;
-                Ok::<_, Error>(SigningKey::from_bytes(&seed))
-            })
-            .transpose()?;
         let mut doc = read(&index)?
             .map(|text| text.parse::<toml::Table>())
             .transpose()?
@@ -183,29 +161,14 @@ impl LocalRegistry {
             Ok(temp)
         };
         let next_index = prepare(text.as_bytes())?;
-        if let Some(signer) = signer {
-            let signature = STANDARD.encode(signer.sign(text.as_bytes()).to_bytes());
-            prepare(signature.as_bytes())?
-                .persist(sig)
-                .map_err(|error| error.error)?;
-        }
         next_index.persist(index).map_err(|error| error.error)?;
         Ok(())
     }
 
     pub fn open(root: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::open_pinned(root, &[])
-    }
-
-    pub fn open_pinned(root: impl AsRef<Path>, pins: &[String]) -> Result<Self, Error> {
         let root = fs::canonicalize(root.as_ref())?;
         let (source, url) = parse_config(&fs::read_to_string(inside(&root, "config.toml")?)?)?;
-        Ok(Self {
-            root,
-            source,
-            url,
-            keys: crate::signing::keys(pins)?,
-        })
+        Ok(Self { root, source, url })
     }
 
     pub fn source(&self) -> &SourceId {
@@ -230,22 +193,12 @@ impl LocalRegistry {
             Err(error) => return Err(error),
         };
         let text = fs::read_to_string(path)?;
-        if !self.keys.is_empty() {
-            let relative = format!("index/{name}.toml");
-            let signature = match inside(&self.root, &format!("{relative}.sig")) {
-                Ok(path) => Some(fs::read(path)?),
-                Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error),
-            };
-            crate::signing::verify(&self.keys, &relative, text.as_bytes(), signature.as_deref())?;
-        }
         parse_entries(&text, name, validate_archive)
     }
 }
 
 pub(super) fn parse_config(input: &str) -> Result<(SourceId, String), Error> {
     let config: Config = toml::from_str(input)?;
-    crate::signing::keys(&config.keys)?;
     if config.index != 1 || config.protocol != "dorn" {
         return Err(Error::Index(
             "expected index = 1 and protocol = 'dorn'".into(),

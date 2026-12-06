@@ -98,9 +98,7 @@ pub fn hint_for(error: &Error) -> Option<String> {
         },
         Error::Registry(err) => {
             let msg = err.to_string();
-            if msg.contains("signature") {
-                Some("verify `.toml.sig` files and `trusted-keys` pins in dorn.toml".into())
-            } else if msg.contains("checksum") {
+            if msg.contains("checksum") || msg.contains("digest") {
                 Some(
                     "the archive digest did not match the lockfile; verify the source or relock"
                         .into(),

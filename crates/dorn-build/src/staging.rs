@@ -34,12 +34,15 @@ pub enum Error {
     Strip(u32),
     #[error("patch {0} does not apply: {1}")]
     Patch(usize, String),
+    #[error("build source_subdir {0:?} must name a directory inside the staged source tree")]
+    SourceSubdir(String),
 }
 
 /// Verified Git registry sidecars applied to a release's staged source tree.
 #[derive(Clone, Debug, Default)]
 pub struct SourceSidecars {
     pub strip_components: u32,
+    pub source_subdir: Option<String>,
     /// Trusted recipe text that replaces any `recipe.toml` shipped in the archive.
     pub recipe: Option<String>,
     /// `-p1` patches applied in order.
@@ -57,7 +60,7 @@ pub fn stage_source(
 }
 
 /// Like [`stage_source`], but strips exactly the sidecars' leading directories and applies
-/// their patches before the tree is published, so no build ever sees it unpatched.
+/// their patches before publication. Returns the build directory inside the published source tree.
 pub fn stage_source_with(
     cas: &LocalCas,
     archive_digest: &Digest,
@@ -122,8 +125,20 @@ pub fn stage_source_with(
     if let Some(sidecars) = sidecars {
         apply_patches(&staged, &sidecars.patches)?;
     }
+    let source_subdir = sidecars.and_then(|sidecars| sidecars.source_subdir.as_deref());
+    if let Some(path) = source_subdir {
+        let invalid = || Error::SourceSubdir(path.into());
+        if path == "." || SourceId::path(path).is_err() {
+            return Err(invalid());
+        }
+        let root = staged.canonicalize()?;
+        let dir = staged.join(path).canonicalize().map_err(|_| invalid())?;
+        if !dir.starts_with(&root) || !dir.is_dir() {
+            return Err(invalid());
+        }
+    }
     publish(&staged, dest_dir)?;
-    Ok(dest_dir.into())
+    Ok(source_subdir.map_or_else(|| dest_dir.into(), |path| dest_dir.join(path)))
 }
 
 // shortcut: strips only a single-directory chain, the shape registry archives use;
