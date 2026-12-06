@@ -1,0 +1,37 @@
+: 1
+sha256sum: 3c4243c5e0ba276fb190772299d79c7fd2e703a51c097741b950c3bce4e677b7
+:
+name: args
+version: 6.4.6+2
+type: lib,binless
+language: c++
+license: MIT
+description:
+\
+Single-header C++11 argument parser.
+\
+url: https://github.com/Taywee/args
+depends: * build2 >= 0.16.0
+depends: * bpkg >= 0.16.0
+location: args/args-6.4.6+2.tar.gz
+sha256sum: beeba3583dd43e2693f6316c4b3d505f321277d5eb5978794f7b1d3c4c995e4c
+:
+name: libz
+version: 1.2.1100+2
+license: Zlib; Permissive free software license.
+url: https://www.zlib.net/
+depends: * build2 >= 0.12.0
+depends: * bpkg >= 0.12.0
+location: zlib/libz-1.2.1100+2.tar.gz
+sha256sum: 918802f4e19e4d13fbcd6dc8e398211345c91a1075e3037dc5ee6c1ca116aeed
+:
+name: args-tests
+version: 6.4.6+2
+type: exe
+language: c++
+license: MIT
+url: https://github.com/Taywee/args
+depends: * build2 >= 0.16.0
+depends: catch2 ^2.13.7
+location: args/args-tests-6.4.6+2.tar.gz
+sha256sum: 5444bd025f0be566759689957cbb8fa5e1d972c4fc213a4e4b130aac72493e5f
