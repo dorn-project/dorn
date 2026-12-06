@@ -84,9 +84,32 @@ def _make_subset_commit(mirror, base_commit, keep_count, must_keep=()):
         input=f"040000 tree {v1_tree}\tv1\n",
         text=True,
     ).strip()
+    root_entries = subprocess.check_output(
+        ["git", "-C", str(mirror), "ls-tree", base_commit],
+        text=True,
+    ).splitlines()
+    rebuilt_root = []
+    for line in root_entries:
+        name = line.split("\t", 1)[1]
+        if name == "git-index":
+            rebuilt_root.append(f"040000 tree {index_tree}\tgit-index")
+        elif name == "packages":
+            sidecar_entries = subprocess.check_output(
+                ["git", "-C", str(mirror), "ls-tree", f"{base_commit}:packages"],
+                text=True,
+            ).splitlines()
+            kept_sidecars = [s for s in sidecar_entries if s.split("\t", 1)[1] in kept]
+            sidecars_tree = subprocess.check_output(
+                ["git", "-C", str(mirror), "mktree"],
+                input="\n".join(kept_sidecars) + "\n",
+                text=True,
+            ).strip()
+            rebuilt_root.append(f"040000 tree {sidecars_tree}\tpackages")
+        else:
+            rebuilt_root.append(line)
     root_tree = subprocess.check_output(
         ["git", "-C", str(mirror), "mktree"],
-        input=f"040000 tree {index_tree}\tgit-index\n",
+        input="\n".join(rebuilt_root) + "\n",
         text=True,
     ).strip()
     env = {
