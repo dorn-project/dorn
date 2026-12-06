@@ -1,0 +1,60 @@
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+
+def markdown(path):
+    text = path.read_text(encoding="utf-8")
+    return re.sub(r"^ *(`{3,}|~{3,})[^\n]*\n.*?^ *\1[^\n]*$", "", text, flags=re.M | re.S)
+
+
+def anchors(text):
+    result = set(re.findall(r'<a\s+(?:id|name)="([^"]+)"', text))
+    counts = {}
+    for heading in re.findall(r"^#{1,6} +(.*?) *#* *$", text, re.M):
+        slug = re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+        count = counts.get(slug, 0)
+        counts[slug] = count + 1
+        result.add(f"{slug}-{count}" if count else slug)
+    return result
+
+
+def main():
+    files = subprocess.check_output(["git", "ls-files", "-z", "--", "*.md"])
+    errors = []
+    checked = 0
+    for filename in files.decode().split("\0")[:-1]:
+        path = Path(filename)
+        for link in re.findall(r"\]\(([^)\s]+)\)", markdown(path)):
+            url = urlsplit(link)
+            if url.scheme or url.netloc:
+                continue
+            target = path.parent / unquote(url.path) if url.path else path
+            if not target.exists():
+                errors.append(f"{path}: missing target {link}")
+            elif url.fragment and target.suffix == ".md" and unquote(url.fragment) not in anchors(markdown(target)):
+                errors.append(f"{path}: missing anchor {link}")
+            checked += 1
+    if Path("bench/charts/generate.py").exists():
+        expected = {
+            "README.md": ("Overview", "Performance", "Features", "Installation", "Quick Start",
+                          "Platform Support", "Documentation", "Contributing", "License"),
+            "docs/benchmarks.md": ("Overview", "Dependency Resolution", "Memory Consumption",
+                                   "Cold Build", "Binary Cache Reuse", "Installation", "Storage Efficiency",
+                                   "Solution Quality", "Registry Performance", "Methodology and Limitations",
+                                   "Reproduction Instructions"),
+            "docs/solver.md": ("Optimization Problem", "Competitor Algorithms", "Solution Quality",
+                               "Optimality Proof Rate", "Time to Optimal Solution", "Memory Consumption",
+                               "Scalability", "Methodology", "Reproduction Instructions"),
+        }
+        for filename, headings in expected.items():
+            if tuple(re.findall(r"^## +(.+)$", markdown(Path(filename)), re.M)) != headings:
+                errors.append(f"{filename}: unexpected heading order")
+    if errors:
+        raise SystemExit("\n".join(errors))
+    print(f"Checked {checked} local Markdown links and anchors.")
+
+
+if __name__ == "__main__":
+    main()
