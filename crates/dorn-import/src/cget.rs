@@ -374,13 +374,22 @@ fn extract_version_from_url(url: &str) -> Option<String> {
     if parse_semver(stem).is_some() {
         return Some(stem.to_owned());
     }
-    // Common `name-1.2.3` pattern
-    let (_, tail) = stem.rsplit_once('-')?;
-    Some(tail.to_owned())
+    stem.match_indices('-')
+        .map(|(i, _)| &stem[i + 1..])
+        .find(|suffix| parse_semver(suffix).is_some())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preserves_numeric_prerelease_in_archive_version() {
+        assert_eq!(
+            super::extract_version_from_url("https://example.org/demo-1.2.3-4.tar.gz").as_deref(),
+            Some("1.2.3-4")
+        );
+    }
+
     #[test]
     fn extracts_versions_from_supported_direct_archive_formats() {
         for suffix in [".tar.xz", ".tar.bz2", ".tar.zst"] {
