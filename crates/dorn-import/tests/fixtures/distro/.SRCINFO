@@ -1,0 +1,16 @@
+pkgbase = tiny
+	pkgver = 1.2.3
+	pkgrel = 1
+	url = https://example.org
+	license = MIT
+	makedepends = cmake
+	source = https://example.org/releases/tiny-1.2.3.tar.gz
+	source = https://example.org/releases/tiny-1.2.3.tar.gz.asc
+	sha256sums = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+	sha256sums = SKIP
+
+pkgname = tiny
+	depends = zlib>=1.2
+
+pkgname = tiny-debug
+	depends = debug-tool
