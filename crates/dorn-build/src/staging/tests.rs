@@ -38,6 +38,21 @@ fn zip(paths: &[&str]) -> Vec<u8> {
 }
 
 #[test]
+fn bounds_expanded_tar_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = tar(&[("main.c", EntryType::Regular, b"source")]);
+    let mut extraction = Extraction {
+        tree: dir.path().into(),
+        paths: BTreeMap::new(),
+        links: Vec::new(),
+    };
+    assert!(matches!(
+        extraction.tar_with_limit(MultiGzDecoder::new(bytes.as_slice()), 1536),
+        Err(Error::ExpandedSize(1536))
+    ));
+}
+
+#[test]
 fn stages_xz_with_the_same_tar_checks() {
     let dir = tempfile::tempdir().unwrap();
     let cas = LocalCas::open(dir.path().join("cas")).unwrap();

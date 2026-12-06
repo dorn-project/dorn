@@ -19,6 +19,8 @@ use liblzma::{
 };
 use zip::ZipArchive;
 
+const MAX_EXPANDED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("source staging I/O error: {0}")]
@@ -29,6 +31,8 @@ pub enum Error {
     Cas(#[from] dorn_cas::Error),
     #[error("expected a gzip, xz, bzip2 or zstd-compressed tar or ZIP archive")]
     UnsupportedArchive,
+    #[error("source archive exceeds the {0}-byte expanded size limit")]
+    ExpandedSize(u64),
     #[error("staging destination already exists: {0:?}")]
     DestinationExists(PathBuf),
     #[error("invalid, duplicate, or unsupported archive entry: {0:?}")]
@@ -253,7 +257,12 @@ struct Link {
 
 impl Extraction {
     fn tar(&mut self, source: impl Read) -> Result<(), Error> {
-        let mut archive = tar::Archive::new(source);
+        self.tar_with_limit(source, MAX_EXPANDED_BYTES)
+    }
+
+    fn tar_with_limit(&mut self, source: impl Read, limit: u64) -> Result<(), Error> {
+        let mut archive = tar::Archive::new(source.take(limit + 1));
+        let mut remaining = limit;
         for entry in archive.entries()? {
             let mut entry = entry?;
             let kind = entry.header().entry_type();
@@ -268,7 +277,8 @@ impl Extraction {
                 let modified = UNIX_EPOCH
                     .checked_add(Duration::from_secs(header.mtime()?))
                     .ok_or_else(|| Error::Entry(path.clone()))?;
-                self.file(&path, &mut entry, mode)?.set_modified(modified)?;
+                self.file(&path, &mut entry, mode, &mut remaining, limit)?
+                    .set_modified(modified)?;
             } else if kind.is_symlink() || kind.is_hard_link() {
                 let bytes = entry
                     .link_name_bytes()
@@ -278,12 +288,17 @@ impl Extraction {
                 return Err(Error::Entry(path));
             }
         }
-        io::copy(&mut archive.into_inner(), &mut io::sink())?;
+        let mut source = archive.into_inner();
+        io::copy(&mut source, &mut io::sink())?;
+        if source.limit() == 0 {
+            return Err(Error::ExpandedSize(limit));
+        }
         Ok(())
     }
 
     fn zip(&mut self, source: impl Read + Seek) -> Result<(), Error> {
         let mut archive = ZipArchive::new(source)?;
+        let mut remaining = MAX_EXPANDED_BYTES;
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index)?;
             let mode = entry.unix_mode().unwrap_or(0);
@@ -292,7 +307,7 @@ impl Extraction {
             match (mode & 0o170000, entry.is_dir()) {
                 (0 | 0o040000, true) => {}
                 (0 | 0o100000, false) => {
-                    self.file(&path, &mut entry, mode)?;
+                    self.file(&path, &mut entry, mode, &mut remaining, MAX_EXPANDED_BYTES)?;
                 }
                 (0o120000, false) => {
                     let mut target = Vec::new();
@@ -335,10 +350,20 @@ impl Extraction {
         Ok(())
     }
 
-    fn file<R: Read>(&self, path: &str, entry: &mut R, mode: u32) -> Result<File, Error> {
+    fn file(
+        &self,
+        path: &str,
+        entry: &mut impl Read,
+        mode: u32,
+        remaining: &mut u64,
+        limit: u64,
+    ) -> Result<File, Error> {
         let destination = self.tree.join(path);
         let mut file = File::create_new(&destination)?;
-        io::copy(entry, &mut file)?;
+        let written = io::copy(&mut entry.take(*remaining + 1), &mut file)?;
+        *remaining = remaining
+            .checked_sub(written)
+            .ok_or(Error::ExpandedSize(limit))?;
         set_executable(&file, mode)?;
         Ok(file)
     }
