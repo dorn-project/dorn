@@ -332,7 +332,7 @@ fn cli_reference_matches_clap() {
     for (cmd, (name, example, related)) in commands.iter().zip(EXAMPLES) {
         generated.push((format!("{name}.md"), render_page(cmd, example, related)));
     }
-    let mut meta = String::from("{\n  \"pages\": [\n    \"index\"");
+    let mut meta = String::from("{\n  \"title\": \"Commands\",\n  \"pages\": [\n    \"index\"");
     for cmd in &commands {
         write!(meta, ",\n    \"{}\"", cmd.get_name()).unwrap();
     }

@@ -1,0 +1,8 @@
+{
+  "title": "Concepts",
+  "pages": [
+    "resolution-and-lockfiles",
+    "builds-and-caching",
+    "registries-and-trust"
+  ]
+}

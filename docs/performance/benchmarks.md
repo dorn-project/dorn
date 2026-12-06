@@ -1,23 +1,20 @@
 ---
-title: Package Manager Performance
+title: Package-manager benchmarks
 description: Measured dependency resolution, builds, cache reuse, installation, and storage.
-
 ---
 
-# Package Manager Performance
+# Package-manager benchmarks
 
-## Overview
+These measurements compare the Dorn, Conan, vcpkg, and Spack command-line
+tools on Linux x86-64. See the [individual measurements in JSON](../../bench/results/compare/2026-12-05-linux-x86_64.json)
+or the [summary report](../../bench/results/compare/2026-12-05-linux-x86_64.md)
+for ranges, fixture sources, and tool versions. The separate
+[solver benchmarks](solver.md) compare optimization engines on the same
+objective, not end-to-end package-manager commands.
 
-These Linux x86-64 measurements use the production Dorn, Conan, vcpkg, and
-Spack CLIs. Read the [full raw samples](../bench/results/compare/2026-12-05-linux-x86_64.json)
-or the [generated report](../bench/results/compare/2026-12-05-linux-x86_64.md)
-for ranges, fixture provenance, and tool versions. The separate
-[solver report](solver.md) compares optimization engines on a normalized
-objective, not package-manager commands.
+## Dependency resolution
 
-## Dependency Resolution
-
-![Median resolution time across lower-only graph sizes](../bench/charts/resolution.svg)
+![Median resolution time across lower-only graph sizes](../../bench/charts/resolution.svg)
 
 Median wall time in seconds, five trials per fixture. A conflict is a rejected
 satisfiable graph, not a successful timing. “Unsupported” means the constraint
@@ -36,9 +33,9 @@ could not be expressed.
 
 Dorn had the lowest median wall time among successful tools in these fixtures.
 
-## Memory Consumption
+## Memory consumption
 
-![Peak RSS on the 64-package lower-only and bounded fixtures](../bench/charts/resolution-memory.svg)
+![Peak RSS on the 64-package lower-only and bounded fixtures](../../bench/charts/resolution-memory.svg)
 
 Median process peak RSS in MiB; cold-build columns show different workloads.
 
@@ -52,9 +49,9 @@ Median process peak RSS in MiB; cold-build columns show different workloads.
 Dorn used the least peak process memory on the charted resolution fixtures;
 three tools were near 206 MiB during the three-library cold build.
 
-## Cold Build
+## Cold build
 
-![Cold build wall time for zlib, fmt, and LZ4](../bench/charts/cold-build.svg)
+![Cold build wall time for zlib, fmt, and LZ4](../../bench/charts/cold-build.svg)
 
 Wall seconds, excluding the separate consumer compile. The larger fixture
 requests 20 libraries; it is a single run per tool and resolves different
@@ -70,9 +67,9 @@ numbers of build units.
 Dorn finished first in these workflows, but the numbers are not timings of
 identical compiler invocations.
 
-## Binary Cache Reuse
+## Binary cache reuse
 
-![Wall time to reuse cached binaries for zlib, fmt, and LZ4](../bench/charts/binary-reuse.svg)
+![Wall time to reuse cached binaries for zlib, fmt, and LZ4](../../bench/charts/binary-reuse.svg)
 
 | Tool | 3 libraries (median seconds) | 20 requested (one run, seconds) |
 | --- | ---: | ---: |
@@ -86,7 +83,7 @@ reuse local artifacts; vcpkg and Spack restore into fresh stores.
 
 ## Installation
 
-![Separate installation or deployment time for zlib, fmt, and LZ4](../bench/charts/installation.svg)
+![Separate installation or deployment time for zlib, fmt, and LZ4](../../bench/charts/installation.svg)
 
 | Tool | 3 libraries (median seconds) | 20 requested (one run, seconds) |
 | --- | ---: | ---: |
@@ -98,9 +95,9 @@ reuse local artifacts; vcpkg and Spack restore into fresh stores.
 vcpkg populates its prefix during binary restore; it has no standalone
 installation timing in this comparison.
 
-## Storage Efficiency
+## Storage efficiency
 
-![Stacked logical cache and installation bytes for zlib, fmt, and LZ4](../bench/charts/storage.svg)
+![Stacked logical cache and installation bytes for zlib, fmt, and LZ4](../../bench/charts/storage.svg)
 
 Each cell is cache/work/store plus installed-prefix size in MiB.
 
@@ -114,9 +111,9 @@ Each cell is cache/work/store plus installed-prefix size in MiB.
 Dorn had the smallest combined logical size on the three-library fixture;
 vcpkg had the smallest combined size on the single larger run.
 
-## Solution Quality
+## Solution quality
 
-![Dependency resolution success rate by constraint class](../bench/charts/resolution-success.svg)
+![Dependency resolution success rate by constraint class](../../bench/charts/resolution-success.svg)
 
 Distance is the sum of ordinal steps from the newest candidate across locked
 packages; lower means newer, not a better build plan. Implicit packages are
@@ -132,13 +129,13 @@ excluded. The final two columns count distinct fixtures with valid solutions.
 Dorn and Spack chose equally fresh solutions on these fixtures. vcpkg
 selected older releases on the three generated lower-only graphs. These
 results do not measure the joint optimization objective; see
-[solver performance](solver.md) for controlled comparisons.
+[solver benchmarks](solver.md) for controlled comparisons.
 
-## Registry Performance
+## Registry performance
 
-![Cold synchronization via local Git transport](../bench/charts/registry-cold.svg)
-![Incremental synchronization from the older registry revision](../bench/charts/registry-incremental.svg)
-![Offline resolution using locally cached registry metadata](../bench/charts/registry-offline.svg)
+![Cold synchronization via local Git transport](../../bench/charts/registry-cold.svg)
+![Incremental synchronization from the older registry revision](../../bench/charts/registry-incremental.svg)
+![Offline resolution using locally cached registry metadata](../../bench/charts/registry-offline.svg)
 
 Dorn only, five trials on December 6, 2026, against local bare mirrors of
 [`dorn-project/registry`](https://github.com/dorn-project/registry). The
@@ -156,10 +153,10 @@ WAN or comparator measurement. Counts include transitive dependencies.
 The cached 20-root resolution took 0.034 s offline, versus 0.134 s when
 starting with an empty cache on the same fixture.
 
-## Methodology and Limitations
+## Methodology and limitations
 
 - The harness pins Conan 2.17.1, vcpkg 2025.04.09 (tool `b8b513b`), and
-  Spack 0.23.1; see the [pins](../bench/compare/versions.toml) and the raw
+  Spack 0.23.1; see the [pins](../../bench/compare/versions.toml) and the raw
   report for the actual tool versions. Dorn 0.1.0 runs its production adaptive
   resolver; the [solver benchmarks](solver.md) measure optimization engines
   on a normalized objective separately.
@@ -175,10 +172,10 @@ starting with an empty cache on the same fixture.
 - Peak RSS is GNU `time -v` maximum process RSS, not combined parallel
   resident memory. Storage is logical bytes with hard links deduplicated
   within each reported directory, not allocated disk bytes.
-- Results are Linux x86-64 only. See the [comparison methodology](../bench/compare/README.md)
-  for timing definitions and [compatibility](compatibility.md) for platform checks.
+- Results are Linux x86-64 only. See the [comparison methodology](../../bench/compare/README.md)
+  for timing definitions and [compatibility](../getting-started/platforms.md) for platform checks.
 
-## Reproduction Instructions
+## Reproduction instructions
 
-See the [pinned comparator setup](../bench/compare/README.md) and
-[reproduction instructions](../bench/README.md#reproduce).
+See the [comparison harness setup](../../bench/compare/README.md) for pinned
+tools and workloads, and the [commands to reproduce the results](../../bench/README.md#reproduce).

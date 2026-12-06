@@ -1,21 +1,12 @@
 {
+  "title": "Dorn",
   "pages": [
     "index",
-    "installation",
     "getting-started",
+    "guides",
     "concepts",
-    "---Reference---",
-    "reference/cli",
-    "configuration",
-    "manifest-and-lock",
-    "registries",
-    "---Evidence---",
-    "benchmarks",
-    "solver",
-    "compatibility",
-    "---Help---",
-    "security",
-    "migration",
+    "reference",
+    "performance",
     "troubleshooting"
   ]
 }

@@ -1,12 +1,15 @@
 ---
-title: Solver Performance
+title: Solver benchmarks
 description: The resolution objective, solution quality, and proofs of optimality.
-
 ---
 
-# Solver Performance
+# Solver benchmarks
 
-## Optimization Problem
+These experiments compare dependency solvers on the same optimization
+objective. See the [package-manager benchmarks](benchmarks.md) for the
+separate end-to-end comparison of package-manager commands.
+
+## Optimization problem
 
 A feasible solution picks eligible package releases and compatible build or
 reuse options for the entire dependency graph. In this normalized benchmark
@@ -14,36 +17,35 @@ the solver then minimizes three quantities in lexicographic order: modeled
 compile-miss cost, ABI relaxations, and version distance. Improving a
 lower-priority quantity cannot compensate for worsening a higher-priority one.
 
-Dorn has one adaptive engine. It chooses how to search internally, preserves
-valid locked selections, and can return a valid incumbent without claiming
-optimality when its internal budget is exhausted. The production CLI exposes
-neither a solver selector nor a budget control.
+Dorn's adaptive resolver can return the best valid solution it found
+without claiming optimality if its search budget runs out.
 
-## Competitor Algorithms
+## Competitor algorithms
 
 The first three rows describe native package managers from the
-[production CLI benchmark](benchmarks.md), not competitors running the
+[package-manager benchmarks](benchmarks.md), not competitors running the
 normalized joint objective. The last four describe the baselines below.
 
-| Tool or Solver | Actual Algorithm | Optimization Objective | Optimality Guarantee | Source |
+| Tool or solver | Algorithm | Optimization objective | Optimality guarantee | Source |
 | --- | --- | --- | --- | --- |
 | Conan 2.17.1 | Dependency-graph expansion with range matching; enumerates matching references newest-first within the search results and checks conflicts against selections already made. | Local version-range preference; no global joint objective in this path. | No global optimum claim; the tested version reports conflicts on some satisfiable bounded graphs. | [Graph builder](https://github.com/conan-io/conan/blob/2.17.1/conan/internal/graph/graph_builder.py), [range resolver](https://github.com/conan-io/conan/blob/2.17.1/conan/internal/graph/range_resolver.py) |
 | vcpkg 2025.04.09 (tool `b8b513b`) | Versioned graph expansion with baseline and transitive minimum constraints; explicit overrides take precedence. | Select the lowest version satisfying supported constraints, absent an override. | Documented lowest-version policy for its versioning model, not a proof for a general bounded or joint objective. | [Versioning rules](https://learn.microsoft.com/en-us/vcpkg/users/versioning), [versioned graph implementation](https://github.com/microsoft/vcpkg-tool/blob/b8b513ba8778c918cff49c3e837aae5999d5d2aa/src/vcpkg/dependencies.cpp) |
 | Spack 0.23.1 (Clingo 5.7.1 in benchmark environment) | Grounds package/configuration facts and concretization rules as answer set programming (ASP), then solves with Clingo. | Prioritized concretization penalties, including criteria for reuse and builds; not the normalized Dorn objective. | Optimum for the encoded ASP priorities when optimization completes; not a proof for another cost model. | [Spack concretizer](https://github.com/spack/spack/blob/v0.23.1/lib/spack/spack/solver/asp.py), [solver rules](https://github.com/spack/spack/blob/v0.23.1/lib/spack/spack/solver/concretize.lp) |
 | PubGrub 0.3.0 | Conflict-driven incompatibility learning, propagation, and non-chronological backtracking. | Version feasibility with provider ordering; the harness scores newest and cache-preferred candidates afterward. | Feasibility or incompatibility, not a proof of the minimum joint cost. | [Algorithm](https://github.com/dart-lang/pub/blob/master/doc/solver.md), [tested Rust crate](https://docs.rs/pubgrub/0.3.0/pubgrub/) |
 | Resolvo 0.12.2 | Dependency SAT using conflict-driven clause learning, with data structures influenced by libsolv. | In this harness, newest-first feasibility, then score the selected versions with their build choices. | Feasibility, not a proof of the minimum joint cost in this harness. | [Tested crate documentation](https://docs.rs/resolvo/0.12.2/resolvo/) |
-| Clingo 5.7.1 | Grounds answer set programs and searches stable models; the harness selects its unsatisfiable-core optimization strategy (`usc,one`). | Minimize the full lexicographic joint objective. | Optimal conditional on completed optimization; a timed-out incumbent is not a proof. | [Clingo source and README](https://github.com/potassco/clingo/tree/v5.7.1), [ASP guide](https://potassco.org/guide/), [encoding](../bench/solver/exact_adapters.py) |
-| RC2 (PySAT 1.8.dev24, Glucose3) | Core-guided weighted partial MaxSAT with relaxable cardinality constraints. | Minimize the exact weighted encoding of the three lexicographic costs. | Optimal if the MaxSAT search completes with an optimum; a timeout does not establish one. | [RC2 docs and papers](https://pysathq.github.io/docs/html/api/examples/rc2.html), [encoding](../bench/solver/exact_adapters.py) |
+| Clingo 5.7.1 | Grounds answer set programs and searches stable models; the harness selects its unsatisfiable-core optimization strategy (`usc,one`). | Minimize the full lexicographic joint objective. | Optimal conditional on completed optimization; a timed-out incumbent is not a proof. | [Clingo source and README](https://github.com/potassco/clingo/tree/v5.7.1), [ASP guide](https://potassco.org/guide/), [encoding](../../bench/solver/exact_adapters.py) |
+| RC2 (PySAT 1.8.dev24, Glucose3) | Core-guided weighted partial MaxSAT with relaxable cardinality constraints. | Minimize the exact weighted encoding of the three lexicographic costs. | Optimal if the MaxSAT search completes with an optimum; a timeout does not establish one. | [RC2 docs and papers](https://pysathq.github.io/docs/html/api/examples/rc2.html), [encoding](../../bench/solver/exact_adapters.py) |
 
-## Solution Quality
+## Solution quality
 
-![Share of trials matching each graph's independently established optimal objective](../bench/charts/optimal-rate.svg)
+![Share of trials matching each graph's independently established optimal objective](../../bench/charts/optimal-rate.svg)
 
-![First-priority compile-miss cost above optimum for each 4,000-package graph](../bench/charts/optimality-gap.svg)
+![Amount by which first-priority compile-miss cost exceeds the optimum for each 4,000-package graph](../../bench/charts/optimality-gap.svg)
 
-An optimal trial matches the full three-part reference vector, whether or not
-the solver proved it. The gap chart shows only the first objective; a zero
-gap there need not imply a match in the other two.
+A trial counts as optimal if it matches the full three-part reference vector.
+The solver doesn't have to prove optimality for the trial to count. The gap
+chart shows only the first objective. A zero gap there need not imply a match
+in the other two.
 
 | Solver | Full optimum matched | 4,000-package compile-miss gaps: chain / diamonds / hubs / modular / conflicts |
 | --- | ---: | --- |
@@ -56,9 +58,9 @@ gap there need not imply a match in the other two.
 Dorn matched the reference in all 51 five-second trials; Resolvo found nine
 full optima without proving them.
 
-## Optimality Proof Rate
+## Optimality proof rate
 
-![Share of trials with a completed proof of optimality](../bench/charts/proof-rate.svg)
+![Share of trials with a completed proof of optimality](../../bench/charts/proof-rate.svg)
 
 | Solver | Proved | Feasible without proof | Timed out |
 | --- | ---: | ---: | ---: |
@@ -71,9 +73,9 @@ full optima without proving them.
 Only Dorn proved the optimum in every five-second trial. The version-selection
 baselines are not joint proof engines.
 
-## Time to Optimal Solution
+## Time to optimal solution
 
-![Median end-to-end wall time for trials with a completed proof](../bench/charts/time-to-proof.svg)
+![Median end-to-end wall time for trials with a completed proof](../../bench/charts/time-to-proof.svg)
 
 | Solver | Median wall s, proved trials only | Trials included |
 | --- | ---: | ---: |
@@ -87,9 +89,9 @@ Wall time through process exit is an upper bound on time to the proof, not a
 proof timestamp. The medians cover different successful subsets and are not
 a matched speed ratio.
 
-## Memory Consumption
+## Memory consumption
 
-![Median process peak RSS across five-second trials, including timeouts](../bench/charts/solver-memory.svg)
+![Median process peak RSS across five-second trials, including timeouts](../../bench/charts/solver-memory.svg)
 
 | Solver | Median peak RSS (MiB) |
 | --- | ---: |
@@ -104,7 +106,7 @@ the other two proof engines in this matrix.
 
 ## Scalability
 
-![Dorn median wall time across synthetic graphs of 250, 1,000 and 4,000 packages](../bench/charts/scalability.svg)
+![Dorn median wall time across synthetic graphs of 250, 1,000 and 4,000 packages](../../bench/charts/scalability.svg)
 
 | Packages | Dorn median wall s | Proven trials |
 | ---: | ---: | ---: |
@@ -118,8 +120,8 @@ scalability chart.
 
 ## Methodology
 
-The [solver results](../bench/results/solver/2026-12-05-linux-x86_64-solver-final.md)
-and [raw trials](../bench/results/solver/2026-12-05-linux-x86_64-solver-final.json)
+The [solver summary report](../../bench/results/solver/2026-12-05-linux-x86_64-solver-final.md)
+and [individual trial results in JSON](../../bench/results/solver/2026-12-05-linux-x86_64-solver-final.json)
 record three trials per fixture at 1, 5, and 30 seconds on Linux x86-64. The
 figures here show the five-second slice: 15 synthetic graphs and two
 1,000-package extracts from vcpkg and Spack. Compile costs and cache states are
@@ -128,11 +130,11 @@ modular 4,000-package instance needed a separate longer-budget proof.
 
 The harness measures startup, fixture loading, setup, solve, and teardown.
 The watchdog requests termination at its deadline; actual wall time can
-exceed it. The production strategy is measured through the harness; it has
-the same fixed five-second optimization budget in the CLI.
+exceed it. The harness measures Dorn's production strategy, which has a fixed
+five-second optimization budget in the command-line tool.
 
-## Reproduction Instructions
+## Reproduction instructions
 
-See the [pinned solver setup](../bench/README.md#reproduce) and
-[solver reproduction recipes](../bench/solver/README.md), which include
+See the [pinned solver setup and run commands](../../bench/README.md#reproduce) and
+[solver harness instructions](../../bench/solver/README.md), which include
 a longer-budget independent proof check.

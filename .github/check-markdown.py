@@ -9,12 +9,22 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 CODE = re.compile(r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)", re.S)
 LABEL = r"\[(?:\\.|[^\[\]\\])*\]"
 TITLE = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\))"""
+FRONTMATTER_KEY = re.compile(r"^[A-Za-z_][\w-]*:(?:[ \t]+.*)?$")
+FRONTMATTER_CONTINUATION = re.compile(r"^[ \t]+[^ \t#]")
 
 
 def markdown(path):
+    source = path.read_text(encoding="utf-8").splitlines()
+    if source and source[0] == "---" and "---" in source[1:]:
+        end = source.index("---", 1)
+        if end > 1 and FRONTMATTER_KEY.fullmatch(source[1]) and all(
+            FRONTMATTER_KEY.fullmatch(line) or FRONTMATTER_CONTINUATION.match(line)
+            for line in source[2:end]
+        ):
+            source = source[end + 1:]
     lines = []
     fence = ""
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in source:
         marker = FENCE.match(line)
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip():
@@ -166,15 +176,18 @@ def main():
             checked += 1
     if Path("bench/charts/generate.py").exists():
         expected = {
-            "README.md": ("Overview", "Performance", "Features", "Installation", "Quick Start",
-                          "Platform Support", "Documentation", "Contributing", "License"),
-            "docs/benchmarks.md": ("Overview", "Dependency Resolution", "Memory Consumption",
-                                   "Cold Build", "Binary Cache Reuse", "Installation", "Storage Efficiency",
-                                   "Solution Quality", "Registry Performance", "Methodology and Limitations",
-                                   "Reproduction Instructions"),
-            "docs/solver.md": ("Optimization Problem", "Competitor Algorithms", "Solution Quality",
-                               "Optimality Proof Rate", "Time to Optimal Solution", "Memory Consumption",
-                               "Scalability", "Methodology", "Reproduction Instructions"),
+            "README.md": ("Overview", "Performance", "Features", "Installation", "Quick start",
+                          "Platform support", "Documentation", "Contributing", "License"),
+            "docs/performance/benchmarks.md": (
+                "Dependency resolution", "Memory consumption", "Cold build",
+                "Binary cache reuse", "Installation", "Storage efficiency", "Solution quality",
+                "Registry performance", "Methodology and limitations", "Reproduction instructions",
+            ),
+            "docs/performance/solver.md": (
+                "Optimization problem", "Competitor algorithms", "Solution quality",
+                "Optimality proof rate", "Time to optimal solution", "Memory consumption",
+                "Scalability", "Methodology", "Reproduction instructions",
+            ),
         }
         for filename, titles in expected.items():
             if tuple(title for level, title in headings(markdown(Path(filename))) if level == 2) != titles:
