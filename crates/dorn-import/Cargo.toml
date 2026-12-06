@@ -4,7 +4,7 @@ description = "Automated multi-ecosystem importer, validator, and deduplicator f
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = false
 license = "MIT OR Apache-2.0"
 repository.workspace = true
 

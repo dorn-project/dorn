@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.1.0]
+
+First public release.
+
 ### Added
 
 - **CLI ergonomics & diagnostics**:
@@ -27,8 +31,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
     bans, and sources.
 - **Git registry (`git-index/v1`) & `dorn-project/registry`**:
   - SHA-256 Git registry client (`protocol = "git"`) with shallow
-    blobless caching, commit and manifest digest pinning, metadata-only locking, offline replay, and BLAKE3 + SHA-256 +
-    SHA-512 verification.
+    blobless caching, batched metadata reads, commit and manifest digest pinning,
+    metadata-only locking, offline replay, and BLAKE3, SHA-256, and SHA-512 verification.
   - Opt-in default `dorn-project/registry` configuration via
     `[registries.default]` with `protocol = "git"`.
   - Lockfile `[[registry]]` snapshot records, per-package `sha512` and
@@ -42,12 +46,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   - Runnable offline C library + consumer example in `examples/c-recipe/` and
     Git registry example in `examples/git-registry/`.
 - **Release packaging & installers**:
-  - `.github/workflows/release.yml` for Linux (`x86_64`, `aarch64`), macOS
-    (`arm64`, `x86_64`), and Windows (`x64`) with `SHA256SUMS.txt` and build
-    provenance attestation.
-  - Local reproducible release builder (`dist/build-release.sh`).
-  - SHA-256-verified installers (`install.sh`, `install.ps1`) and Homebrew,
-    Scoop, and Winget manifest templates under `dist/packaging/`.
+  - Prebuilt Linux, macOS, and Windows binaries for x64 and ARM64, with SHA-256
+    checksums and GitHub build provenance attestations.
+  - Shell and PowerShell installers that verify the downloaded archive and
+    install without Rust.
+  - Homebrew, Scoop, and WinGet manifests generated from the release checksums.
 
 ### Core functionality
 
@@ -65,3 +68,4 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 - Prefix installation with relocation (ELF/Mach-O/DLL), receipts,
   `dorn install --verify`, `dorn uninstall`, CycloneDX 1.5 SBOM export
   (`dorn sbom`), and IDE/CMake preset generation (`dorn build --compile-commands`).
+- Validated relative symlinks preserved in build artifacts and installs.

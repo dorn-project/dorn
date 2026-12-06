@@ -1,89 +1,47 @@
-# Release packaging and installation
+# Release packaging
 
-This directory holds release-build scripts and package-manager manifest
-templates for Dorn.
+The [Release workflow](../.github/workflows/release.yml) builds native x64 and
+ARM64 archives on Linux, macOS, and Windows. A manual run or a packaging pull
+request builds the same matrix, tests each archive with its platform installer,
+and uploads a `release-bundle` artifact without publishing or attesting anything.
+Linux builds target glibc 2.35 or older.
 
-## Local release build (Linux / macOS)
+## Local archives
 
-Build a deterministic release tarball, generate `SHA256SUMS.txt`, and run a
-smoke test on the extracted binary:
+Run `./dist/build-release.sh` on Linux or macOS to build and smoke-test the host
+archive in `target/dist`. The optional `--target`, `--version`, and `--out-dir`
+flags select the target, confirm the workspace version, and override the output
+directory. On Windows, `dist/build-release.ps1` accepts a native Windows target
+triple as `-Target` and uses the same output directory by default.
 
-```sh
-./dist/build-release.sh
-```
+To test without reaching GitHub, point the platform installer at the local
+archive directory and supply the workspace version and a scratch prefix.
 
-Options:
+## Publishing
 
-- `--target <triple>`: target triple (defaults to host `rustc -vV` target)
-- `--version <semver>`: override version label (defaults to `Cargo.toml`)
-- `--out-dir <dir>`: output directory (defaults to `target/dist`)
-- `DORN_SIGN_CMD`: optional signing command invoked on the produced archive
+After the release is authorized, push an annotated tag matching the workspace
+version (for example, `v0.1.0`). The workflow creates a **draft** GitHub Release
+with the archives, both installers, `SHA256SUMS.txt`, provenance attestations,
+and Homebrew, Scoop, and WinGet manifests rendered from the actual archive
+hashes. Verify the draft assets and provenance before making the release public.
+The latest-release installer URLs become usable only after publication.
 
-## Testing the shell installer locally
+The generated Homebrew formula is ready for a tap, the Scoop manifest can be
+installed by URL or distributed via a bucket, and the WinGet manifest is ready
+for submission to the WinGet community repository. Generating these files does
+not list Dorn in any package-manager index.
 
-After running `./dist/build-release.sh`, verify `install.sh` offline against
-the local `target/dist` directory:
+### crates.io publishing order
 
-```sh
-sh install.sh --version <version> --from-dir target/dist --prefix /tmp/dorn-test
-/tmp/dorn-test/bin/dorn --version
-```
+Package the publishable workspace crates together to validate unpublished
+dependencies. For a real publication, publish in dependency order and wait for
+each wave to appear in the crates.io index before starting the next:
 
-## Release checklist (for maintainers)
+1. `dorn-core`
+2. `dorn-abi`, `dorn-cas`, `dorn-lockfile`, `dorn-manifest`, `dorn-recipe`
+3. `dorn-cache`, `dorn-index`, `dorn-toolchain`
+4. `dorn-install`, `dorn-planner`, `dorn-registry`
+5. `dorn-build`, `dorn-migrate`, `dorn-resolver`
+6. `dorn-cli` (installs the `dorn` executable)
 
-### 1. Registry snapshot validation
-
-Run the registry validator against the published checkout. Use `dorn lock`
-against `https://github.com/dorn-project/registry.git` and verify offline
-replay with `dorn lock --offline --locked`.
-
-### 2. Pre-release validation
-
-1. Run native checks:
-   - `cargo fmt --all --check`
-   - `cargo clippy --workspace --all-targets -- -D warnings`
-   - `cargo test --workspace --locked`
-   - `cargo +1.85 check --workspace --locked`
-   - `cargo deny check`
-2. Verify `examples/offline`, `examples/c-recipe`, and `examples/git-registry`.
-
-### 3. Version bump, changelog, and tagging
-
-1. Confirm `[workspace.package].version` and internal `[workspace.dependencies]`
-   versions in `Cargo.toml` match the target release version (`<version>`).
-2. Move `## [Unreleased]` entries in `CHANGELOG.md` under
-   `## [<version>] — YYYY-MM-DD`.
-3. Merge the release-prep PR to `main`, then create and push the release tag:
-   ```sh
-   git tag -a "v<version>" -m "dorn v<version>"
-   git push origin "v<version>"
-   ```
-
-### 4. Release archives, checksums, and installers
-
-1. Build release archives for all five targets (`x86_64-unknown-linux-gnu`,
-   `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`,
-   `x86_64-pc-windows-msvc`) via `.github/workflows/release.yml` or native
-   hosts running `./dist/build-release.sh`.
-2. Generate `SHA256SUMS.txt` and build provenance attestations, and publish the
-   GitHub Release after verifying checksums and `install.sh` / `install.ps1`.
-3. Replace `REPLACE_WITH_SHA256_*` placeholders in:
-   - `dist/packaging/homebrew/dorn.rb`
-   - `dist/packaging/scoop/dorn.json`
-   - `dist/packaging/winget/dorn-project.dorn.yaml`
-
-### 5. crates.io publishing order
-
-1. For a crates.io release, remove `publish = false` from
-   `[workspace.package]` in `Cargo.toml`.
-2. Dry-run packaging (`cargo package --locked -p <crate>`) and publish in
-   workspace dependency order (wait for each wave to appear in the crates.io
-   index before starting the next):
-   - **Wave 1:** `dorn-core`
-   - **Wave 2:** `dorn-abi`, `dorn-cas`, `dorn-lockfile`, `dorn-manifest`, `dorn-recipe`
-   - **Wave 3:** `dorn-index`, `dorn-toolchain`
-   - **Wave 4:** `dorn-import`, `dorn-registry`
-   - **Wave 5:** `dorn-cache`, `dorn-migrate`, `dorn-resolver`
-   - **Wave 6:** `dorn-install`, `dorn-planner`
-   - **Wave 7:** `dorn-build`
-   - **Wave 8:** `dorn-cli`
+`dorn-import` is a maintainer tool and is not required for the published CLI.
