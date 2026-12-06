@@ -641,7 +641,7 @@ fn incremental_import_corroborates_from_an_unchanged_source() {
         "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO example/demo REF v1.0.0 SHA512 {pin})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\n"
     )).unwrap();
     fs::write(apk.join("APKBUILD"), format!(
-        "pkgname=demo\npkgver=2.0.0\nlicense=MIT\nsource=https://github.com/example/demo/archive/v2.0.0.tar.gz\nsha512sums=\"{pin} v2.0.0.tar.gz\"\n"
+        "pkgname=demo-dev\npkgver=2.0.0\nlicense=MIT\nsource=https://github.com/example/demo/archive/v2.0.0.tar.gz\nsha512sums=\"{pin} v2.0.0.tar.gz\"\n"
     )).unwrap();
     let cfg: ImportConfig = toml::from_str(&format!(
         "allowed_licenses = ['MIT']\n[[sources]]\necosystem = 'vcpkg'\npath = {:?}\nupstream_url = 'https://example.org/vcpkg'\nupstream_revision = 'same'\n[[sources]]\necosystem = 'alpine'\npath = {:?}\nupstream_url = 'https://example.org/alpine'\nupstream_revision = 'new'\n",
@@ -649,11 +649,23 @@ fn incremental_import_corroborates_from_an_unchanged_source() {
     )).unwrap();
     let mut baseline = cfg.clone();
     baseline.sources.pop();
+    let out = root.path().join("output");
+    let cache_path = root.path().join("archives.json");
+    let (archive, _, pin) = make_tar_gz("demo");
+    let mut cache = ArchiveCache::default();
+    cache.insert(
+        "https://github.com/example/demo/archive/v2.0.0.tar.gz",
+        None,
+        Some(&pin),
+        verify_archive_bytes(&archive, None, Some(&pin)).unwrap(),
+    );
+    cache.save(&cache_path).unwrap();
     let stats = run_import(
         &cfg,
-        &root.path().join("output"),
+        &out,
         &RunOptions {
             verify_archives: false,
+            cache_path: Some(cache_path),
             baseline: Some(baseline),
             ..RunOptions::default()
         },
@@ -664,6 +676,8 @@ fn incremental_import_corroborates_from_an_unchanged_source() {
         BTreeMap::from([("alpine".to_owned(), 1)])
     );
     assert_eq!(stats.accepted_releases, 1);
+    assert!(out.join("packages/demo/index.json").is_file());
+    assert!(!out.join("packages/demo-dev").exists());
 }
 
 #[test]

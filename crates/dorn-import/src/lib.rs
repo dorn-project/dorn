@@ -510,7 +510,10 @@ pub fn run_import(
         Some(p) => ArchiveCache::load(p)?,
         None => ArchiveCache::default(),
     };
-    let mut canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
+    let canonicalize = |candidates: &[RawCandidate]| {
+        Canonicalizer::build(&config.canonical_names, candidates.iter().chain(&unchanged))
+    };
+    let mut canonicalizer = canonicalize(&raw_candidates)?;
     if let (Some(options), Some(repology_cache)) = (&opts.repology, &mut repology_cache) {
         let names: Vec<_> = raw_candidates
             .iter()
@@ -567,7 +570,7 @@ pub fn run_import(
         stats.repology_requests = repology.requests;
         stats.repology_matched = repology.matched;
         stats.repology_newer_projects = repology.newer_projects;
-        canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
+        canonicalizer = canonicalize(&raw_candidates)?;
     }
     let (mut selected, _skipped_policy) =
         deduplicate(raw_candidates, &canonicalizer, &opts.only_packages, &deny);

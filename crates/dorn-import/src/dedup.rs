@@ -47,9 +47,9 @@ pub struct Canonicalizer {
 impl Canonicalizer {
     /// Build a canonicalizer from explicit config mappings (`"ecosystem:name" -> "canonical"` or `"name" -> "canonical"`)
     /// plus automatic GitHub `owner/repo` slug grouping across all candidates.
-    pub fn build(
+    pub fn build<'a>(
         explicit_map: &BTreeMap<String, String>,
-        candidates: &[RawCandidate],
+        candidates: impl IntoIterator<Item = &'a RawCandidate>,
     ) -> Result<Self, String> {
         let mut explicit = BTreeMap::new();
         for (k, v) in explicit_map {
@@ -59,8 +59,8 @@ impl Canonicalizer {
             explicit.insert(k.clone(), pkg);
         }
 
-        let mut sorted_indices: Vec<usize> = (0..candidates.len()).collect();
-        sorted_indices.sort_by_key(|&i| (candidates[i].ecosystem, &candidates[i].upstream_name));
+        let mut candidates: Vec<_> = candidates.into_iter().collect();
+        candidates.sort_by_key(|c| (c.ecosystem, &c.upstream_name));
 
         let mut slug_to_name: BTreeMap<String, PackageName> = BTreeMap::new();
         let mut upstream_to_name: BTreeMap<(Ecosystem, String), PackageName> = BTreeMap::new();
@@ -83,8 +83,7 @@ impl Canonicalizer {
                 .or_else(|| github_slug(&c.source_url))
         };
         let mut project_to_name = BTreeMap::new();
-        for &i in &sorted_indices {
-            let candidate = &candidates[i];
+        for &candidate in &candidates {
             if let Some(alias) = alias_for(candidate) {
                 if let Some(project) = &candidate.repology_project {
                     project_to_name
@@ -100,8 +99,7 @@ impl Canonicalizer {
             |name: &str| sanitize_segment(name).and_then(|s| s.parse::<PackageName>().ok());
 
         // Populate known slug mappings before assigning names to candidates without a match.
-        for &i in &sorted_indices {
-            let c = &candidates[i];
+        for &c in &candidates {
             let Some(project) = &c.repology_project else {
                 continue;
             };
@@ -116,8 +114,7 @@ impl Canonicalizer {
             }
         }
 
-        for &i in &sorted_indices {
-            let c = &candidates[i];
+        for c in candidates {
             let chosen = alias_for(c)
                 .or_else(|| project_to_name.get(c.repology_project.as_ref()?).cloned())
                 .or_else(|| {
