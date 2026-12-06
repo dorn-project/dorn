@@ -29,10 +29,10 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-24.04
+            os: ubuntu-22.04
             archive: tar.gz
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
             archive: tar.gz
           - target: aarch64-apple-darwin
             os: macos-15
@@ -70,6 +70,32 @@ jobs:
             VERSION="${GITHUB_REF#refs/tags/v}"
           fi
           ./dist/build-release.sh --target "${{ matrix.target }}" ${VERSION:+--version "$VERSION"} --out-dir dist-out
+
+      - name: Verify Linux glibc requirement (<= 2.35)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$(ls dist-out/dorn-*-${{ matrix.target }}.tar.gz)"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          tar -xzf "$archive" -C "$tmp"
+          bin="$(find "$tmp" -maxdepth 2 -type f -name dorn)"
+          objdump -p -T "$bin" | python3 -c '
+          import re, sys
+          raw = sys.stdin.read()
+          versions = sorted(
+              {tuple(int(p) for p in m.split(".")) for m in re.findall(r"GLIBC_([0-9]+(?:\.[0-9]+)+)", raw)}
+          )
+          if not versions:
+              sys.exit("error: no GLIBC version symbols found in objdump output")
+          fmt = lambda v: "GLIBC_" + ".".join(str(p) for p in v)
+          print("Required glibc versions:", ", ".join(fmt(v) for v in versions))
+          too_new = [v for v in versions if v > (2, 35)]
+          if too_new:
+              sys.exit("error: binary requires glibc > 2.35: " + ", ".join(fmt(v) for v in too_new))
+          print("OK: max required glibc is", fmt(versions[-1]), "(<= GLIBC_2.35)")
+          '
 
       - name: Package release archive (Windows)
         if: runner.os == 'Windows'
