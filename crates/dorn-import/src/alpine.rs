@@ -1,10 +1,38 @@
 //! Static reader for Alpine APKBUILD metadata. Never sources the file.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use dorn_index::Backend;
 
-use crate::arch::{Recipe, Source, dependency_names, tool_backend};
+use crate::{
+    arch::{
+        Recipe, Scan, Source, archive_source, dependency_names, reject_other_language, tool_backend,
+    },
+    model::{Ecosystem, QuarantineEntry, RawCandidate},
+};
+
+/// Scan a pinned Alpine aports checkout with `<repository>/<package>/APKBUILD` files
+/// (typically `main`, `community` and `testing`), or a snapshot containing those files.
+pub fn scan_alpine(
+    root: &Path,
+    upstream_url: &str,
+    upstream_revision: &str,
+    candidates: &mut Vec<RawCandidate>,
+    quarantine: &mut Vec<QuarantineEntry>,
+) -> Result<(), String> {
+    Scan::new(
+        root,
+        Ecosystem::Alpine,
+        upstream_url,
+        upstream_revision,
+        candidates,
+        quarantine,
+    )
+    .read_recipes(
+        |path| path.file_name().is_some_and(|name| name == "APKBUILD"),
+        |_, text| parse_alpine(text),
+    )
+}
 
 pub(crate) fn parse_alpine(text: &str) -> Result<Recipe, String> {
     let fields = ShellFields::new(text);
@@ -19,7 +47,7 @@ pub(crate) fn parse_alpine(text: &str) -> Result<Recipe, String> {
         let (alias, url) = source.split_once("::").unwrap_or(("", source));
         let filename = url.split('?').next()?.rsplit('/').next()?;
         let filename = if alias.is_empty() { filename } else { alias };
-        crate::archive::has_supported_archive_ext(url).then_some((filename, url))
+        archive_source(url).then_some((filename, url))
     });
     let (filename, url) = archives.next().ok_or("no supported upstream archive")?;
     if archives.next().is_some() {
@@ -34,12 +62,13 @@ pub(crate) fn parse_alpine(text: &str) -> Result<Recipe, String> {
     };
     let dependencies = fields.words("depends")?;
     let tools = fields.words("makedepends")?;
+    reject_other_language(&name, &dependency_names(tools.iter().map(String::as_str)))?;
     Ok(Recipe {
         name,
         version,
         license: fields.expanded("license").ok(),
         homepage: fields.scalar("url").ok(),
-        source: Source::new(url, None, Some(&hash[0]))?,
+        source: Source::new(url, [None, None, Some(&hash[0])], false)?,
         backend: shell_backend(text, &tools),
         language: None,
         dependencies: dependency_names(dependencies.iter().map(String::as_str)),
