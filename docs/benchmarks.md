@@ -132,20 +132,20 @@ selected older releases on the three generated lower-only graphs.
 ![Incremental synchronization from the older registry revision](../bench/charts/registry-incremental.svg)
 ![Offline resolution using locally cached registry metadata](../bench/charts/registry-offline.svg)
 
-Dorn only, five trials against local bare mirrors of
+Dorn only, five trials on December 6, 2026, against local bare mirrors of
 [`dorn-project/registry`](https://github.com/dorn-project/registry). The
-benchmarked revisions were `85a6d22` and `99757f1`; there is no network WAN
-or comparator measurement. Counts are locked registry packages, including
-transitive dependencies.
+unsigned snapshots were `7f6d2e6` (834 entries) and `c51c21a` (836 entries).
+The mirrors enabled filtering for blobless partial clones. There is no
+WAN or comparator measurement. Counts include transitive dependencies.
 
 | Workload | Median wall s [min, max] | Peak RSS MiB | Locked packages | Cache MiB |
 | --- | ---: | ---: | ---: | ---: |
-| Cold clone, 1 requested | 0.167 [0.165, 0.175] | 10.50 | 3 | 0.34 |
-| Cold clone, 20 requested | 0.672 [0.656, 0.741] | 10.75 | 29 | 0.39 |
-| Incremental sync, 651 → 834 registry entries | 0.312 [0.282, 0.324] | 10.75 | 29 | 0.53 |
-| Offline lock, 20 requested | 0.204 [0.192, 0.237] | 10.75 | 29 | 0.39 |
+| Cold clone, 1 requested | 0.114 [0.112, 0.120] | 10.38 | 4 | 0.34 |
+| Cold clone, 20 requested | 0.134 [0.131, 0.148] | 10.75 | 28 | 0.35 |
+| Incremental sync, 834 → 836 registry entries | 0.078 [0.076, 0.083] | 10.75 | 28 | 0.49 |
+| Offline lock, 20 requested | 0.034 [0.033, 0.040] | 11.00 | 28 | 0.35 |
 
-The cached 20-root resolution took 204 ms offline, versus 672 ms when
+The cached 20-root resolution took 34 ms offline, versus 134 ms when
 starting with an empty cache on the same fixture.
 
 ## Methodology and Limitations

@@ -16,21 +16,21 @@
 </style>
 <text x="16" y="30" class="title" text-anchor="start">Offline Git resolution</text>
 <text x="16" y="54" class="note" text-anchor="start">Local Git transport · Linux x86-64 · five trials</text>
-<text x="16" y="87" class="head" text-anchor="start">offline-lock-20pkg (834-pkg index)</text>
+<text x="16" y="87" class="head" text-anchor="start">offline-lock-20pkg (836-pkg index)</text>
 <line class="axis" x1="140" y1="98" x2="140" y2="125"/>
 <text x="140" y="141" class="tick" text-anchor="middle">0</text>
 <line class="axis" x1="218" y1="98" x2="218" y2="125"/>
-<text x="218" y="141" class="tick" text-anchor="middle">150</text>
+<text x="218" y="141" class="tick" text-anchor="middle">30</text>
 <line class="axis" x1="297" y1="98" x2="297" y2="125"/>
-<text x="297" y="141" class="tick" text-anchor="middle">300</text>
+<text x="297" y="141" class="tick" text-anchor="middle">60</text>
 <line class="axis" x1="375" y1="98" x2="375" y2="125"/>
-<text x="375" y="141" class="tick" text-anchor="middle">450</text>
+<text x="375" y="141" class="tick" text-anchor="middle">90</text>
 <line class="axis" x1="454" y1="98" x2="454" y2="125"/>
-<text x="454" y="141" class="tick" text-anchor="middle">600</text>
+<text x="454" y="141" class="tick" text-anchor="middle">120</text>
 <line class="axis" x1="532" y1="98" x2="532" y2="125"/>
-<text x="532" y="141" class="tick" text-anchor="middle">750</text>
+<text x="532" y="141" class="tick" text-anchor="middle">150</text>
 <text x="16" y="115" class="" text-anchor="start">Dorn</text>
-<rect x="140" y="103" width="106.59" height="14" fill="#078b83" opacity="1"/>
-<text x="628" y="115" class="" text-anchor="end">203.941</text>
+<rect x="140" y="103" width="90.00" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="115" class="" text-anchor="end">34.438</text>
 <text x="336" y="159" class="note" text-anchor="middle">Median milliseconds</text>
 </svg>

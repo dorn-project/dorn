@@ -91,3 +91,7 @@ neighborhoods, refinement, path DP, LP, fallback, and routing.
   cold zlib/fmt/LZ4 build 9.279 → 3.594–4.168 s.
 - [Dynamic wave-worker scheduling](https://github.com/dorn-project/dorn/pull/66):
   20-package cold build 78.399 → 54.740 s.
+- [Batched Git registry reads and per-wave shard prefetch](https://github.com/dorn-project/dorn/pull/72),
+  measured on the same unsigned snapshots in [PR #77](https://github.com/dorn-project/dorn/pull/77):
+  20-root cold clone 0.597 → 0.134 s; incremental sync 0.229 → 0.078 s;
+  offline lock 0.138 → 0.034 s; 1-root cold clone 0.163 → 0.114 s.

@@ -213,7 +213,7 @@ def manager_figures(data):
         ("registry-offline", "Offline Git resolution", registry[3:]),
     ]:
         figures[slug] = bars(title, "Local Git transport · Linux x86-64 · five trials", "Median milliseconds",
-                             (0, 150, 300, 450, 600, 750), [
+                             (0, 30, 60, 90, 120, 150), [
             (r["workload"], [("Dorn", table_value(r, "seconds", .001), COLORS[0])]) for r in rows
         ])
     return figures
