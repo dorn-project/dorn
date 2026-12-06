@@ -26,10 +26,15 @@ and Homebrew, Scoop, and WinGet manifests rendered from the actual archive
 hashes. Verify the draft assets and provenance before making the release public.
 The latest-release installer URLs become usable only after publication.
 
-The generated Homebrew formula is ready for a tap, the Scoop manifest can be
-installed by URL or distributed via a bucket, and the WinGet manifest is ready
-for submission to the WinGet community repository. Generating these files does
-not list Dorn in any package-manager index.
+After publishing, download `dorn.rb` and `SHA256SUMS.txt` from the tagged
+release. Verify the formula against its checksum, replace `Formula/dorn.rb`
+in [dorn-project/homebrew-tap](https://github.com/dorn-project/homebrew-tap),
+and merge the update through a PR after the tap's audit and install checks
+pass. Users can then install with `brew install dorn-project/tap/dorn`.
+
+The Scoop manifest can be installed by URL or distributed via a bucket, and the
+WinGet manifest is ready for submission to the WinGet community repository.
+Generating these files does not list Dorn in any package-manager index.
 
 ### crates.io publishing order
 
