@@ -45,7 +45,7 @@ pub(crate) fn run(
     verbose: bool,
 ) -> Result<(), Error> {
     match lock_with(manifest_path, locked, paths, offline, target, verbose, true) {
-        // A pinned Git registry snapshot may predate new dependencies; retry from the signed head.
+        // A pinned Git registry snapshot may predate new dependencies; retry from the current head.
         Err(Error::Resolver(_))
             if !locked
                 && !offline
@@ -88,10 +88,6 @@ fn lock_with(
         Err(error) => return Err(io_error("read", error)),
     };
     let old_lock = previous.as_deref().map(Lockfile::from_str).transpose()?;
-    let floors = old_lock
-        .as_ref()
-        .map(|lock| lock.registries.clone())
-        .unwrap_or_default();
     let profile = std::env::var_os("DORN_BENCH_PROFILE").is_some();
     let started = Instant::now();
     let pins = match (&old_lock, replay) {
@@ -197,7 +193,6 @@ fn lock_with(
     let mut lock = lock;
     pin_foreign_archives(&mut lock, &registries)?;
     pin_git_releases(&mut lock, &git)?;
-    no_registry_rollback(&floors, &lock)?;
     let updated = lock.to_string()?;
     if previous.as_deref() == Some(&updated) {
         return register_roots(rooted, manifest_path, &lock);
@@ -836,28 +831,6 @@ fn pinned(lock: &Lockfile, registries: &Registries) -> Result<Lockfile, Error> {
     Ok(lock)
 }
 
-/// A relock never moves a Git registry below the old lock's signed sequence, nor to a
-/// different manifest at that sequence.
-fn no_registry_rollback(
-    floors: &[dorn_lockfile::LockedRegistry],
-    new: &Lockfile,
-) -> Result<(), Error> {
-    for registry in &new.registries {
-        if let Some(locked) = floors.iter().find(|locked| {
-            locked.source == registry.source
-                && (locked.sequence > registry.sequence
-                    || locked.sequence == registry.sequence && locked.manifest != registry.manifest)
-        }) {
-            return Err(dorn_registry::Error::Signature(format!(
-                "{} head sequence {} conflicts with locked sequence {}; delete dorn.lock to rebootstrap",
-                registry.source, registry.sequence, locked.sequence
-            ))
-            .into());
-        }
-    }
-    Ok(())
-}
-
 /// Snapshots recorded by a lock, replayed instead of the current head.
 pub(super) fn git_pins(lock: &Lockfile) -> BTreeMap<SourceId, GitSnapshot> {
     lock.registries
@@ -867,7 +840,6 @@ pub(super) fn git_pins(lock: &Lockfile) -> BTreeMap<SourceId, GitSnapshot> {
                 registry.source.clone(),
                 GitSnapshot {
                     revision: registry.revision.clone(),
-                    sequence: registry.sequence,
                     manifest: registry.manifest,
                 },
             )
@@ -910,7 +882,6 @@ fn pin_git_releases(
             source,
             format: dorn_lockfile::REGISTRY_FORMAT,
             revision: snapshot.revision,
-            sequence: snapshot.sequence,
             manifest: snapshot.manifest,
         })
         .collect();
@@ -1055,13 +1026,6 @@ fn registries(
         };
         let explicit_index = manifest.registry_indexes.get(alias);
         let index = explicit_index.map_or(url.as_str(), String::as_str);
-        let mut keys = manifest
-            .registry_keys
-            .get(alias)
-            .cloned()
-            .unwrap_or_default();
-        keys.sort();
-        keys.dedup();
         if let Some(policy) = manifest.registry_git.get(alias) {
             let Some(paths) = paths else {
                 return Err(Error::MissingCache);
@@ -1075,17 +1039,11 @@ fn registries(
                     .to_string_lossy()
                     .into_owned()
             };
-            let definition = (
-                OsString::from(format!(
-                    "{location} {} {}",
-                    policy.reference, policy.minimum_sequence
-                )),
-                keys.clone(),
-            );
+            let definition = (OsString::from(&location), vec![policy.reference.clone()]);
             match definitions.get(source) {
                 Some(previous) if *previous != definition => {
                     return Err(Error::RegistryConfig(format!(
-                        "conflicting Git registry locations, refs or trusted keys for {source}"
+                        "conflicting Git registry locations or refs for {source}"
                     )));
                 }
                 Some(_) => {}
@@ -1096,8 +1054,6 @@ fn registries(
                             identity: url.clone(),
                             location,
                             reference: policy.reference.clone(),
-                            trusted_keys: keys,
-                            minimum_sequence: policy.minimum_sequence,
                         },
                         &paths.root.join("registry"),
                         offline,
@@ -1118,12 +1074,11 @@ fn registries(
                 let Some(paths) = paths else {
                     return Err(Error::MissingCache);
                 };
-                let adapter = SparseHttpRegistry::open_pinned(
+                let adapter = SparseHttpRegistry::open(
                     index,
                     source.clone(),
                     &paths.root.join("registry"),
                     offline,
-                    &keys,
                 )?;
                 (
                     source.clone(),
@@ -1150,7 +1105,7 @@ fn registries(
                     dir.join(index)
                 };
                 let root = root.canonicalize().map_err(dorn_registry::Error::from)?;
-                let local = LocalRegistry::open_pinned(&root, &keys)?;
+                let local = LocalRegistry::open(&root)?;
                 if explicit_index.is_some() && local.source() != source {
                     return Err(Error::RegistryConfig(format!(
                         "index {index:?} identifies as {}, expected {source}",
@@ -1166,11 +1121,11 @@ fn registries(
         if identity != *source {
             aliases.insert(source.clone(), identity.clone());
         }
-        let definition = (location, keys);
+        let definition = (location, Vec::new());
         if let Some(previous) = definitions.get(&identity) {
             if previous != &definition {
                 return Err(Error::RegistryConfig(format!(
-                    "conflicting index locations or trusted keys for {identity}"
+                    "conflicting index locations for {identity}"
                 )));
             }
         } else {
@@ -1183,31 +1138,6 @@ fn registries(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn relock_rejects_registry_rollback() {
-        let snapshot = |sequence| dorn_lockfile::LockedRegistry {
-            source: dorn_core::SourceId::default_registry(),
-            format: dorn_lockfile::REGISTRY_FORMAT,
-            revision: "a".repeat(64),
-            sequence,
-            manifest: dorn_core::Digest::of(b"m"),
-        };
-        let lock = |sequence| Lockfile {
-            version: dorn_lockfile::FORMAT_VERSION,
-            targets: Vec::new(),
-            roots: Vec::new(),
-            registries: vec![snapshot(sequence)],
-            packages: Vec::new(),
-        };
-        let floor = |sequence| [snapshot(sequence)];
-        assert!(super::no_registry_rollback(&floor(9), &lock(9)).is_ok());
-        assert!(super::no_registry_rollback(&floor(8), &lock(9)).is_ok());
-        assert!(super::no_registry_rollback(&floor(9), &lock(8)).is_err());
-        let mut conflicting = lock(9);
-        conflicting.registries[0].manifest = dorn_core::Digest::of(b"other");
-        assert!(super::no_registry_rollback(&floor(9), &conflicting).is_err());
-    }
-
     use super::*;
     use crate::joint_search::auto_choice;
     use dorn_resolver::ModelFeatures;

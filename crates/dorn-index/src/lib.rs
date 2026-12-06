@@ -13,7 +13,7 @@ pub use package::{
     Backend, Build, ConversionStatus, Dependency, Metadata, PackageIndex, Provenance, Release,
     SourcePin, package_index_path, release_dir,
 };
-pub use snapshot::{Checkpoint, GitOid, MANIFEST_PATH, Manifest, SIGNATURES_PATH, Signatures};
+pub use snapshot::{GitOid, MANIFEST_PATH, Manifest};
 
 use dorn_core::Digest;
 use serde::{Serialize, de::DeserializeOwned};
@@ -36,16 +36,8 @@ pub enum Error {
     DigestMismatch,
     #[error("package is not in the registry manifest or has the wrong identity")]
     PackageMismatch,
-    #[error("invalid pinned Ed25519 public key or no keys configured")]
-    TrustRoot,
-    #[error("no valid signature from a pinned registry key")]
-    Signature,
     #[error("registry identity does not match configuration")]
     RegistryIdentity,
-    #[error("registry manifest is not yet valid or has expired")]
-    Freshness,
-    #[error("registry manifest violates the trusted sequence or checkpoint")]
-    Rollback,
     #[error("invalid recipe: {0}")]
     Recipe(#[from] dorn_recipe::Error),
 }

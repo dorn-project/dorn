@@ -24,11 +24,9 @@ pub struct Manifest {
     pub package: Package,
     pub registries: BTreeMap<String, SourceId>,
     pub registry_indexes: BTreeMap<String, String>,
-    pub registry_keys: BTreeMap<String, Vec<String>>,
     /// Project-relative local Dorn registries with reviewed Conan/vcpkg replacements.
     pub registry_overlays: BTreeMap<String, String>,
-    /// Aliases served by signed Git registry v1 snapshots; `registry_indexes` holds
-    /// their fetch location and `registry_keys` their pinned Ed25519 keys.
+    /// Aliases served by Git registries; `registry_indexes` holds their fetch locations.
     pub registry_git: BTreeMap<String, GitRegistry>,
     pub dependencies: BTreeMap<PackageName, Dependency>,
     pub features: BTreeMap<String, Vec<String>>,
@@ -50,16 +48,11 @@ pub struct Cache {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitRegistry {
     pub reference: String,
-    pub minimum_sequence: u64,
 }
 
 /// Registry identity and Git location used when `default` is configured as a Git registry.
 pub const DORN_PROJECT_REGISTRY: &str = "https://github.com/dorn-project/registry";
 pub const DORN_PROJECT_REGISTRY_GIT: &str = "https://github.com/dorn-project/registry.git";
-/// Compiled-in trust roots for [`DORN_PROJECT_REGISTRY`]; project `trusted-keys` replace them.
-/// shortcut: staging key until the first public release, then rotate to the production pin.
-pub const DORN_PROJECT_REGISTRY_KEYS: &[&str] =
-    &["ed25519:OtVgZA/peG392KjnWA4lflSRcnplOwTCcMcQGgXsUpg="];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,13 +84,9 @@ struct RegistryData {
     protocol: String,
     url: Option<String>,
     index: Option<String>,
-    #[serde(default, rename = "trusted-keys")]
-    trusted_keys: Vec<String>,
     overlay: Option<String>,
     #[serde(rename = "ref")]
     reference: Option<String>,
-    #[serde(rename = "minimum-sequence")]
-    minimum_sequence: Option<u64>,
 }
 
 fn dorn_protocol() -> String {
@@ -188,7 +177,6 @@ impl TryFrom<ManifestData> for Manifest {
         }
         let mut registries = BTreeMap::from([("default".into(), SourceId::default_registry())]);
         let mut registry_indexes = BTreeMap::new();
-        let mut registry_keys = BTreeMap::new();
         let mut registry_overlays = BTreeMap::new();
         let mut registry_git = BTreeMap::new();
         for (alias, mut registry) in data.registries {
@@ -212,16 +200,8 @@ impl TryFrom<ManifestData> for Manifest {
                         "Git registry '{alias}' ref must be a full refs/ name"
                     ));
                 }
-                if registry.trusted_keys.is_empty() && url == DORN_PROJECT_REGISTRY {
-                    registry.trusted_keys = DORN_PROJECT_REGISTRY_KEYS
-                        .iter()
-                        .map(|&key| key.into())
-                        .collect();
-                }
-                if registry.trusted_keys.is_empty() || registry.overlay.is_some() {
-                    return Err(format!(
-                        "Git registry '{alias}' requires trusted-keys and forbids overlay"
-                    ));
+                if registry.overlay.is_some() {
+                    return Err(format!("Git registry '{alias}' forbids overlay"));
                 }
                 let index = registry.index.unwrap_or_else(|| {
                     if default && url == DORN_PROJECT_REGISTRY {
@@ -233,16 +213,10 @@ impl TryFrom<ManifestData> for Manifest {
                 registry.url = Some(url);
                 registry.index = Some(index);
                 registry.protocol = "dorn".into();
-                registry_git.insert(
-                    alias.clone(),
-                    GitRegistry {
-                        reference,
-                        minimum_sequence: registry.minimum_sequence.unwrap_or(0),
-                    },
-                );
-            } else if registry.reference.is_some() || registry.minimum_sequence.is_some() {
+                registry_git.insert(alias.clone(), GitRegistry { reference });
+            } else if registry.reference.is_some() {
                 return Err(format!(
-                    "ref and minimum-sequence require the Git protocol for registry '{alias}'"
+                    "ref requires the Git protocol for registry '{alias}'"
                 ));
             } else if alias == "default" {
                 return Err(
@@ -256,11 +230,6 @@ impl TryFrom<ManifestData> for Manifest {
                 return Err(format!(
                     "unsupported protocol for registry '{alias}': {}",
                     registry.protocol
-                ));
-            }
-            if registry.protocol != "dorn" && !registry.trusted_keys.is_empty() {
-                return Err(format!(
-                    "trusted-keys requires the Dorn protocol for registry '{alias}'"
                 ));
             }
             let source = if registry.protocol == "dorn"
@@ -301,7 +270,6 @@ impl TryFrom<ManifestData> for Manifest {
                     .map_err(|error| format!("registry '{alias}' overlay: {error}"))?;
                 registry_overlays.insert(alias.clone(), overlay);
             }
-            registry_keys.insert(alias.clone(), registry.trusted_keys);
             registries.insert(alias, source);
         }
         let dependencies = resolve_dependencies(data.dependencies, &registries)?;
@@ -322,7 +290,6 @@ impl TryFrom<ManifestData> for Manifest {
             package: data.package,
             registries,
             registry_indexes,
-            registry_keys,
             registry_overlays,
             registry_git,
             workspace: data.workspace,
@@ -646,30 +613,16 @@ extra = { version = "2", registry = "ports" }
             "[dependencies]\na = {path = '../vendor/a'}",
             "[dependencies]\na = {}",
             "[target.'cfg(windows)'.dependencies]\na = {version = '1', registry = 'unknown'}",
-            "[registries]\ndefault = {protocol = 'git', url = 'https://r.example/'}",
-            "[registries]\nother = {protocol = 'git', trusted-keys = ['k']}",
-            "[registries]\ndefault = {protocol = 'git', url = 'http://r.example/', trusted-keys = ['k']}",
-            "[registries]\ndefault = {protocol = 'git', ref = 'main', trusted-keys = ['k']}",
-            "[registries]\ndefault = {protocol = 'git', trusted-keys = ['k'], overlay = 'o'}",
+            "[registries]\nother = {protocol = 'git'}",
+            "[registries]\ndefault = {protocol = 'git', url = 'http://r.example/'}",
+            "[registries]\ndefault = {protocol = 'git', ref = 'main'}",
+            "[registries]\ndefault = {protocol = 'git', overlay = 'o'}",
         ] {
             assert!(
                 Manifest::from_str(&format!("{MINIMAL}{invalid}")).is_err(),
                 "{invalid}"
             );
         }
-    }
-
-    #[test]
-    fn git_default_registry_trusts_compiled_in_keys_unless_overridden() {
-        let keys = |extra: &str| {
-            let manifest = Manifest::from_str(&format!(
-                "{MINIMAL}[registries]\ndefault = {{protocol = 'git'{extra}}}\n"
-            ))
-            .unwrap();
-            manifest.registry_keys["default"].clone()
-        };
-        assert_eq!(keys(""), DORN_PROJECT_REGISTRY_KEYS);
-        assert_eq!(keys(", trusted-keys = ['k']"), ["k"]);
     }
 
     #[test]
@@ -688,7 +641,7 @@ extra = { version = "2", registry = "ports" }
     fn git_default_registry_uses_dorn_project_and_records_policy() {
         let manifest = Manifest::from_str(&format!(
             "{MINIMAL}{}",
-            "[registries]\ndefault = {protocol = 'git', trusted-keys = ['k'], minimum-sequence = 3}\n[dependencies]\nzlib = '1'\n"
+            "[registries]\ndefault = {protocol = 'git'}\n[dependencies]\nzlib = '1'\n"
         ))
         .unwrap();
         let source = &manifest.registries["default"];
@@ -700,7 +653,6 @@ extra = { version = "2", registry = "ports" }
             manifest.registry_git["default"],
             GitRegistry {
                 reference: "refs/heads/main".into(),
-                minimum_sequence: 3,
             }
         );
     }

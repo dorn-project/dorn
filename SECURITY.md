@@ -40,7 +40,7 @@ Dorn enforces strict integrity and memory-safety boundaries:
 - All workspace crates forbid `unsafe` Rust (`unsafe_code = "forbid"`).
 - Source archives and remote binary cache objects are verified against expected
   BLAKE3 digests before publication into the content-addressed store (CAS).
-- Registry indexes and remote binary cache manifests support Ed25519 signature
+- Remote binary cache manifests support Ed25519 signature
   verification (`verify_strict`) using manifest-pinned `trusted-keys`.
 - Foreign Conan and vcpkg adapters perform static parsing only and never execute
   foreign Python or CMake scripts.

@@ -489,17 +489,15 @@ slice and clears the relocation flag only for dyld-relative paths and platform
 libraries or loaders in system locations; malformed or unsupported images remain
 flagged. Installation preserves the captured Mach-O bytes and their signatures.
 
-### ADR-19 — Accepted: signed Git registry v1 snapshots
+### ADR-19 — Accepted: Git registry v1 snapshots
 
-Use a plain SHA-256 Git repository with an Ed25519-signed canonical JSON
+Use a plain SHA-256 Git repository with a canonical JSON
 manifest and digest-addressed per-package metadata. `dorn-index` owns the
 wire types, encoding and validation; it depends only on the shared core and
 recipe models within the workspace. Registry adapters own Git transport,
-trusted update checkpoints, resolution mapping and staging. Trust roots
-remain out-of-band pins. Signed sequence and manifest digest protect update
-checkpoints against rollback and same-sequence conflicts; expiry bounds
-freshness. Git commit OIDs locate historical locks, but neither OIDs nor
-Git ancestry are trusted for updates.
+resolution mapping and staging. New resolutions rely on the configured Git
+origin and ref. Locks pin a full commit OID and the manifest digest; the
+manifest in turn pins the package shards.
 
 This is separate from the local/sparse TOML registry v1 and preserves the
 source-scoped identity and solver architecture of ADR-10 and ADR-13.
@@ -689,15 +687,6 @@ directory or an HTTP(S) endpoint; `url` stays the source identity. A local index
 declare the same identity as the alias. Registry aliases with the default identity
 can point default-sourced dependencies at a local mirror without redefining `default`.
 
-**Registry trust:** `config.toml` may advertise `keys = ["ed25519:<base64>"]`, but
-advertised keys are not trust anchors. Set `trusted-keys = ["ed25519:<base64>"]` on
-a Dorn manifest registry alias to pin public keys obtained out of band. Local and
-sparse indexes then require an adjacent `.toml.sig` containing a standard Base64
-Ed25519 signature over the exact index bytes. Any pinned key may verify it, permitting
-rotation by overlapping old and new pins. Offline checks verify cached indexes and
-signatures again. Without pins, verification is not required; archive checksums still
-apply. Signatures provide authenticity, not freshness or rollback protection.
-
 Entries live at `index/<namespace>/<leaf>.toml` (no namespace directory for an unscoped
 name). A `[[version]]` entry supplies `version`, BLAKE3 `checksum`, and a slash-relative
 `archive` path; `yanked` defaults to false. Each `[[version.dependency]]` supplies `name`
@@ -722,13 +711,11 @@ sources, typically via `__declspec(dllexport)` guarded by a recipe library defin
 the build requires an import library and stages it separately from the DLL.
 
 **Git registry v1:** The [registry format specification](https://github.com/dorn-project/registry/blob/main/SPEC.md)
-defines `git-index/v1/manifest{,.sig}.json`, package shards under `git-index/v1/packages/`,
-and authenticated recipe v1 sidecars and patches under `packages/`. Shard
-digests support lazy incremental fetches, and signed upstream SHA-256/SHA-512
+defines `git-index/v1/manifest.json`, package shards under `git-index/v1/packages/`,
+and digest-checked recipe v1 sidecars and patches under `packages/`. Shard
+digests support lazy incremental fetches, and upstream SHA-256/SHA-512
 pins plus BLAKE3 raw-archive addresses make metadata-only locks possible.
-Clients validate updates using the signed sequence and manifest digest,
-so depth-one shallow fetches suffice.
-Clients record registry identity, schema, commit OID, sequence and manifest
+Clients record registry identity, schema, commit OID and manifest
 digest, and retain each selected release's source pins and provenance.
 Build metadata comes from that exact snapshot, not the current ref. Registry
 publish tooling and client integration are separate roadmap items.
@@ -768,7 +755,7 @@ options = { BUILD_SHARED_LIBS = "OFF" }
 Set `[cache] remote = "https://cache.example/"` (or a `file://` directory) and
 `trusted-keys = ["ed25519:<base64 public key>"]` in the project or workspace root.
 On an exact local miss, look up `index/<2>/<62>` and its detached `.sig`. The
-signature uses the registry's Base64 Ed25519 format, but signs
+signature is Base64-encoded Ed25519 over
 `dorn-remote-cache-v1\n`, the relative index path, a newline and exact index bytes,
 binding the digest to the build key. Unsigned or untrusted entries warn and miss.
 Import manifests and file blobs from `objects/<2>/<62>` only after digest verification;
@@ -827,31 +814,27 @@ checksum = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3
 
 #### Git registry v1 in the manifest and lock
 
-A manifest enables a Git registry with `protocol = "git"`. `url` is the signed
+A manifest enables a Git registry with `protocol = "git"`. `url` is the
 registry identity (HTTPS), `index` the Git transport location (defaults to `url`;
-relative paths resolve from the project), `ref` a full ref name (default
-`refs/heads/main`), `trusted-keys` the required Ed25519 roots, and optional
-`minimum-sequence`. `[registries.default]` with `protocol = "git"` and no `url`
+relative paths resolve from the project), and `ref` a full ref name (default
+`refs/heads/main`). `[registries.default]` with `protocol = "git"` and no `url`
 selects `https://github.com/dorn-project/registry`; otherwise the default registry
-is unchanged. That identity alone may omit `trusted-keys`: it then trusts the
-compiled-in `DORN_PROJECT_REGISTRY_KEYS` (currently the staging key), never keys
-read from the registry. An explicit list replaces them. Overlays are rejected.
+is unchanged. Overlays are rejected.
 
 The cache is a bare SHA-256 repository under
-`<cache>/registry/git/<blake3(identity NUL ref)>/` (one checkpoint per identity and ref), fetched depth 1 with `--filter=blob:none`
-and explicit refspecs into `refs/dorn/candidate`; only an authenticated head is
-promoted to `refs/dorn/head`, recorded in an atomically written checkpoint, and
-retained under `refs/dorn/seen/<oid>`. Shards and sidecars are read lazily.
+`<cache>/registry/git/<blake3(identity NUL ref)>/`, fetched depth 1 with
+`--filter=blob:none` and explicit refspecs into `refs/dorn/candidate`. After
+manifest validation the head is promoted to `refs/dorn/head` and retained
+under `refs/dorn/seen/<oid>`. Shards and sidecars are read lazily.
 
 A lock records each used Git registry and per-package SHA-512 and provenance;
-the transport location, ref and keys stay local policy:
+the transport location and ref stay local policy:
 
 ```toml
 [[registry]]
 source = "registry+dorn+https://github.com/dorn-project/registry"
 format = 1
 revision = "<64-hex SHA-256 commit OID>"
-sequence = 7
 manifest = "blake3:<manifest digest>"
 
 [[package]]
@@ -861,10 +844,10 @@ sha512 = "<128 hex>"
 provenance = { ecosystem = "vcpkg", status = "verified", license = "MIT OR Apache-2.0" }
 ```
 
-`dorn lock` replays the recorded snapshot (signatures and digest, no freshness check)
-so a newer signed head never moves an existing lock; if resolution fails against it
+`dorn lock` replays the recorded snapshot (exact commit and manifest digest)
+so a newer head never moves an existing lock; if resolution fails against it
 (for example a new dependency) and the run is neither `--locked` nor `--offline`,
-it relocks from the current signed head. Fetch, build and install always replay the
+it relocks from the current head. Fetch, build and install always replay the
 recorded snapshot, and offline never fetches. Locking downloads no archive; fetch
 verifies BLAKE3 plus every recorded SHA-256/SHA-512 before CAS import and on every
 CAS hit. Builds read a release's sidecars from the recorded snapshot and verify their
@@ -874,7 +857,7 @@ single-directory chain, and applies the `-p1` patches in order with `git apply` 
 fuzz, no paths outside the tree, no repository config from the archive). The extracted
 tree never aliases CAS content. A sidecar `recipe.toml` replaces any recipe in the
 archive. Strip count, recipe and patch digests are part of the build key.
-Signed build metadata may also specify a relative `source_subdir` within
+Build metadata may also specify a relative `source_subdir` within
 the staged tree; omission means the staged root. Backends using this
 field must confine it to that tree and include it in the build key.
 
@@ -918,16 +901,14 @@ field must confine it to that tree and include it in the build key.
   dependencies for that target before configuring the preset; installing another
   target does not replace them. An explicit `install --prefix` does not change the
   generated files. Meson/Autotools command export is not provided.
-- `dorn publish --registry <local-path> [--signing-key <32-byte-seed>]` packs one
+- `dorn publish --registry <local-path>` packs one
   project. `[package].include` and `exclude` are slash-relative globs; exclude
   wins. By default all regular files are included except the top-level `.dorn/`,
   `target/`, and `.git/`; explicitly exclude other generated or private files.
   The gzip header and tar ownership/timestamps are fixed, with normalized modes
   preserving executable status on Unix. The initialized registry serializes local
   publishers, refuses duplicate versions, and atomically replaces the validated
-  package index after publishing the archive. A signed index must be re-signed over
-  its exact bytes; a reader racing the detached-signature replacement may reject
-  the pair until both replacements finish. HTTP publication is deferred.
+  package index after publishing the archive. HTTP publication is deferred.
 - `dorn migrate conan|vcpkg <path> [--out <dir>] [--registry <alias>] [--map <file.toml>] [--fetch]`
   writes new files only. Project inputs produce `dorn.toml` and `MIGRATION.md`.
   Projects with imported dependencies point the selected alias at a placeholder

@@ -988,27 +988,13 @@ fn offline_adaptive_lock_reports_deterministic_solver_decisions() {
 }
 
 #[test]
-fn deterministic_signed_publish_refuses_duplicates() {
+fn deterministic_publish_refuses_duplicates() {
     let temp = tempfile::tempdir().unwrap();
     let (project, registry) = publisher(temp.path());
-    let key = temp.path().join("seed");
-    fs::write(&key, [42; 32]).unwrap();
-    let args = [
-        "publish",
-        "--registry",
-        registry.to_str().unwrap(),
-        "--signing-key",
-        key.to_str().unwrap(),
-    ];
+    let args = ["publish", "--registry", registry.to_str().unwrap()];
     success(dorn(&project, &args));
     let index = registry.join("index/test/lib.toml");
     let original = fs::read(&index).unwrap();
-    let sig = fs::read(index.with_extension("toml.sig")).unwrap();
-    let pins = dorn_registry::signing::keys(&[
-        "ed25519:GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=".into(),
-    ])
-    .unwrap();
-    dorn_registry::signing::verify(&pins, "index/test/lib.toml", &original, Some(&sig)).unwrap();
     let failed = dorn(&project, &args);
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr).contains("duplicate version"));

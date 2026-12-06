@@ -65,7 +65,7 @@ pub struct LockedRoot {
     pub targets: Vec<Target>,
 }
 
-/// A signed Git registry v1 head; transport URL, ref and keys stay local policy.
+/// A pinned Git registry v1 snapshot; transport URL and ref stay local policy.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LockedRegistry {
@@ -73,7 +73,6 @@ pub struct LockedRegistry {
     pub format: u32,
     /// Full lowercase SHA-256 Git commit OID.
     pub revision: String,
-    pub sequence: u64,
     pub manifest: Digest,
 }
 
@@ -598,7 +597,6 @@ mod tests {
             source: SourceId::default_registry(),
             format: REGISTRY_FORMAT,
             revision: "a".repeat(64),
-            sequence: 7,
             manifest: Digest::of(b"manifest"),
         });
         lock.packages[1].sha512 = Some("b".repeat(128));

@@ -16,7 +16,6 @@ goblin.workspace = true
 dorn-core.workspace = true
 dorn-cas.workspace = true
 dorn-abi.workspace = true
-dorn-registry.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true
 ureq.workspace = true

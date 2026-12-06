@@ -8,8 +8,8 @@ use std::{
 use dorn_core::{Digest, Target};
 use dorn_index::{
     Backend, Build, ConversionStatus, Dependency, FORMAT_VERSION, INDEX_PATH, MANIFEST_PATH,
-    Manifest, Metadata, PackageIndex, Provenance, Release as IndexRelease, SIGNATURES_PATH,
-    Signatures, SourcePin, package_index_path,
+    Manifest, Metadata, PackageIndex, Provenance, Release as IndexRelease, SourcePin,
+    package_index_path,
 };
 use dorn_lockfile::Lockfile;
 use sha2::{Digest as _, Sha256};
@@ -428,16 +428,9 @@ fn native_git_registry() {
         )
     };
     git(&["init", "--quiet", "--object-format=sha256", "-b", "main"]);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
     let mut manifest = Manifest {
         schema: FORMAT_VERSION,
         registry: REGISTRY.into(),
-        sequence: 1,
-        issued_at: now - 60,
-        expires_at: now + 3600,
         packages: Default::default(),
     };
     for release in [&FMT, &SPDLOG, &JSON] {
@@ -506,13 +499,6 @@ fn native_git_registry() {
             &registry.join(MANIFEST_PATH),
             manifest.canonical_bytes().unwrap(),
         );
-        write(
-            &registry.join(SIGNATURES_PATH),
-            Signatures::sign(manifest, &[[42; 32]])
-                .unwrap()
-                .canonical_bytes()
-                .unwrap(),
-        );
         git(&["add", "--", INDEX_PATH]);
         git(&["commit", "--quiet", "-m", "publish registry snapshot"]);
         String::from_utf8(git(&["rev-parse", "HEAD"]).stdout)
@@ -533,7 +519,6 @@ targets = ["{}"]
 protocol = "git"
 url = "{REGISTRY}"
 index = "{location}"
-trusted-keys = ["ed25519:GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE="]
 [dependencies]
 {:?} = {{ registry = "fixture", version = "={}" }}
 {:?} = {{ registry = "fixture", version = "={}" }}
@@ -563,7 +548,6 @@ trusted-keys = ["ed25519:GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE="]
     let prefix = root.join("prefix");
     success(dorn(root).args(["install", "--prefix"]).arg(&prefix));
 
-    manifest.sequence += 1;
     manifest.packages.remove(&spdlog_name).unwrap();
     fs::remove_file(registry.join(package_index_path(&spdlog_name))).unwrap();
     assert_ne!(publish(&manifest), first);

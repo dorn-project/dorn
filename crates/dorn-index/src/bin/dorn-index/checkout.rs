@@ -7,8 +7,7 @@ use std::{
 
 use dorn_core::{Digest, PackageName};
 use dorn_index::{
-    INDEX_PATH, MANIFEST_PATH, Manifest, PackageIndex, SIGNATURES_PATH, package_index_path,
-    release_dir, verify_blob,
+    INDEX_PATH, MANIFEST_PATH, Manifest, PackageIndex, package_index_path, release_dir, verify_blob,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -196,11 +195,10 @@ impl Checkout {
     fn extras<'a>(
         &'a self,
         expected: &'a BTreeMap<PathBuf, Vec<u8>>,
-        signatures: &'a Path,
     ) -> impl Iterator<Item = &'a PathBuf> {
         self.generated
             .iter()
-            .filter(move |path| *path != signatures && !expected.contains_key(*path))
+            .filter(move |path| !expected.contains_key(*path))
     }
 
     pub fn check_previous(&self, previous_root: &Path, manifest: &Manifest) -> Result<()> {
@@ -209,9 +207,9 @@ impl Checkout {
         if *manifest == previous {
             return Ok(());
         }
-        if manifest.registry != previous.registry || manifest.sequence <= previous.sequence {
+        if manifest.registry != previous.registry {
             return Err(format!(
-                "{}: a changed snapshot requires the same registry identity and a higher sequence",
+                "{}: a changed snapshot requires the same registry identity",
                 path.display()
             )
             .into());
@@ -258,26 +256,19 @@ impl Checkout {
 
     pub fn build(&self, mut manifest: Manifest, previous: Option<&Path>) -> Result<()> {
         let path = self.root.join(MANIFEST_PATH);
-        let signatures = self.root.join(SIGNATURES_PATH);
         let expected = self.expected(&mut manifest)?;
-        let changed = if self.generated.contains(&path) {
+        if self.generated.contains(&path) {
             self.check_previous(&self.root, &manifest)?;
-            read(&path)? != expected[&path]
-        } else {
-            true
-        };
+        }
         if let Some(previous) = previous {
             self.check_previous(previous, &manifest)?;
         }
-        if let Some(extra) = self.extras(&expected, &signatures).next() {
+        if let Some(extra) = self.extras(&expected).next() {
             return Err(format!(
                 "{}: extra generated file; remove it explicitly before rebuilding",
                 extra.display()
             )
             .into());
-        }
-        if changed && self.generated.contains(&signatures) {
-            at(&signatures, fs::remove_file(&signatures))?;
         }
         for (path, bytes) in expected {
             write(&path, &bytes)?;
@@ -288,8 +279,7 @@ impl Checkout {
     pub fn check(&self) -> Result<Manifest> {
         let manifest = self.manifest()?;
         let expected = self.expected(&mut manifest.clone())?;
-        let signatures = self.root.join(SIGNATURES_PATH);
-        if let Some(extra) = self.extras(&expected, &signatures).next() {
+        if let Some(extra) = self.extras(&expected).next() {
             return Err(format!("{}: extra generated file", extra.display()).into());
         }
         for (path, bytes) in expected {

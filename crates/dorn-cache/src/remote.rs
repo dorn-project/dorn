@@ -9,8 +9,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use dorn_abi::AbiProfile;
 use dorn_cas::LocalCas;
 use dorn_core::Digest;
-use dorn_registry::signing;
-use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use ureq::Agent;
 use url::Url;
 
@@ -58,7 +57,17 @@ impl<'a> RemoteBinaryCache<'a> {
             .timeout_global(Some(Duration::from_secs(120)))
             .build()
             .new_agent();
-        let keys = signing::keys(pins).map_err(remote)?;
+        let keys = pins
+            .iter()
+            .map(|pin| {
+                pin.strip_prefix("ed25519:")
+                    .and_then(|encoded| STANDARD.decode(encoded).ok())
+                    .and_then(|bytes| bytes.try_into().ok())
+                    .and_then(|bytes| VerifyingKey::from_bytes(&bytes).ok())
+                    .filter(|key| !key.is_weak())
+                    .ok_or_else(|| remote("invalid Ed25519 public key"))
+            })
+            .collect::<Result<_, _>>()?;
         Ok(Self {
             local,
             base,
@@ -217,15 +226,20 @@ impl BinaryCache for RemoteBinaryCache<'_> {
         let Some(index) = self.small(&path)? else {
             return Ok(None);
         };
-        let signature = self.small(&format!("{path}.sig"))?;
-        if signing::verify(
-            &self.keys,
-            &path,
-            &signed_bytes(&path, &index),
-            signature.as_deref(),
-        )
-        .is_err()
-        {
+        let signature = self
+            .small(&format!("{path}.sig"))?
+            .and_then(|bytes| {
+                STANDARD
+                    .decode(std::str::from_utf8(&bytes).ok()?.trim())
+                    .ok()
+            })
+            .and_then(|bytes| Signature::from_slice(&bytes).ok());
+        let message = signed_bytes(&path, &index);
+        if !signature.is_some_and(|signature| {
+            self.keys
+                .iter()
+                .any(|key| key.verify_strict(&message, &signature).is_ok())
+        }) {
             eprintln!("warning: ignoring unsigned or untrusted remote cache entry {path}");
             return Ok(None);
         }

@@ -13,7 +13,7 @@ use toml::{Table, Value};
 
 use crate::Error;
 
-pub(crate) fn run(manifest: &Path, registry_path: &Path, key: Option<&Path>) -> Result<(), Error> {
+pub(crate) fn run(manifest: &Path, registry_path: &Path) -> Result<(), Error> {
     let root = super::lock::project_dir(manifest);
     let registry = dorn_registry::LocalRegistry::open(registry_path)?;
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
@@ -21,7 +21,6 @@ pub(crate) fn run(manifest: &Path, registry_path: &Path, key: Option<&Path>) -> 
         if registry_path.canonicalize()?.starts_with(&root) {
             return Err("registry must be outside the project being published".into());
         }
-        let key = key.map(Path::canonicalize).transpose()?;
         let manifest = Manifest::from_path(manifest)?;
         let package = &manifest.package;
         let compile = |patterns: &[String]| {
@@ -45,9 +44,6 @@ pub(crate) fn run(manifest: &Path, registry_path: &Path, key: Option<&Path>) -> 
             .write(&mut archive, Compression::default());
         let mut tar = tar::Builder::new(gzip);
         for (path, name) in files {
-            if key.as_ref().is_some_and(|key| key == &path) {
-                return Err("signing key is selected for inclusion; exclude it or move it outside the project".into());
-            }
             let file = File::open(&path)?;
             let meta = file.metadata()?;
             let mut header = tar::Header::new_gnu();
@@ -78,7 +74,7 @@ pub(crate) fn run(manifest: &Path, registry_path: &Path, key: Option<&Path>) -> 
         }
         archive.rewind()?;
         let entry = entry(&manifest, format!("{:x}", sha256.finalize()))?;
-        registry.publish(&package.name, entry, archive, key.as_deref())?;
+        registry.publish(&package.name, entry, archive)?;
         println!(
             "published {} {} to {}",
             package.name,
