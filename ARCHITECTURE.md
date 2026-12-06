@@ -133,7 +133,7 @@ unimplemented commands, which report `error: <command> is not implemented yet` t
 
 **Decision:** Keep shared identities in `dorn-core`, put policy in its owning crate, and
 compose subsystems in the CLI.
-**Rationale:** Agents can implement subsystems in parallel against named boundaries.
+**Rationale:** Subsystems evolve independently behind named boundaries.
 **Consequences:** No reverse edges to the CLI, and no dependency cycles. Changes to shared
 types or versioned encodings need coordinated review.
 

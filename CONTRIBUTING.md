@@ -3,11 +3,12 @@
 ## Development setup
 
 Install stable Rust and the MSRV toolchain with rustup. Add rustfmt and Clippy to
-stable:
+stable, and install cargo-deny:
 
 ```sh
 rustup toolchain install stable 1.85
 rustup component add rustfmt clippy --toolchain stable
+cargo install cargo-deny --locked
 ```
 
 Install a native C/C++ toolchain (GCC or Clang on Linux, Visual Studio Build
@@ -23,7 +24,7 @@ fixtures you run. See [the README](README.md#platform-support) for native eviden
 - Criterion benchmarks live in `crates/dorn-cas/benches/cas.rs` and
   `crates/dorn-build/benches/graph.rs`.
 - [Benchmark methodology and reproduction](bench/README.md) covers package-manager
-  comparisons, solver research and their result archives.
+  comparisons, solver comparisons and their result archives.
 - [ARCHITECTURE.md](ARCHITECTURE.md) owns contracts and accepted decisions. CI lives in
   `.github/workflows/ci.yml`.
 - This repo uses SHA-256 object IDs. `actions/checkout` does not support them, so CI checks out manually.
@@ -36,6 +37,7 @@ From the workspace root (Rust stable except for the explicit MSRV check):
 cargo build --workspace --locked
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo deny check
 cargo test --workspace
 cargo +1.85 check --workspace --locked
 cargo bench --workspace --no-run --locked
@@ -45,9 +47,9 @@ cargo bench --workspace --locked
 The no-run benchmark command compiles targets; the last command measures them.
 Run the same Cargo commands on Ubuntu, Windows, and macOS with native toolchains.
 Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
-Run the ignored integration suites on the relevant native platforms and report
-host OS, architecture, compiler, and any skipped cases separately. Cross-builds and
-cross-platform unit fixtures do not count as native verification.
+Run the ignored integration suites on the relevant native platforms and record
+host OS, architecture, compiler, and any skipped cases in the pull request.
+Cross-builds and cross-platform unit fixtures do not count as native verification.
 
 ```sh
 cargo test -p dorn-cli --test e2e -- --ignored
@@ -58,13 +60,13 @@ The networked build/cache fixtures need curl, CMake, and a native C/C++ toolchai
 Some also require Meson, Ninja, Make, or bubblewrap. See the [benchmark hub](bench/README.md)
 for the Python benchmark suite's setup and test command.
 
-**Done:** formatting, Clippy with warnings denied, workspace tests, and the locked MSRV
+**Done:** formatting, Clippy with warnings denied, `cargo deny check`, workspace tests, and the locked MSRV
 check pass; benchmark targets compile if touched; affected docs match
 the implementation.
 
-## Crate ownership
+## Crate responsibilities
 
-| Crates | Own |
+| Crates | Responsibility |
 | --- | --- |
 | `dorn-core` | Identities, targets, cfg, digests |
 | `dorn-manifest`, `dorn-lockfile`, `dorn-recipe` | Project inputs, resolved graphs, and declarative recipe inputs, respectively |
@@ -98,7 +100,7 @@ compatibility tests and examples. Current versions: ABI `abi-v1`, build key
   dependency keys from candidate matching.
   Keep serialized output and tie-breaking deterministic. Test platform-neutral logic with
   explicit target data. Gate native-only tests and implementations with `#[cfg(...)]`
-  on behavior, not shared types; report native platform checks separately.
+  on behavior, not shared types.
 - The workspace is MIT OR Apache-2.0. Per-file license headers are not required.
 - Keep local-registry test fixtures offline and check both lock determinism and CAS
   digest failures when changing resolver or registry behavior.
