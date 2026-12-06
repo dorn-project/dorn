@@ -143,7 +143,12 @@ pub(crate) fn parse_debian(
             .split(',')
             .filter_map(|dep| {
                 let dep = dep.trim();
-                (!dep.contains(['|', '[', '<'])).then_some(dep.split(':').next()?)
+                let (name, qualifiers) = match dep.split_once('(') {
+                    Some((name, constraint)) => (name, constraint.split_once(')')?.1),
+                    None => (dep, ""),
+                };
+                (!(name.contains(['|', '[', '<']) || qualifiers.contains(['|', '[', '<'])))
+                    .then_some(name.trim_end().split(':').next()?)
             }),
     );
     reject_other_language(name, &deps)?;

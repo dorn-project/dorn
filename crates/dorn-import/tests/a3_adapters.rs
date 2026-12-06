@@ -236,6 +236,11 @@ fn debian_does_not_attach_the_repacked_orig_hash_to_the_upstream_url() {
     assert_eq!(c[1].source_fallback, None);
     assert_eq!(c[1].license, "MIT");
     assert_eq!(c[1].dependencies[0].upstream_name, "zlib1g-dev");
+    assert!(
+        c[1].dependencies
+            .iter()
+            .all(|dep| dep.upstream_name != "libprofile-dev")
+    );
 }
 
 #[test]
