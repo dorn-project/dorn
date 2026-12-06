@@ -283,6 +283,35 @@ pub(super) fn decode(bytes: &[u8]) -> Result<ArtifactManifest, Error> {
 }
 
 impl ArtifactManifest {
+    /// Rewrite staging paths in verified text metadata for a private destination prefix.
+    pub fn relocate_text(&self, mut text: &str, prefix: &Path) -> Option<String> {
+        let dest = prefix.to_str()?;
+        let dest = if cfg!(windows) {
+            dest.strip_prefix(r"\\?\UNC\")
+                .map(|tail| format!("//{tail}"))
+                .unwrap_or_else(|| dest.trim_start_matches(r"\\?\").to_owned())
+                .replace('\\', "/")
+        } else {
+            dest.to_owned()
+        };
+        let mut relocated = String::new();
+        let mut found = false;
+        while let Some((offset, old)) = self
+            .relocation_prefixes
+            .iter()
+            .filter(|old| !old.is_empty())
+            .filter_map(|old| text.find(old).map(|offset| (offset, old)))
+            .min_by_key(|(offset, old)| (*offset, std::cmp::Reverse(old.len())))
+        {
+            found = true;
+            relocated.push_str(&text[..offset]);
+            relocated.push_str(&dest);
+            text = &text[offset + old.len()..];
+        }
+        relocated.push_str(text);
+        found.then_some(relocated)
+    }
+
     /// Capture regular files as blobs and in-tree symlinks as metadata.
     pub fn capture(cas: &LocalCas, dir: &Path) -> Result<Self, Error> {
         if !fs::symlink_metadata(dir)?.is_dir() {

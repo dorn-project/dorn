@@ -300,14 +300,26 @@ fn materialize_prefix(
         if let Some(dir) = destination.parent() {
             fs::create_dir_all(dir)?;
         }
-        let copied = File::create_new(destination)?;
-        let actual = Digest::copy(File::open(cache.cas.path(&file.digest))?, &copied)?;
-        if file.digest != actual {
-            return Err(dorn_cas::Error::Corrupt {
-                expected: file.digest,
-                actual,
+        let mut copied = File::create_new(destination)?;
+        if file.needs_relocation && layout.text_metadata.contains(file.path.as_str()) {
+            let bytes = cache.cas.read(&file.digest)?;
+            let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+            let relocated = manifest.relocate_text(text, &prefix).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid relocation metadata for {:?}", file.path),
+                )
+            })?;
+            copied.write_all(relocated.as_bytes())?;
+        } else {
+            let actual = Digest::copy(File::open(cache.cas.path(&file.digest))?, &copied)?;
+            if file.digest != actual {
+                return Err(dorn_cas::Error::Corrupt {
+                    expected: file.digest,
+                    actual,
+                }
+                .into());
             }
-            .into());
         }
         #[cfg(unix)]
         if file.executable {
@@ -453,6 +465,51 @@ mod tests {
         assert_eq!(
             fs::read(prefix.join("lib/test.a")).unwrap(),
             b"private copy"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn relocates_dependency_metadata_exposed_by_a_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let cas = LocalCas::open(temp.path().join("cas")).unwrap();
+        let cache = LocalBinaryCache {
+            root: temp.path().join("cache"),
+            cas: &cas,
+        };
+        let package = PackageId {
+            name: "test".parse().unwrap(),
+            version: Version::new(1, 0, 0),
+            source: SourceId::default_registry(),
+        };
+        let key = BuildKey::compute(&BuildKeyInput {
+            package: package.clone(),
+            source_checksum: Digest::of(b"archive"),
+            abi_fingerprint: Digest::of(b"abi"),
+            options: BTreeMap::new(),
+            dependency_keys: vec![],
+        });
+        let staging = temp.path().join("producer");
+        let pkgconfig = staging.join("lib/pkgconfig");
+        fs::create_dir_all(&pkgconfig).unwrap();
+        let staging = staging.canonicalize().unwrap();
+        let contents = format!("prefix={}\n", staging.display());
+        fs::write(pkgconfig.join("metadata"), &contents).unwrap();
+        std::os::unix::fs::symlink("metadata", pkgconfig.join("test.pc")).unwrap();
+        let manifest = ArtifactManifest::capture(&cas, &staging).unwrap();
+        assert!(manifest.files[0].needs_relocation);
+        cache.store(&key, &manifest).unwrap();
+        fs::remove_dir_all(&staging).unwrap();
+
+        let build = temp.path().canonicalize().unwrap().join("build");
+        let prefix = materialize_prefix(&cache, &build, &package, &key).unwrap();
+        assert_eq!(
+            fs::read_to_string(prefix.join("lib/pkgconfig/test.pc")).unwrap(),
+            format!("prefix={}\n", prefix.display())
+        );
+        assert_eq!(
+            cas.read(&manifest.files[0].digest).unwrap(),
+            contents.as_bytes()
         );
     }
 

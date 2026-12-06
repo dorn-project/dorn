@@ -465,36 +465,9 @@ fn stage(
         let mut text = String::new();
         copy.rewind()?;
         io::Read::read_to_string(&mut copy, &mut text)?;
-        let dest = prefix
-            .to_str()
-            .ok_or_else(|| Error::Relocation(prefix.into()))?;
-        let dest = if cfg!(windows) {
-            dest.strip_prefix(r"\\?\UNC\")
-                .map(|tail| format!("//{tail}"))
-                .unwrap_or_else(|| dest.trim_start_matches(r"\\?\").to_owned())
-                .replace('\\', "/")
-        } else {
-            dest.to_owned()
-        };
-        let mut remaining = text.as_str();
-        let mut relocated = String::new();
-        let mut found = false;
-        while let Some((offset, old)) = manifest
-            .relocation_prefixes
-            .iter()
-            .filter(|old| !old.is_empty())
-            .filter_map(|old| remaining.find(old).map(|offset| (offset, old)))
-            .min_by_key(|(offset, old)| (*offset, std::cmp::Reverse(old.len())))
-        {
-            found = true;
-            relocated.push_str(&remaining[..offset]);
-            relocated.push_str(&dest);
-            remaining = &remaining[offset + old.len()..];
-        }
-        if !found {
-            return Err(Error::Relocation(file.path.clone().into()));
-        }
-        relocated.push_str(remaining);
+        let relocated = manifest
+            .relocate_text(&text, prefix)
+            .ok_or_else(|| Error::Relocation(file.path.clone().into()))?;
         copy.rewind()?;
         copy.as_file().set_len(0)?;
         copy.write_all(relocated.as_bytes())?;
