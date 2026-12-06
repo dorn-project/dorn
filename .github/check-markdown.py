@@ -169,14 +169,14 @@ def main():
             "README.md": ("Overview", "Performance", "Features", "Installation", "Quick Start",
                           "Platform Support", "Documentation", "Contributing", "License"),
             "docs/performance/benchmarks.md": (
-                "Overview", "Dependency Resolution", "Memory Consumption", "Cold Build",
-                "Binary Cache Reuse", "Installation", "Storage Efficiency", "Solution Quality",
-                "Registry Performance", "Methodology and Limitations", "Reproduction Instructions",
+                "Dependency resolution", "Memory consumption", "Cold build",
+                "Binary cache reuse", "Installation", "Storage efficiency", "Solution quality",
+                "Registry performance", "Methodology and limitations", "Reproduction instructions",
             ),
             "docs/performance/solver.md": (
-                "Optimization Problem", "Competitor Algorithms", "Solution Quality",
-                "Optimality Proof Rate", "Time to Optimal Solution", "Memory Consumption",
-                "Scalability", "Methodology", "Reproduction Instructions",
+                "Optimization problem", "Competitor algorithms", "Solution quality",
+                "Optimality proof rate", "Time to optimal solution", "Memory consumption",
+                "Scalability", "Methodology", "Reproduction instructions",
             ),
         }
         for filename, titles in expected.items():

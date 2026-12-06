@@ -1,21 +1,19 @@
 ---
-title: Package Manager Performance
+title: Package-manager benchmarks
 description: Measured dependency resolution, builds, cache reuse, installation, and storage.
 
 ---
 
-# Package Manager Performance
+# Package-manager benchmarks
 
-## Overview
+These measurements compare the Dorn, Conan, vcpkg, and Spack command-line
+tools on Linux x86-64. See the [individual measurements in JSON](../../bench/results/compare/2026-12-05-linux-x86_64.json)
+or the [summary report](../../bench/results/compare/2026-12-05-linux-x86_64.md)
+for ranges, fixture sources, and tool versions. The separate
+[solver benchmarks](solver.md) compare optimization engines on the same
+objective, not end-to-end package-manager commands.
 
-These Linux x86-64 measurements use the production Dorn, Conan, vcpkg, and
-Spack CLIs. Read the [full raw samples](../../bench/results/compare/2026-12-05-linux-x86_64.json)
-or the [generated report](../../bench/results/compare/2026-12-05-linux-x86_64.md)
-for ranges, fixture provenance, and tool versions. The separate
-[solver report](solver.md) compares optimization engines on a normalized
-objective, not package-manager commands.
-
-## Dependency Resolution
+## Dependency resolution
 
 ![Median resolution time across lower-only graph sizes](../../bench/charts/resolution.svg)
 
@@ -36,7 +34,7 @@ could not be expressed.
 
 Dorn had the lowest median wall time among successful tools in these fixtures.
 
-## Memory Consumption
+## Memory consumption
 
 ![Peak RSS on the 64-package lower-only and bounded fixtures](../../bench/charts/resolution-memory.svg)
 
@@ -52,7 +50,7 @@ Median process peak RSS in MiB; cold-build columns show different workloads.
 Dorn used the least peak process memory on the charted resolution fixtures;
 three tools were near 206 MiB during the three-library cold build.
 
-## Cold Build
+## Cold build
 
 ![Cold build wall time for zlib, fmt, and LZ4](../../bench/charts/cold-build.svg)
 
@@ -70,7 +68,7 @@ numbers of build units.
 Dorn finished first in these workflows, but the numbers are not timings of
 identical compiler invocations.
 
-## Binary Cache Reuse
+## Binary cache reuse
 
 ![Wall time to reuse cached binaries for zlib, fmt, and LZ4](../../bench/charts/binary-reuse.svg)
 
@@ -98,7 +96,7 @@ reuse local artifacts; vcpkg and Spack restore into fresh stores.
 vcpkg populates its prefix during binary restore; it has no standalone
 installation timing in this comparison.
 
-## Storage Efficiency
+## Storage efficiency
 
 ![Stacked logical cache and installation bytes for zlib, fmt, and LZ4](../../bench/charts/storage.svg)
 
@@ -114,7 +112,7 @@ Each cell is cache/work/store plus installed-prefix size in MiB.
 Dorn had the smallest combined logical size on the three-library fixture;
 vcpkg had the smallest combined size on the single larger run.
 
-## Solution Quality
+## Solution quality
 
 ![Dependency resolution success rate by constraint class](../../bench/charts/resolution-success.svg)
 
@@ -132,9 +130,9 @@ excluded. The final two columns count distinct fixtures with valid solutions.
 Dorn and Spack chose equally fresh solutions on these fixtures. vcpkg
 selected older releases on the three generated lower-only graphs. These
 results do not measure the joint optimization objective; see
-[solver performance](solver.md) for controlled comparisons.
+[solver benchmarks](solver.md) for controlled comparisons.
 
-## Registry Performance
+## Registry performance
 
 ![Cold synchronization via local Git transport](../../bench/charts/registry-cold.svg)
 ![Incremental synchronization from the older registry revision](../../bench/charts/registry-incremental.svg)
@@ -156,7 +154,7 @@ WAN or comparator measurement. Counts include transitive dependencies.
 The cached 20-root resolution took 0.034 s offline, versus 0.134 s when
 starting with an empty cache on the same fixture.
 
-## Methodology and Limitations
+## Methodology and limitations
 
 - The harness pins Conan 2.17.1, vcpkg 2025.04.09 (tool `b8b513b`), and
   Spack 0.23.1; see the [pins](../../bench/compare/versions.toml) and the raw
@@ -178,7 +176,7 @@ starting with an empty cache on the same fixture.
 - Results are Linux x86-64 only. See the [comparison methodology](../../bench/compare/README.md)
   for timing definitions and [compatibility](../getting-started/platforms.md) for platform checks.
 
-## Reproduction Instructions
+## Reproduction instructions
 
-See the [pinned comparator setup](../../bench/compare/README.md) and
-[reproduction instructions](../../bench/README.md#reproduce).
+See the [comparison harness setup](../../bench/compare/README.md) for pinned
+tools and workloads, and the [commands to reproduce the results](../../bench/README.md#reproduce).

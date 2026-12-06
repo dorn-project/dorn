@@ -26,9 +26,9 @@ dorn install
   the [quickstart](getting-started/quickstart.md) to install and link a library.
 - **Already using Conan or vcpkg?** Follow the
   [migration guide](guides/migrating.md) to import your project.
-- **Looking up a command or field?** See the [command reference](reference/cli.md)
+- **Looking up a command or field?** See the [command reference](reference/cli/index.md)
   or [project manifest reference](reference/manifest.md).
 
 You can also [learn how lockfiles work](concepts/resolution-and-lockfiles.md),
-[compare performance](performance/benchmarks.md), or
+read the [package-manager benchmarks](performance/benchmarks.md), or
 [troubleshoot a problem](troubleshooting.md).

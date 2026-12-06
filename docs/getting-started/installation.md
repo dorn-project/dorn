@@ -1,9 +1,9 @@
 ---
-title: Install Dorn
+title: Installation
 description: Build Dorn from source now or use an installer after the 0.1.0 release.
 ---
 
-# Install Dorn
+# Installation
 
 Dorn 0.1.0 isn't published yet. Build Dorn from source to start using it now.
 

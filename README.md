@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/dorn-project/dorn?include_prereleases)](https://github.com/dorn-project/dorn/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-informational)](#platform-support)
 
-[Website](https://dorn-project.github.io/) · [Documentation](https://dorn-project.github.io/docs/) · [Benchmarks](docs/performance/benchmarks.md) · [Registry](https://github.com/dorn-project/registry)
+[Website](https://dorn-project.github.io/) · [Documentation](https://dorn-project.github.io/docs/) · [Package-manager benchmarks](docs/performance/benchmarks.md) · [Registry](https://github.com/dorn-project/registry)
 
 ## Overview
 
@@ -22,7 +22,7 @@ with the package's existing build system.
 On Linux x86-64, Dorn took **0.147 s** to resolve a 64-package lower-only
 graph, **4.168 s** to cold-build zlib, fmt, and LZ4, and **0.010 s** to reuse
 cached binaries. These are medians; build and cache phases differ by tool.
-See the [full benchmark report](docs/performance/benchmarks.md) for workloads, results,
+See the [package-manager benchmarks](docs/performance/benchmarks.md) for workloads, results,
 and reproduction instructions.
 
 ## Features
@@ -109,10 +109,11 @@ See [platforms and toolchains](docs/getting-started/platforms.md) for platform g
 
 ## Documentation
 
-- [Getting started](docs/getting-started/quickstart.md) · [Manifest](docs/reference/manifest.md) · [Lockfile](docs/reference/lockfile.md) · [Configuration](docs/configuration.md)
-- [Registries](docs/reference/registry.md) · [Binary caches](docs/guides/binary-caches.md) · [Migration](docs/guides/migrating.md) · [Troubleshooting](docs/troubleshooting.md)
+- [Installation](docs/getting-started/installation.md) · [Quickstart](docs/getting-started/quickstart.md) · [Troubleshooting](docs/troubleshooting.md)
+- [Command reference](docs/reference/cli/index.md) · [Manifest](docs/reference/manifest.md) · [Lockfile](docs/reference/lockfile.md) · [Configuration](docs/reference/configuration.md)
+- [Registries](docs/reference/registries.md) · [Binary caches](docs/guides/binary-caches.md) · [Migration](docs/guides/migrating.md)
 - [Dependency resolution](docs/concepts/resolution-and-lockfiles.md) · [Security](docs/guides/security.md) · [Architecture](ARCHITECTURE.md)
-- [Package manager benchmarks](docs/performance/benchmarks.md) · [Solver benchmarks](docs/performance/solver.md)
+- [Package-manager benchmarks](docs/performance/benchmarks.md) · [Solver benchmarks](docs/performance/solver.md)
 - [Release packaging](dist/README.md)
 
 ## Contributing

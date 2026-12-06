@@ -61,7 +61,8 @@ error: registry metadata or source is unavailable offline: git-index/v1/manifest
 The cache is missing registry metadata or a source archive. While connected,
 run `dorn lock` if you don't have a lockfile, then run `dorn fetch` without
 `--offline` for the target you plan to build. If you enabled offline mode
-through your environment or configuration file, turn it off before fetching.
+through your environment or [configuration file](reference/configuration.md),
+turn it off before fetching.
 See [work offline](guides/offline-workflows.md) for the full workflow.
 
 ## Integrity and verification

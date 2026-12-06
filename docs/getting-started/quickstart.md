@@ -40,6 +40,7 @@ protocol = "git"
 
 The default Git registry points to the
 [official Dorn registry](https://github.com/dorn-project/registry).
+See the [init command reference](../reference/cli/init.md) for its options.
 
 ## Add and install zlib
 
