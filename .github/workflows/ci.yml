@@ -17,7 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.classify.outputs.code }}
-      docs: ${{ steps.classify.outputs.docs }}
       benchmark: ${{ steps.classify.outputs.benchmark }}
       renovate: ${{ steps.classify.outputs.renovate }}
     steps:
@@ -27,7 +26,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          code=true docs=true benchmark=true renovate=true
+          code=true benchmark=true renovate=true
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             git init --object-format=sha256 .
             git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
@@ -35,22 +34,21 @@ jobs:
             git -c http.extraHeader="Authorization: Basic ${auth}" fetch --no-tags --filter=blob:none origin "$BASE" "$HEAD_SHA"
             base=$(git merge-base "$BASE" "$HEAD_SHA")
             git diff --name-only --no-renames -z "$base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths"
-            code=false docs=false benchmark=false renovate=false
+            code=false benchmark=false renovate=false
             while IFS= read -r -d '' path; do
               case "$path" in
                 .github/*|crates/*|dist/*|ARCHITECTURE.md|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain|*/rust-toolchain|rust-toolchain.toml|*/rust-toolchain.toml) code=true ;;
                 renovate.json) renovate=true ;;
-                bench/*.py) docs=true benchmark=true ;;
-                docs/*|bench/charts/*|bench/results/*|*.md) docs=true ;;
+                bench/*.py) benchmark=true ;;
+                docs/*|bench/charts/*|bench/results/*|*.md) ;;
                 *) code=true ;;
               esac
             done < "$RUNNER_TEMP/changed-paths"
           fi
-          printf 'code=%s\ndocs=%s\nbenchmark=%s\nrenovate=%s\n' "$code" "$docs" "$benchmark" "$renovate" >> "$GITHUB_OUTPUT"
+          printf 'code=%s\nbenchmark=%s\nrenovate=%s\n' "$code" "$benchmark" "$renovate" >> "$GITHUB_OUTPUT"
 
   lightweight:
     needs: changes
-    if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.renovate == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (SHA-256 repo)
@@ -62,8 +60,7 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w 0)"
           git -c http.extraHeader="Authorization: Basic ${auth}" fetch --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
-      - name: Markdown and benchmark checks
-        if: needs.changes.outputs.docs == 'true'
+      - name: Markdown and chart checks
         run: |
           python3 .github/check-markdown.py
           if [[ -f bench/charts/generate.py ]]; then
