@@ -407,25 +407,27 @@ impl GitRegistry {
     fn summary(&self, name: &PackageName, release: &Release) -> PackageSummary {
         let mut options = release.build.options.clone();
         // Sidecars change the staged tree, so they key builds for lock planning and build alike.
-        options.insert(
-            "dorn.git-sidecars".into(),
-            format!(
-                "strip={};recipe={};patches={}",
-                release.source.strip_components,
-                release
-                    .build
-                    .recipe
-                    .map(|digest| digest.to_string())
-                    .unwrap_or_default(),
-                release
-                    .build
-                    .patches
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
+        let mut sidecars = format!(
+            "strip={};recipe={};patches={}",
+            release.source.strip_components,
+            release
+                .build
+                .recipe
+                .map(|digest| digest.to_string())
+                .unwrap_or_default(),
+            release
+                .build
+                .patches
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
         );
+        if let Some(path) = &release.build.source_subdir {
+            sidecars.push_str(";source_subdir=");
+            sidecars.push_str(path);
+        }
+        options.insert("dorn.git-sidecars".into(), sidecars);
         PackageSummary {
             id: PackageId {
                 name: name.clone(),

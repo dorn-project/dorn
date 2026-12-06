@@ -62,8 +62,8 @@ Git registries accept HTTPS, SSH, and local files or paths. Plaintext
   fetching.
 - See [examples/git-registry/README.md](../examples/git-registry/README.md) for
   a runnable local SHA-256 Git registry walkthrough.
-- Builds stage verified recipes and patches privately and honor the release's
-  strip count.
+- Builds stage verified recipes and patches privately, strip the requested
+  leading directories, and configure from `build.source_subdir` when set.
 
 ## Local and sparse TOML registry v1
 

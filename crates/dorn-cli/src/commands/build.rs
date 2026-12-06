@@ -131,6 +131,7 @@ pub(super) fn build(
                 package.clone(),
                 SourceSidecars {
                     strip_components: release.source.strip_components,
+                    source_subdir: release.build.source_subdir,
                     recipe,
                     patches,
                 },

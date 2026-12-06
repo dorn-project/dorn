@@ -7,8 +7,8 @@ use std::{
 };
 
 use dorn_cas::LocalCas;
-use dorn_core::{PackageId, SourceId};
-use dorn_index::{MANIFEST_PATH, Manifest};
+use dorn_core::{Digest, PackageId, SourceId};
+use dorn_index::{MANIFEST_PATH, Manifest, PackageIndex, package_index_path};
 use dorn_registry::{Error, GitRegistry, GitRegistryConfig, GitSnapshot, Registry, verify_archive};
 
 const IDENTITY: &str = "https://fixture.example.test/registry";
@@ -137,6 +137,32 @@ fn accepts_only_authenticated_or_local_transports() {
         assert!(open(&format!("{scheme}://example.test/registry")).is_ok());
     }
     assert!(open(&Upstream::new().url()).is_ok());
+}
+
+#[test]
+fn build_subdirectory_changes_the_sidecars_key() {
+    let upstream = Upstream::new();
+    let cache = tempfile::tempdir().unwrap();
+    let name = "demo/base".parse().unwrap();
+    let key = || {
+        open(&upstream, cache.path(), false, None)
+            .versions(&name)
+            .unwrap()[0]
+            .build
+            .options["dorn.git-sidecars"]
+            .clone()
+    };
+    upstream.publish(|_, _| {});
+    let root_key = key();
+    upstream.publish(|work, manifest| {
+        let path = work.join(package_index_path(&name));
+        let mut shard: PackageIndex = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        shard.versions[0].build.source_subdir = Some("build/cmake".into());
+        let bytes = shard.canonical_bytes().unwrap();
+        manifest.packages.insert(name.clone(), Digest::of(&bytes));
+        fs::write(path, bytes).unwrap();
+    });
+    assert_eq!(key(), format!("{root_key};source_subdir=build/cmake"));
 }
 
 #[test]
