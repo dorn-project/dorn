@@ -24,8 +24,7 @@ fixtures you run. See [the README](README.md#platform-support) for native eviden
   `crates/dorn-build/benches/graph.rs`.
 - [Benchmark methodology and reproduction](bench/README.md) covers package-manager
   comparisons, solver research and their result archives.
-- [ARCHITECTURE.md](ARCHITECTURE.md) owns contracts and accepted decisions.
-  [ROADMAP.md](ROADMAP.md) owns work items and prerequisites. CI lives in
+- [ARCHITECTURE.md](ARCHITECTURE.md) owns contracts and accepted decisions. CI lives in
   `.github/workflows/ci.yml`.
 - This repo uses SHA-256 object IDs. `actions/checkout` does not support them, so CI checks out manually.
 
@@ -52,7 +51,7 @@ cross-platform unit fixtures do not count as native verification.
 
 ```sh
 cargo test -p dorn-cli --test e2e -- --ignored
-cargo test -p dorn-cli --test phase3 -- --ignored
+cargo test -p dorn-cli --test workflows -- --ignored
 ```
 
 The networked build/cache fixtures need curl, CMake, and a native C/C++ toolchain.
@@ -60,7 +59,7 @@ Some also require Meson, Ninja, Make, or bubblewrap. See the [benchmark hub](ben
 for the Python benchmark suite's setup and test command.
 
 **Done:** formatting, Clippy with warnings denied, workspace tests, and the locked MSRV
-check pass; benchmark targets compile if touched; affected docs and roadmap status match
+check pass; benchmark targets compile if touched; affected docs match
 the implementation.
 
 ## Crate ownership
@@ -113,5 +112,4 @@ compatibility tests and examples. Current versions: ABI `abi-v1`, build key
 - Local publication must refuse duplicate versions.
   The SBOM reads provenance from the lock; it must not query mutable registry metadata.
 - Cross builds derive runtime from target headers and never invoke a target test or emulator.
-- Use Conventional Commits (e.g. `feat: add local binary cache lookup`). Keep commits
-  focused on the claimed roadmap item.
+- Use Conventional Commits (e.g. `feat: add local binary cache lookup`).

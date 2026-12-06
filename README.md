@@ -103,8 +103,7 @@ See [compatibility](docs/compatibility.md) for tested hosts, packages, and gaps.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing, and ownership,
-and [ROADMAP.md](ROADMAP.md) for open work.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing, and ownership.
 
 ## License
 

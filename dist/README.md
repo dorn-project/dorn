@@ -74,8 +74,8 @@ replay with `dorn lock --offline --locked`.
 
 ### 5. crates.io publishing order
 
-1. Remove `publish = false` from `[workspace.package]` in `Cargo.toml` (only
-   after coordinator approval for crates.io publication).
+1. For a crates.io release, remove `publish = false` from
+   `[workspace.package]` in `Cargo.toml`.
 2. Dry-run packaging (`cargo package --locked -p <crate>`) and publish in
    workspace dependency order (wait for each wave to appear in the crates.io
    index before starting the next):

@@ -377,36 +377,6 @@ none exists. Machines that hit the cap can therefore return a different lock
 from machines that complete the proof.
 Unsupported inputs and optimization errors also fall back.
 
-#### Evidence and research-only alternatives
-
-The [solver-baselines report](bench/results/solver/research/2026-12-05-linux-x86_64-solver-baselines.md)
-compares the same mandatory-package fixtures and lexicographic objective across
-ExactSolver, Clingo/ASP, RC2 weighted MaxSAT, Exact pseudo-Boolean, Z3 SMT, and
-CP-SAT. PubGrub + JointPlanner and newest-first Resolvo/CDCL are feasibility
-baselines scored afterward, not proofs of joint optimality. Spack is the main
-external concretizer comparison: its metadata-only cache markers exercise native
-reuse, but unit build counts cannot express weighted misses or penalize ABI
-relaxation, so its locks are also scored afterward.
-
-- Retained: [blockers and component decomposition](bench/results/solver/research/2026-12-05-linux-x86_64-solver-hybrid-decomposition.md),
-  [checkpointed refinement](bench/results/solver/research/2026-12-05-linux-x86_64-solver-exact-refinement.md),
-  [mandatory-path DP](bench/results/solver/research/2026-12-05-linux-x86_64-solver-path.md),
-  and the [reduced-model estimator cap](bench/results/solver/research/2026-12-05-linux-x86_64-solver-root-lp-estimate.md).
-  Clingo is the reference oracle; RC2 supplies an independent optimum check
-  where it finishes.
-- Benchmark only: cost-guided and random LNS are historical controls.
-  [Warm starts and LP bounds](bench/results/solver/research/2026-12-05-linux-x86_64-solver-gap-rerun.md#five-second-bounds-and-search-follow-up)
-  did not consistently improve both quality and resource use.
-  [LP-guided search](bench/results/solver/research/2026-12-05-linux-x86_64-solver-lp.md)
-  did not improve held-out dispatch; its bound certifies miss cost, not ABI
-  and version tie-breaks.
-- Dropped: SAT-core and dominance presolve did not show a repeatable win
-  ([baselines report](bench/results/solver/research/2026-12-05-linux-x86_64-solver-baselines.md)).
-  [Seeded walks](bench/results/solver/research/2026-12-05-linux-x86_64-solver-exact-refinement.md)
-  added work without improving the final result. [Exact windows and wider
-  separator DP](bench/results/solver/research/2026-12-05-linux-x86_64-solver-path.md)
-  did not demonstrate a general end-to-end improvement over the retained path DP.
-
 ### ADR-16 — Accepted: declarative-first recipes
 
 **Decision:** `dorn-recipe` v1 parses package and checksummed source/patch metadata,
@@ -717,8 +687,7 @@ digests support lazy incremental fetches, and upstream SHA-256/SHA-512
 pins plus BLAKE3 raw-archive addresses make metadata-only locks possible.
 Clients record registry identity, schema, commit OID and manifest
 digest, and retain each selected release's source pins and provenance.
-Build metadata comes from that exact snapshot, not the current ref. Registry
-publish tooling and client integration are separate roadmap items.
+Build metadata comes from that exact snapshot, not the current ref.
 
 **Per-user cache root:** `--cache-dir` takes precedence over `DORN_HOME`; otherwise
 Linux uses `$XDG_CACHE_HOME/dorn` (fallback `~/.cache/dorn`), macOS uses
@@ -958,12 +927,6 @@ builds reject arbitrary recipe steps. The executor never requests tests or confi
 an emulator. Upstream build scripts remain trusted code, not sandboxed; packages
 that require running their target binaries during configuration need a cross-build
 override or recipe. Use a separate install prefix when keeping multiple targets.
-
-X2 remote execution is deferred: matching target ABI alone does not describe a
-remote worker's host tools, SDK/sysroot, environment, or isolation. See
-[docs/remote-execution.md](docs/remote-execution.md) for the proposed threat
-model, worker-input content addressing, per-OS isolation, result trust, cache
-interaction, determinism checks, and open questions before implementation.
 
 ## 9. Open questions
 

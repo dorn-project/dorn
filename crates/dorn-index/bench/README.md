@@ -38,9 +38,7 @@ The manifest entry is the compressed object record printed by
 measure HTTP latency or a server that sends a lazy blob without a delta base;
 the standalone Git pack estimates the manifest transfer in the latter case.
 
-Keep the existing wire format for now. At 50,000 packages the cold manifest
+At 50,000 packages the cold manifest
 is about 2.1 MB in a Git pack, but with a negotiated base it accounts for
 under 5 KB even when 100 packages across 100 namespaces change. The rest
 of the 2.9 MB batch pack would not be fixed by sharding the manifest.
-Measure actual shallow/partial Git transport once the client is available
-before adding another manifest layout.
