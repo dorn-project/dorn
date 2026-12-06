@@ -520,16 +520,17 @@ fn convert_port(
             | "vcpkg_copy_tools"
             | "vcpkg_buildpath_length_warning" => {}
             "vcpkg_replace_string" => {
-                // Allow post-install metadata fixups under `${CURRENT_PACKAGES_DIR}/`,
-                // but quarantine source mutations under `${SOURCE_PATH}`.
-                if !args
+                // Allow only harmless post-install `.natvis` path fixups under `${CURRENT_PACKAGES_DIR}/`;
+                // quarantine source mutations and CMake config edits (e.g. `find_dependency`).
+                let is_harmless_natvis = args
                     .first()
                     .is_some_and(|p| p.starts_with("${CURRENT_PACKAGES_DIR}/"))
-                {
+                    && args.iter().skip(1).any(|a| a.contains(".natvis"));
+                if !is_harmless_natvis {
                     return Err((
                         Some(raw_version.to_owned()),
                         "dynamic_portfile".into(),
-                        "portfile mutates source files via vcpkg_replace_string".into(),
+                        "portfile mutates files via vcpkg_replace_string".into(),
                     ));
                 }
             }
