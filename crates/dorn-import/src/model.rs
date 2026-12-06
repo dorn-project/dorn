@@ -15,6 +15,9 @@ pub enum Ecosystem {
     Wrapdb,
     Xmake,
     Spack,
+    Buildroot,
+    Yocto,
+    Openwrt,
 }
 
 impl Ecosystem {
@@ -25,6 +28,9 @@ impl Ecosystem {
             Self::Wrapdb => "wrapdb",
             Self::Xmake => "xmake",
             Self::Spack => "spack",
+            Self::Buildroot => "buildroot",
+            Self::Yocto => "yocto",
+            Self::Openwrt => "openwrt",
         }
     }
 }

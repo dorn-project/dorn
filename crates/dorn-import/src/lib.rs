@@ -2,15 +2,18 @@
 //! for Dorn Git registry format v1.
 
 pub mod archive;
+pub mod buildroot;
 pub mod conan;
 pub mod dedup;
 pub mod model;
+pub mod openwrt;
 pub mod patch;
 pub mod spack;
 pub mod spdx_norm;
 pub mod vcpkg;
 pub mod wrapdb;
 pub mod xmake;
+pub mod yocto;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -141,6 +144,27 @@ pub fn run_import(
                 &mut quarantine,
             )?,
             Ecosystem::Spack => spack::scan_spack(
+                &src.path,
+                &src.upstream_url,
+                &src.upstream_revision,
+                &mut raw_candidates,
+                &mut quarantine,
+            )?,
+            Ecosystem::Buildroot => buildroot::scan_buildroot(
+                &src.path,
+                &src.upstream_url,
+                &src.upstream_revision,
+                &mut raw_candidates,
+                &mut quarantine,
+            )?,
+            Ecosystem::Yocto => yocto::scan_yocto(
+                &src.path,
+                &src.upstream_url,
+                &src.upstream_revision,
+                &mut raw_candidates,
+                &mut quarantine,
+            )?,
+            Ecosystem::Openwrt => openwrt::scan_openwrt(
                 &src.path,
                 &src.upstream_url,
                 &src.upstream_revision,
