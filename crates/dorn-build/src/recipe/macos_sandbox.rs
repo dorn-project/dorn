@@ -2,8 +2,9 @@ use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
     fmt::Write,
-    fs, io,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    fs::File,
+    io,
+    os::unix::ffi::OsStrExt,
     path::Path,
     process::Command,
 };
@@ -39,11 +40,51 @@ fn allow_path(
     let _ = writeln!(profile, "(allow {operation} ({filter} (param \"{name}\")))");
 }
 
+fn seed_xcrun_cache(build: &Path, developer: &Path, sdk: &Path) -> Result<(), Error> {
+    let destination = build.join("xcrun_db");
+    if destination.try_exists()? {
+        return Ok(());
+    }
+    let xcrun = |args: &[&str]| {
+        let output = Command::new("/usr/bin/xcrun")
+            .current_dir(developer)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("DEVELOPER_DIR", developer)
+            .env("SDKROOT", sdk)
+            .args(args)
+            .output()?;
+        if !output.status.success() {
+            return Err(Error::Recipe(format!(
+                "xcrun {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(output.stdout)
+    };
+    for compiler in ["clang", "clang++"] {
+        xcrun(&["--find", compiler])?;
+    }
+    let path = xcrun(&["--show-cache-path"])?;
+    let path = Path::new(OsStr::from_bytes(path.strip_suffix(b"\n").unwrap_or(&path)));
+    let mut source = match File::open(path) {
+        Ok(source) => source,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    let mut cache = tempfile::NamedTempFile::new_in(build)?;
+    io::copy(&mut source, &mut cache)?;
+    cache
+        .persist_noclobber(destination)
+        .map_err(|err| err.error)?;
+    Ok(())
+}
+
 pub(super) fn command(
     ctx: &BuildContext,
     program: &Path,
     mut vars: BTreeMap<OsString, OsString>,
-) -> Result<(Command, Option<tempfile::TempDir>), Error> {
+) -> Result<Command, Error> {
     let source = ctx.source_dir.canonicalize()?;
     let build = ctx.build_dir.canonicalize()?;
     let install = ctx.install_dir.canonicalize()?;
@@ -76,40 +117,8 @@ pub(super) fn command(
     {
         allow("file-read*", "literal", &tool.canonicalize()?);
     }
-    let mut shims = None;
     if let Some(sdk) = ctx.darwin_sdk_path() {
         allow("file-read*", "subpath", &sdk.canonicalize()?);
-        // A space-free path to the selected compiler works in unquoted Make recipes.
-        for (key, compiler) in [
-            ("CC", Some(&ctx.toolchain.cc)),
-            ("CXX", ctx.toolchain.cxx.as_ref()),
-        ] {
-            if let (Some(compiler), std::collections::btree_map::Entry::Vacant(var)) =
-                (compiler, vars.entry(key.into()))
-            {
-                let name = compiler.file_name().ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "missing compiler filename")
-                })?;
-                let dir = match &shims {
-                    Some(dir) => dir,
-                    None => shims.insert(tempfile::tempdir_in("/tmp")?),
-                };
-                let path = dir.path().join(name);
-                let compiler = shlex::bytes::try_quote(compiler.as_os_str().as_bytes())
-                    .map_err(io::Error::other)?;
-                fs::write(
-                    &path,
-                    [&b"#!/bin/sh\nexec "[..], &compiler, b" \"$@\"\n"].concat(),
-                )?;
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o500))?;
-                var.insert(path.into_os_string());
-            }
-        }
-        if let Some(dir) = &shims {
-            allow("file-read*", "subpath", &dir.path().canonicalize()?);
-        }
-        vars.entry("SDKROOT".into())
-            .or_insert_with(|| sdk.as_os_str().into());
     }
     let mut select = Command::new("/usr/bin/xcode-select");
     select.arg("-p").env_clear();
@@ -130,6 +139,14 @@ pub(super) fn command(
             &developer
         };
         allow("file-read*", "subpath", root);
+        if let Some(sdk) = ctx.darwin_sdk_path() {
+            // xcrun falls back to TMPDIR under Seatbelt; a cache miss starts xcodebuild.
+            seed_xcrun_cache(&build, &developer, sdk)?;
+            vars.entry("DEVELOPER_DIR".into())
+                .or_insert_with(|| developer.as_os_str().into());
+            vars.entry("SDKROOT".into())
+                .or_insert_with(|| sdk.as_os_str().into());
+        }
     }
     vars.insert("DORN_BUILD_DIR".into(), build.as_os_str().into());
     vars.insert("DORN_INSTALL_DIR".into(), install.into_os_string());
@@ -145,7 +162,7 @@ pub(super) fn command(
         .arg(profile)
         .arg("--")
         .arg(program);
-    Ok((command, shims))
+    Ok(command)
 }
 
 #[cfg(test)]

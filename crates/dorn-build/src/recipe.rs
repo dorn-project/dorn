@@ -338,10 +338,10 @@ fn process(
             ctx.install_dir.as_os_str().into(),
         );
     }
-    let (mut command, _shims) = if step.is_some() {
+    let mut command = if step.is_some() {
         step_command(ctx, program, vars)?
     } else {
-        (direct_command(ctx, program, vars), None)
+        direct_command(ctx, program, vars)
     };
     let path = ctx.build_dir.join("dorn-recipe.log");
     let mut log = OpenOptions::new()
@@ -409,10 +409,10 @@ fn step_command(
     ctx: &BuildContext,
     program: &Path,
     vars: BTreeMap<OsString, OsString>,
-) -> Result<(Command, Option<tempfile::TempDir>), Error> {
+) -> Result<Command, Error> {
     #[cfg(target_os = "linux")]
     if let Some(bwrap) = ctx.env.find_program(Path::new("bwrap")) {
-        return sandbox::command(ctx, &bwrap, program, vars).map(|command| (command, None));
+        return sandbox::command(ctx, &bwrap, program, vars);
     }
     #[cfg(target_os = "macos")]
     if Path::new(sandbox::LAUNCHER).try_exists()? {
@@ -422,7 +422,7 @@ fn step_command(
         return Err(Error::SandboxUnavailable);
     }
     eprintln!("warning: running unsandboxed recipe step {program:?}");
-    Ok((direct_command(ctx, program, vars), None))
+    Ok(direct_command(ctx, program, vars))
 }
 
 fn run_step(ctx: &BuildContext, step: &Step) -> Result<(), Error> {
@@ -1344,7 +1344,6 @@ link = ["mixed"]
         assert_eq!(
             step_command(&ctx, program, BTreeMap::new())
                 .unwrap()
-                .0
                 .get_program(),
             program.as_os_str()
         );
@@ -1410,8 +1409,9 @@ link = ["mixed"]
                     r#"
             test "$DECLARED" = allowed
             test -z "${DORN_TEST_AMBIENT+x}"
+            test -z "${CC+x}${CXX+x}"
             if /bin/cat "$1" || /usr/bin/touch "$2" || /usr/bin/touch readonly; then exit 1; fi
-            $CC main.c -o "$DORN_BUILD_DIR/hello"
+            /usr/bin/cc main.c -o "$DORN_BUILD_DIR/hello"
             "$DORN_BUILD_DIR/hello" > "$DORN_INSTALL_DIR/result"
             /usr/bin/touch "$TMPDIR/temp-output"
         "#,
