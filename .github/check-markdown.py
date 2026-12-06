@@ -168,13 +168,16 @@ def main():
         expected = {
             "README.md": ("Overview", "Performance", "Features", "Installation", "Quick Start",
                           "Platform Support", "Documentation", "Contributing", "License"),
-            "docs/benchmarks.md": ("Overview", "Dependency Resolution", "Memory Consumption",
-                                   "Cold Build", "Binary Cache Reuse", "Installation", "Storage Efficiency",
-                                   "Solution Quality", "Registry Performance", "Methodology and Limitations",
-                                   "Reproduction Instructions"),
-            "docs/solver.md": ("Optimization Problem", "Competitor Algorithms", "Solution Quality",
-                               "Optimality Proof Rate", "Time to Optimal Solution", "Memory Consumption",
-                               "Scalability", "Methodology", "Reproduction Instructions"),
+            "docs/performance/benchmarks.md": (
+                "Overview", "Dependency Resolution", "Memory Consumption", "Cold Build",
+                "Binary Cache Reuse", "Installation", "Storage Efficiency", "Solution Quality",
+                "Registry Performance", "Methodology and Limitations", "Reproduction Instructions",
+            ),
+            "docs/performance/solver.md": (
+                "Optimization Problem", "Competitor Algorithms", "Solution Quality",
+                "Optimality Proof Rate", "Time to Optimal Solution", "Memory Consumption",
+                "Scalability", "Methodology", "Reproduction Instructions",
+            ),
         }
         for filename, titles in expected.items():
             if tuple(title for level, title in headings(markdown(Path(filename))) if level == 2) != titles:

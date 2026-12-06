@@ -32,14 +32,14 @@ normalized joint objective. The last four describe the baselines below.
 | Spack 0.23.1 (Clingo 5.7.1 in benchmark environment) | Grounds package/configuration facts and concretization rules as answer set programming (ASP), then solves with Clingo. | Prioritized concretization penalties, including criteria for reuse and builds; not the normalized Dorn objective. | Optimum for the encoded ASP priorities when optimization completes; not a proof for another cost model. | [Spack concretizer](https://github.com/spack/spack/blob/v0.23.1/lib/spack/spack/solver/asp.py), [solver rules](https://github.com/spack/spack/blob/v0.23.1/lib/spack/spack/solver/concretize.lp) |
 | PubGrub 0.3.0 | Conflict-driven incompatibility learning, propagation, and non-chronological backtracking. | Version feasibility with provider ordering; the harness scores newest and cache-preferred candidates afterward. | Feasibility or incompatibility, not a proof of the minimum joint cost. | [Algorithm](https://github.com/dart-lang/pub/blob/master/doc/solver.md), [tested Rust crate](https://docs.rs/pubgrub/0.3.0/pubgrub/) |
 | Resolvo 0.12.2 | Dependency SAT using conflict-driven clause learning, with data structures influenced by libsolv. | In this harness, newest-first feasibility, then score the selected versions with their build choices. | Feasibility, not a proof of the minimum joint cost in this harness. | [Tested crate documentation](https://docs.rs/resolvo/0.12.2/resolvo/) |
-| Clingo 5.7.1 | Grounds answer set programs and searches stable models; the harness selects its unsatisfiable-core optimization strategy (`usc,one`). | Minimize the full lexicographic joint objective. | Optimal conditional on completed optimization; a timed-out incumbent is not a proof. | [Clingo source and README](https://github.com/potassco/clingo/tree/v5.7.1), [ASP guide](https://potassco.org/guide/), [encoding](../bench/solver/exact_adapters.py) |
-| RC2 (PySAT 1.8.dev24, Glucose3) | Core-guided weighted partial MaxSAT with relaxable cardinality constraints. | Minimize the exact weighted encoding of the three lexicographic costs. | Optimal if the MaxSAT search completes with an optimum; a timeout does not establish one. | [RC2 docs and papers](https://pysathq.github.io/docs/html/api/examples/rc2.html), [encoding](../bench/solver/exact_adapters.py) |
+| Clingo 5.7.1 | Grounds answer set programs and searches stable models; the harness selects its unsatisfiable-core optimization strategy (`usc,one`). | Minimize the full lexicographic joint objective. | Optimal conditional on completed optimization; a timed-out incumbent is not a proof. | [Clingo source and README](https://github.com/potassco/clingo/tree/v5.7.1), [ASP guide](https://potassco.org/guide/), [encoding](../../bench/solver/exact_adapters.py) |
+| RC2 (PySAT 1.8.dev24, Glucose3) | Core-guided weighted partial MaxSAT with relaxable cardinality constraints. | Minimize the exact weighted encoding of the three lexicographic costs. | Optimal if the MaxSAT search completes with an optimum; a timeout does not establish one. | [RC2 docs and papers](https://pysathq.github.io/docs/html/api/examples/rc2.html), [encoding](../../bench/solver/exact_adapters.py) |
 
 ## Solution Quality
 
-![Share of trials matching each graph's independently established optimal objective](../bench/charts/optimal-rate.svg)
+![Share of trials matching each graph's independently established optimal objective](../../bench/charts/optimal-rate.svg)
 
-![First-priority compile-miss cost above optimum for each 4,000-package graph](../bench/charts/optimality-gap.svg)
+![First-priority compile-miss cost above optimum for each 4,000-package graph](../../bench/charts/optimality-gap.svg)
 
 An optimal trial matches the full three-part reference vector, whether or not
 the solver proved it. The gap chart shows only the first objective; a zero
@@ -58,7 +58,7 @@ full optima without proving them.
 
 ## Optimality Proof Rate
 
-![Share of trials with a completed proof of optimality](../bench/charts/proof-rate.svg)
+![Share of trials with a completed proof of optimality](../../bench/charts/proof-rate.svg)
 
 | Solver | Proved | Feasible without proof | Timed out |
 | --- | ---: | ---: | ---: |
@@ -73,7 +73,7 @@ baselines are not joint proof engines.
 
 ## Time to Optimal Solution
 
-![Median end-to-end wall time for trials with a completed proof](../bench/charts/time-to-proof.svg)
+![Median end-to-end wall time for trials with a completed proof](../../bench/charts/time-to-proof.svg)
 
 | Solver | Median wall s, proved trials only | Trials included |
 | --- | ---: | ---: |
@@ -89,7 +89,7 @@ a matched speed ratio.
 
 ## Memory Consumption
 
-![Median process peak RSS across five-second trials, including timeouts](../bench/charts/solver-memory.svg)
+![Median process peak RSS across five-second trials, including timeouts](../../bench/charts/solver-memory.svg)
 
 | Solver | Median peak RSS (MiB) |
 | --- | ---: |
@@ -104,7 +104,7 @@ the other two proof engines in this matrix.
 
 ## Scalability
 
-![Dorn median wall time across synthetic graphs of 250, 1,000 and 4,000 packages](../bench/charts/scalability.svg)
+![Dorn median wall time across synthetic graphs of 250, 1,000 and 4,000 packages](../../bench/charts/scalability.svg)
 
 | Packages | Dorn median wall s | Proven trials |
 | ---: | ---: | ---: |
@@ -118,8 +118,8 @@ scalability chart.
 
 ## Methodology
 
-The [solver results](../bench/results/solver/2026-12-05-linux-x86_64-solver-final.md)
-and [raw trials](../bench/results/solver/2026-12-05-linux-x86_64-solver-final.json)
+The [solver results](../../bench/results/solver/2026-12-05-linux-x86_64-solver-final.md)
+and [raw trials](../../bench/results/solver/2026-12-05-linux-x86_64-solver-final.json)
 record three trials per fixture at 1, 5, and 30 seconds on Linux x86-64. The
 figures here show the five-second slice: 15 synthetic graphs and two
 1,000-package extracts from vcpkg and Spack. Compile costs and cache states are
@@ -133,6 +133,6 @@ the same fixed five-second optimization budget in the CLI.
 
 ## Reproduction Instructions
 
-See the [pinned solver setup](../bench/README.md#reproduce) and
-[solver reproduction recipes](../bench/solver/README.md), which include
+See the [pinned solver setup](../../bench/README.md#reproduce) and
+[solver reproduction recipes](../../bench/solver/README.md), which include
 a longer-budget independent proof check.

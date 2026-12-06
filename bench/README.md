@@ -3,8 +3,8 @@
 Published performance results are **Linux x86-64 only**. Commands run from
 the repository root.
 
-For the public figures and methodology, see [Package Manager Performance](../docs/benchmarks.md)
-and [Solver Performance](../docs/solver.md). Regenerate the checked-in SVG charts
+For the public figures and methodology, see [Package Manager Performance](../docs/performance/benchmarks.md)
+and [Solver Performance](../docs/performance/solver.md). Regenerate the checked-in SVG charts
 with `python3 -B bench/charts/generate.py`. Check that regeneration is
 byte-identical with `python3 -B -m unittest discover -s bench/charts`.
 

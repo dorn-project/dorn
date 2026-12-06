@@ -1,0 +1,12 @@
+{
+  "title": "Guides",
+  "pages": [
+    "managing-dependencies",
+    "offline-workflows",
+    "local-registries-and-publishing",
+    "binary-caches",
+    "sbom",
+    "migrating",
+    "security"
+  ]
+}

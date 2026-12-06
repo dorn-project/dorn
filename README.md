@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/dorn-project/dorn?include_prereleases)](https://github.com/dorn-project/dorn/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-informational)](#platform-support)
 
-[Website](https://dorn-project.github.io/) · [Documentation](https://dorn-project.github.io/docs/) · [Benchmarks](docs/benchmarks.md) · [Registry](https://github.com/dorn-project/registry)
+[Website](https://dorn-project.github.io/) · [Documentation](https://dorn-project.github.io/docs/) · [Benchmarks](docs/performance/benchmarks.md) · [Registry](https://github.com/dorn-project/registry)
 
 ## Overview
 
@@ -22,7 +22,7 @@ with the package's existing build system.
 On Linux x86-64, Dorn took **0.147 s** to resolve a 64-package lower-only
 graph, **4.168 s** to cold-build zlib, fmt, and LZ4, and **0.010 s** to reuse
 cached binaries. These are medians; build and cache phases differ by tool.
-See the [full benchmark report](docs/benchmarks.md) for workloads, results,
+See the [full benchmark report](docs/performance/benchmarks.md) for workloads, results,
 and reproduction instructions.
 
 ## Features
@@ -41,7 +41,18 @@ and reproduction instructions.
 
 ## Installation
 
-Install a prebuilt binary on Linux or macOS:
+Before 0.1.0 is published, build from a checkout with Rust 1.85 or newer:
+
+```sh
+cargo install --path crates/dorn-cli --locked
+dorn --help
+```
+
+Building packages from source also needs a C/C++ toolchain and the package's
+build tools.
+
+The following GitHub Release installers will work after 0.1.0 is published.
+On Linux or macOS:
 
 ```sh
 curl -fsSL https://github.com/dorn-project/dorn/releases/latest/download/install.sh | sh
@@ -52,16 +63,6 @@ On Windows, in PowerShell:
 ```powershell
 irm https://github.com/dorn-project/dorn/releases/latest/download/install.ps1 | iex
 ```
-
-To build from a checkout with Rust 1.85 or newer:
-
-```sh
-cargo install --path crates/dorn-cli --locked
-dorn --help
-```
-
-Building packages from source also needs a C/C++ toolchain and the package's
-build tools.
 
 ## Quick Start
 
@@ -104,14 +105,14 @@ cc main.c -I.dorn/prefix/include .dorn/prefix/lib/libgreet.a -o app
 | macOS ARM64 | Apple Clang, CMake, Meson and Autotools; shared-library relocation |
 | Windows x86-64 | MSVC and clang-cl, CMake and MSBuild; DLL consumers |
 
-See [compatibility](docs/compatibility.md) for tested hosts, packages, and gaps.
+See [platforms and toolchains](docs/getting-started/platforms.md) for platform guidance.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md) · [Manifest and lockfile](docs/manifest-and-lock.md) · [Configuration](docs/reference/configuration.md)
-- [Registries and binary caches](docs/registries.md) · [Migration](docs/migration.md) · [Troubleshooting](docs/troubleshooting.md)
-- [Core concepts](docs/concepts.md) · [Security](docs/security.md) · [Architecture](ARCHITECTURE.md)
-- [Package manager benchmarks](docs/benchmarks.md) · [Solver benchmarks](docs/solver.md)
+- [Getting started](docs/getting-started/quickstart.md) · [Manifest](docs/reference/manifest.md) · [Lockfile](docs/reference/lockfile.md) · [Configuration](docs/configuration.md)
+- [Registries](docs/reference/registry.md) · [Binary caches](docs/guides/binary-caches.md) · [Migration](docs/guides/migrating.md) · [Troubleshooting](docs/troubleshooting.md)
+- [Dependency resolution](docs/concepts/resolution-and-lockfiles.md) · [Security](docs/guides/security.md) · [Architecture](ARCHITECTURE.md)
+- [Package manager benchmarks](docs/performance/benchmarks.md) · [Solver benchmarks](docs/performance/solver.md)
 - [Release packaging](dist/README.md)
 
 ## Contributing
