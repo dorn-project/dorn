@@ -642,6 +642,8 @@ fn check_untranslatable_python(
                             ));
                         }
                     }
+                } else {
+                    return Some(format!("generate() sets dynamic CMake variable: {trimmed}"));
                 }
             }
         }
