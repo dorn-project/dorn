@@ -22,6 +22,7 @@ dorn-cas.workspace = true
 dorn-cache.workspace = true
 dorn-planner.workspace = true
 flate2.workspace = true
+liblzma.workspace = true
 shlex.workspace = true
 tar.workspace = true
 tempfile.workspace = true

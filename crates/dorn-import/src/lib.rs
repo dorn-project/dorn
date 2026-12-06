@@ -13,8 +13,13 @@
 //! Append one candidate per supported C/C++ release, with the original ecosystem
 //! name, normalized version and license, feed provenance, supported build backend
 //! and dependencies using their ecosystem names. Supply a strict HTTPS source URL
-//! and at least one hex SHA-256/SHA-512 pin from upstream or independently verified
-//! archive bytes. Hashing a download alone is not verification. Include the
+//! for a .tar.gz/.tgz, .tar.xz, or ZIP. Provide hex SHA-256/SHA-512 for those exact
+//! bytes, or a legacy hex SHA-1 (download check only). The importer downloads and
+//! verifies the archive against the expected hash; scanners need not download it.
+//! If no upstream hash exists, set `allow_unpinned` only for a version-specific
+//! upstream archive. Its computed pin is recorded and ranks below an upstream pin.
+//! For cppget only consider original upstream sources with a supported backend,
+//! never build2 repacks. Include the
 //! homepage and project repository when known. Leave Repology identity unset if
 //! unknown; Repology supplies identity and version signals, not recipes or hashes.
 //!
@@ -50,7 +55,7 @@ use dorn_index::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    archive::{ArchiveCache, VerifiedArchive, fetch_and_verify},
+    archive::{ArchiveCache, ExpectedHashes, VerifiedArchive, fetch_and_verify},
     dedup::{Canonicalizer, PackageProvenance, SelectedCandidate, deduplicate},
     model::{Ecosystem, QuarantineEntry, RawCandidate},
 };
@@ -153,6 +158,15 @@ fn scan_source(
             wrapdb::scan_wrapdb(path, url, rev, &config.wrapdb_licenses, out, skips)
         }
         ecosystem => Err(format!("no adapter for ecosystem {}", ecosystem.as_str())),
+    }
+}
+
+fn expected_hashes(candidate: &RawCandidate) -> ExpectedHashes<'_> {
+    ExpectedHashes {
+        sha1: candidate.sha1.as_deref(),
+        sha256: candidate.sha256.as_deref(),
+        sha512: candidate.sha512.as_deref(),
+        allow_unpinned: candidate.allow_unpinned,
     }
 }
 
@@ -272,32 +286,25 @@ pub fn run_import(
     };
 
     // Flatten tasks for parallel archive verification.
-    let mut verify_targets: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut verify_targets = Vec::new();
     let mut seen_keys: BTreeSet<String> = BTreeSet::new();
     for (_, list) in &pkg_list {
         for sc in list {
-            let key = ArchiveCache::key(
-                &sc.winner.source_url,
-                sc.winner.sha256.as_deref(),
-                sc.winner.sha512.as_deref(),
-            );
+            let expected = expected_hashes(&sc.winner);
+            let key = expected.key(&sc.winner.source_url);
             let cache_fresh = cache
                 .entries
                 .get(&key)
                 .is_some_and(|v| !opts.verify_archives || v.root_files_checked);
             if cache_fresh {
                 stats.archive_cache_hits += 1;
-            } else if opts.verify_archives && seen_keys.insert(key) {
-                verify_targets.push((
-                    sc.winner.source_url.clone(),
-                    sc.winner.sha256.clone(),
-                    sc.winner.sha512.clone(),
-                ));
+            } else if opts.verify_archives && seen_keys.insert(key.clone()) {
+                verify_targets.push((key, sc.winner.source_url.as_str(), expected));
             }
         }
     }
 
-    type FetchedEntry = (String, Option<String>, Option<String>, VerifiedArchive);
+    type FetchedEntry = (String, VerifiedArchive);
     let fetch_errors: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
     let new_cache_entries: Mutex<Vec<FetchedEntry>> = Mutex::new(Vec::new());
 
@@ -316,19 +323,13 @@ pub fn run_import(
         std::thread::scope(|s| {
             for chunk in verify_targets.chunks(chunk_size) {
                 s.spawn(move || {
-                    for (url, sha256, sha512) in chunk {
-                        let key = ArchiveCache::key(url, sha256.as_deref(), sha512.as_deref());
-                        match fetch_and_verify(url, sha256.as_deref(), sha512.as_deref()) {
+                    for (key, url, expected) in chunk {
+                        match fetch_and_verify(url, *expected) {
                             Ok(verified) => {
-                                new_cache_ref.lock().unwrap().push((
-                                    url.clone(),
-                                    sha256.clone(),
-                                    sha512.clone(),
-                                    verified,
-                                ));
+                                new_cache_ref.lock().unwrap().push((key.clone(), verified));
                             }
                             Err(err) => {
-                                fetch_errors_ref.lock().unwrap().insert(key, err);
+                                fetch_errors_ref.lock().unwrap().insert(key.clone(), err);
                             }
                         }
                         let mut c = done_counter.lock().unwrap();
@@ -344,9 +345,7 @@ pub fn run_import(
 
     let fetched = new_cache_entries.into_inner().unwrap();
     stats.archive_fetches = fetched.len();
-    for (url, sha256, sha512, verified) in fetched {
-        cache.insert(&url, sha256.as_deref(), sha512.as_deref(), verified);
-    }
+    cache.entries.extend(fetched);
     let errors_map = fetch_errors.into_inner().unwrap();
     stats.archive_failures = errors_map.len();
 
@@ -396,11 +395,7 @@ pub fn run_import(
             if versions_by_str.contains_key(&ver_str) {
                 continue;
             }
-            let key = ArchiveCache::key(
-                &sc.winner.source_url,
-                sc.winner.sha256.as_deref(),
-                sc.winner.sha512.as_deref(),
-            );
+            let key = expected_hashes(&sc.winner).key(&sc.winner.source_url);
             let verified = match cache.entries.get(&key) {
                 Some(v) => v.clone(),
                 None => {

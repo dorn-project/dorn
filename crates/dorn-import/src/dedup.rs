@@ -17,6 +17,8 @@ pub struct PackageProvenance {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct VersionProvenance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash_origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidecar_dir: Option<String>,
     pub selected_ecosystem: Ecosystem,
     pub selected_ref: String,
@@ -207,11 +209,15 @@ pub fn deduplicate(
 
     let mut selected = Vec::with_capacity(grouped.len());
     for ((canonical_name, _ver_str), mut group) in grouped {
-        // Higher faithfulness first; break ties by ecosystem preference (vcpkg < conan < wrapdb < xmake < spack),
+        // Upstream-pinned archives first, then higher faithfulness; break ties by ecosystem preference
         // then deterministic upstream_ref.
         group.sort_by(|a, b| {
-            b.faithfulness
-                .cmp(&a.faithfulness)
+            let unpinned = |candidate: &RawCandidate| {
+                candidate.sha1.is_none() && candidate.sha256.is_none() && candidate.sha512.is_none()
+            };
+            unpinned(a)
+                .cmp(&unpinned(b))
+                .then_with(|| b.faithfulness.cmp(&a.faithfulness))
                 .then_with(|| a.ecosystem.cmp(&b.ecosystem))
                 .then_with(|| a.upstream_ref.cmp(&b.upstream_ref))
         });
@@ -237,10 +243,15 @@ pub fn deduplicate(
                 .map(|p| format!("{} (score {})", p.ecosystem.as_str(), p.faithfulness))
                 .collect();
             format!(
-                "selected {} (score {}, backend {}) over {}",
+                "selected {} (score {}, backend {}, {}) over {}",
                 winner.ecosystem.as_str(),
                 winner.faithfulness,
                 winner.backend.as_str(),
+                if winner.sha1.is_some() || winner.sha256.is_some() || winner.sha512.is_some() {
+                    "upstream pin"
+                } else {
+                    "computed pin"
+                },
                 others.join(", ")
             )
         } else {
@@ -253,6 +264,14 @@ pub fn deduplicate(
         };
 
         let provenance = VersionProvenance {
+            hash_origin: (winner.sha256.is_none() && winner.sha512.is_none()).then(|| {
+                if winner.sha1.is_some() {
+                    "upstream_sha1"
+                } else {
+                    "computed"
+                }
+                .to_owned()
+            }),
             sidecar_dir: (!winner.patches.is_empty())
                 .then(|| dorn_index::release_dir(&canonical_name, &winner.version)),
             selected_ecosystem: winner.ecosystem,

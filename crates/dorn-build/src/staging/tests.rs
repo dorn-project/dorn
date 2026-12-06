@@ -38,6 +38,22 @@ fn zip(paths: &[&str]) -> Vec<u8> {
 }
 
 #[test]
+fn stages_xz_with_the_same_tar_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+    let bytes = tar(&[("wrapper/main.c", EntryType::Regular, b"source")]);
+    let mut encoder = liblzma::write::XzEncoder::new(Vec::new(), 1);
+    io::copy(&mut MultiGzDecoder::new(bytes.as_slice()), &mut encoder).unwrap();
+    let bytes = encoder.finish().unwrap();
+    let digest = cas.put_bytes(&bytes).unwrap();
+    let dest = dir.path().join("dest");
+    stage_source(&cas, &digest, &dest).unwrap();
+    assert_eq!(fs::read(dest.join("main.c")).unwrap(), b"source");
+    let truncated = cas.put_bytes(&bytes[..bytes.len() - 2]).unwrap();
+    assert!(stage_source(&cas, &truncated, &dir.path().join("truncated")).is_err());
+}
+
+#[test]
 fn stages_both_formats_and_strips_only_the_enclosing_directory() {
     let dir = tempfile::tempdir().unwrap();
     let cas = LocalCas::open(dir.path().join("cas")).unwrap();

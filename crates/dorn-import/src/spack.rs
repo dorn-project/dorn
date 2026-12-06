@@ -303,6 +303,8 @@ fn parse_spack_package(
             source_url,
             sha256: Some(sha256),
             sha512: None,
+            sha1: None,
+            allow_unpinned: false,
             backend,
             options: BTreeMap::new(),
             patches: Vec::new(),
