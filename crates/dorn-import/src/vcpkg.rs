@@ -700,6 +700,7 @@ fn convert_port(
         sha1: None,
         allow_unpinned: false,
         backend,
+        detect_backend: false,
         options,
         patches,
         dependencies,

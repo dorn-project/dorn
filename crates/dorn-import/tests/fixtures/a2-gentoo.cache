@@ -1,0 +1,6 @@
+DESCRIPTION=Small C++ library
+INHERIT=cmake-multilib
+KEYWORDS=amd64
+LICENSE=MIT
+SRC_URI=https://github.com/example/tiny/archive/v1.0.tar.gz -> tiny-1.0.tar.gz
+RDEPEND=>=dev-libs/dep-1.2:0 optional? ( dev-libs/ignored )

@@ -29,6 +29,9 @@
 //! never build2 repacks. Include the homepage and project repository when known.
 //! Leave the Repology identity unset if unknown; Repology supplies identity and
 //! version signals, not recipes or hashes.
+//! Set `detect_backend` with `Backend::Recipe` as a placeholder when the backend
+//! must be inferred from the verified archive. When language is also unknown,
+//! the importer requires independent C/C++ identity corroboration.
 //!
 //! Append a quarantine entry for each unsupported or invalid C/C++ recipe or
 //! release, then continue. Skip unrelated packages; return `Err` for source-wide
@@ -36,16 +39,29 @@
 //! patches or build scripts.
 
 pub mod archive;
+pub mod buildroot;
+pub mod cget;
 pub mod conan;
+pub mod cppget;
 pub mod dedup;
+pub mod freebsd;
+pub mod gentoo;
+pub mod guix;
+pub mod homebrew;
+pub mod hunter;
+pub mod macports;
 pub mod model;
+pub mod nixpkgs;
+pub mod openwrt;
 pub mod patch;
+pub mod pkgsrc;
 pub mod repology;
 pub mod spack;
 pub mod spdx_norm;
 pub mod vcpkg;
 pub mod wrapdb;
 pub mod xmake;
+pub mod yocto;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -77,6 +93,10 @@ pub struct ImportConfig {
     pub canonical_names: BTreeMap<String, String>,
     #[serde(default)]
     pub wrapdb_licenses: BTreeMap<String, String>,
+    #[serde(default)]
+    pub hunter_licenses: BTreeMap<String, String>,
+    #[serde(default)]
+    pub cget_licenses: BTreeMap<String, String>,
     #[serde(default)]
     pub allow_packages: Vec<String>,
     #[serde(default)]
@@ -164,6 +184,21 @@ fn scan_source(
         Ecosystem::Wrapdb => {
             wrapdb::scan_wrapdb(path, url, rev, &config.wrapdb_licenses, out, skips)
         }
+        Ecosystem::Hunter => {
+            hunter::scan_hunter(path, url, rev, &config.hunter_licenses, out, skips)
+        }
+        Ecosystem::Build2 => cppget::scan_cppget(path, url, rev, out, skips),
+        Ecosystem::Cget => cget::scan_cget(path, url, rev, &config.cget_licenses, out, skips),
+        Ecosystem::Buildroot => buildroot::scan_buildroot(path, url, rev, out, skips),
+        Ecosystem::Yocto => yocto::scan_yocto(path, url, rev, out, skips),
+        Ecosystem::Openwrt => openwrt::scan_openwrt(path, url, rev, out, skips),
+        Ecosystem::Nixpkgs => nixpkgs::scan_nixpkgs(path, url, rev, out, skips),
+        Ecosystem::Guix => guix::scan_guix(path, url, rev, out, skips),
+        Ecosystem::Gentoo => gentoo::scan_gentoo(path, url, rev, out, skips),
+        Ecosystem::Freebsd => freebsd::scan_freebsd(path, url, rev, out, skips),
+        Ecosystem::Pkgsrc => pkgsrc::scan_pkgsrc(path, url, rev, out, skips),
+        Ecosystem::Macports => macports::scan_macports(path, url, rev, out, skips),
+        Ecosystem::Homebrew => homebrew::scan_homebrew(path, url, rev, out, skips),
         ecosystem => Err(format!("no adapter for ecosystem {}", ecosystem.as_str())),
     }
 }
@@ -175,6 +210,82 @@ fn expected_hashes(candidate: &RawCandidate) -> ExpectedHashes<'_> {
         sha512: candidate.sha512.as_deref(),
         allow_unpinned: candidate.allow_unpinned,
     }
+}
+
+fn candidate_skip(candidate: &RawCandidate, category: &str, reason: &str) -> QuarantineEntry {
+    QuarantineEntry {
+        ecosystem: candidate.ecosystem,
+        upstream_name: candidate.upstream_name.clone(),
+        version: Some(candidate.version.to_string()),
+        upstream_ref: candidate.upstream_ref.clone(),
+        category: category.into(),
+        reason: reason.into(),
+    }
+}
+
+fn corroborate_candidates(
+    candidates: &mut Vec<RawCandidate>,
+    quarantine: &mut Vec<QuarantineEntry>,
+) {
+    let identities = |c: &RawCandidate| {
+        let slug = c
+            .repo_url
+            .as_deref()
+            .and_then(model::github_slug)
+            .or_else(|| model::github_slug(&c.source_url))
+            .or_else(|| c.homepage.as_deref().and_then(model::github_slug));
+        c.repology_project
+            .iter()
+            .map(|project| format!("repology:{project}"))
+            .chain(slug.map(|slug| format!("github:{slug}")))
+            .collect::<Vec<_>>()
+    };
+    let mut known = BTreeMap::<_, BTreeMap<_, BTreeSet<_>>>::new();
+    for c in candidates.iter().filter(|c| !c.detect_backend) {
+        for identity in identities(c) {
+            known
+                .entry(identity)
+                .or_default()
+                .entry(c.version.clone())
+                .or_default()
+                .insert(c.license.clone());
+        }
+    }
+    candidates.retain_mut(|c| {
+        if !c.detect_backend {
+            return true;
+        }
+        let matches: Vec<_> = identities(c)
+            .iter()
+            .filter_map(|id| known.get(id))
+            .collect();
+        if c.language.is_none() && matches.is_empty() {
+            quarantine.push(candidate_skip(
+                c,
+                "unknown_language",
+                "no corroborating C/C++ project identity",
+            ));
+            return false;
+        }
+        if c.license.is_empty() {
+            let licenses: BTreeSet<_> = matches
+                .iter()
+                .filter_map(|versions| versions.get(&c.version))
+                .flatten()
+                .filter(|license| !license.is_empty())
+                .collect();
+            if licenses.len() != 1 {
+                quarantine.push(candidate_skip(
+                    c,
+                    "missing_license",
+                    "no unambiguous license for this upstream version",
+                ));
+                return false;
+            }
+            c.license = (*licenses.first().unwrap()).clone();
+        }
+        true
+    });
 }
 
 /// Run the full multi-ecosystem import, deduplication, archive verification,
@@ -252,6 +363,7 @@ pub fn run_import(
         stats.repology_newer_projects = repology.newer_projects;
     }
 
+    corroborate_candidates(&mut raw_candidates, &mut quarantine);
     let canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
 
     let mut allow: BTreeSet<String> = config.allow_packages.iter().cloned().collect();
@@ -397,7 +509,7 @@ pub fn run_import(
 
         let mut sidecars_to_write: Vec<(PathBuf, Vec<u8>)> = Vec::new();
 
-        for sc in candidates_for_pkg {
+        for mut sc in candidates_for_pkg {
             let ver_str = sc.winner.version.to_string();
             if versions_by_str.contains_key(&ver_str) {
                 continue;
@@ -421,6 +533,32 @@ pub fn run_import(
                     continue;
                 }
             };
+
+            if sc.winner.detect_backend {
+                let backend = [
+                    ("CMakeLists.txt", dorn_index::Backend::Cmake),
+                    ("meson.build", dorn_index::Backend::Meson),
+                    ("configure", dorn_index::Backend::Autotools),
+                ]
+                .into_iter()
+                .find_map(|(marker, backend)| {
+                    verified.root_files.contains(marker).then_some(backend)
+                });
+                let Some(backend) = backend else {
+                    quarantine.push(candidate_skip(
+                        &sc.winner,
+                        "missing_root_build_file",
+                        "verified archive lacks a supported root build file",
+                    ));
+                    continue;
+                };
+                sc.provenance.selection_reason = sc
+                    .provenance
+                    .selection_reason
+                    .replace("backend recipe", &format!("backend {}", backend.as_str()));
+                sc.winner.backend = backend;
+                sc.provenance.candidates[0].backend = backend.as_str().to_owned();
+            }
 
             // Verify root build-system marker file whenever archive layout was inspected.
             if verified.root_files_checked || !verified.root_files.is_empty() {

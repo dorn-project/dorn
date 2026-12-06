@@ -353,6 +353,7 @@ mod tests {
             sha1: None,
             allow_unpinned: false,
             backend: dorn_index::Backend::Cmake,
+            detect_backend: false,
             options: BTreeMap::new(),
             patches: vec![],
             dependencies: vec![],

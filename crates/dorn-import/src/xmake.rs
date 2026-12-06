@@ -290,6 +290,7 @@ fn parse_xmake_lua(
             sha1: None,
             allow_unpinned: false,
             backend,
+            detect_backend: false,
             options: options.clone(),
             patches: Vec::new(),
             dependencies: deps.clone(),
