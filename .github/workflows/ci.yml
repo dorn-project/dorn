@@ -62,6 +62,7 @@ jobs:
           git checkout --detach FETCH_HEAD
       - name: Markdown and chart checks
         run: |
+          python3 -B -m unittest discover -s .github -p test_check_markdown.py
           python3 .github/check-markdown.py
           if [[ -f bench/charts/generate.py ]]; then
             python3 -B bench/charts/generate.py --check
