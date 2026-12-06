@@ -153,7 +153,7 @@ WAN or comparator measurement. Counts include transitive dependencies.
 | Incremental sync, 834 → 836 registry entries | 0.078 [0.076, 0.083] | 10.75 | 28 | 0.49 |
 | Offline lock, 20 requested | 0.034 [0.033, 0.040] | 11.00 | 28 | 0.35 |
 
-The cached 20-root resolution took 34 ms offline, versus 134 ms when
+The cached 20-root resolution took 0.034 s offline, versus 0.134 s when
 starting with an empty cache on the same fixture.
 
 ## Methodology and Limitations
