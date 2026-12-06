@@ -1,20 +1,9 @@
-#[path = "../src/alpine.rs"]
-mod alpine;
-#[path = "../src/arch.rs"]
-mod arch;
-#[path = "../src/conda_forge.rs"]
-mod conda_forge;
-#[path = "../src/debian.rs"]
-mod debian;
-#[path = "../src/msys2.rs"]
-mod msys2;
-
 use std::{fs, path::Path};
 
 use dorn_import::{
-    archive,
-    model::{self, Ecosystem, QuarantineEntry, RawCandidate},
-    spdx_norm,
+    alpine, arch, conda_forge, debian,
+    model::{Ecosystem, QuarantineEntry, RawCandidate},
+    msys2,
 };
 use dorn_index::Backend;
 

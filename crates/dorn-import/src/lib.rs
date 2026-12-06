@@ -41,11 +41,15 @@
 //! failures (e.g. a missing input root). New adapters import metadata only, not
 //! patches or build scripts.
 
+pub mod alpine;
+pub mod arch;
 pub mod archive;
 pub mod buildroot;
 pub mod cget;
 pub mod conan;
+pub mod conda_forge;
 pub mod cppget;
+pub mod debian;
 pub mod dedup;
 pub mod freebsd;
 pub mod gentoo;
@@ -55,6 +59,7 @@ pub mod homebrew;
 pub mod hunter;
 pub mod macports;
 pub mod model;
+pub mod msys2;
 pub mod nixpkgs;
 pub mod openwrt;
 pub mod patch;
@@ -208,6 +213,11 @@ fn scan_source(
         Ecosystem::Pkgsrc => pkgsrc::scan_pkgsrc(path, url, rev, out, skips),
         Ecosystem::Macports => macports::scan_macports(path, url, rev, out, skips),
         Ecosystem::Homebrew => homebrew::scan_homebrew(path, url, rev, out, skips),
+        Ecosystem::Debian => debian::scan_debian(path, url, rev, out, skips),
+        Ecosystem::Alpine => alpine::scan_alpine(path, url, rev, out, skips),
+        Ecosystem::Arch => arch::scan_arch(path, url, rev, out, skips),
+        Ecosystem::Msys2 => msys2::scan_msys2(path, url, rev, out, skips),
+        Ecosystem::CondaForge => conda_forge::scan_conda_forge(path, url, rev, out, skips),
         ecosystem => Err(format!("no adapter for ecosystem {}", ecosystem.as_str())),
     }
 }

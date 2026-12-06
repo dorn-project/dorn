@@ -44,17 +44,17 @@ fn rejects_enabled_source_without_an_adapter() {
     let config: ImportConfig = toml::from_str(
         r#"
         [[sources]]
-        ecosystem = "conda-forge"
+        ecosystem = "clib"
         path = "snapshot"
         upstream_url = "https://example.org/metadata"
         upstream_revision = "snapshot-sha256"
         "#,
     )
     .unwrap();
-    assert_eq!(config.sources[0].ecosystem, Ecosystem::CondaForge);
+    assert_eq!(config.sources[0].ecosystem, Ecosystem::Clib);
     let output = tempfile::tempdir().unwrap();
     let err = run_import(&config, output.path(), &RunOptions::default()).unwrap_err();
-    assert_eq!(err, "no adapter for ecosystem conda-forge");
+    assert_eq!(err, "no adapter for ecosystem clib");
 }
 
 #[test]
