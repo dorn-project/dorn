@@ -47,8 +47,9 @@ See [platforms and toolchains](platforms.md) before you build packages.
 
 After the Dorn project publishes 0.1.0, get a prebuilt binary from
 [GitHub Releases](https://github.com/dorn-project/dorn/releases).
-The release targets x64 and ARM64 Linux, Intel and Apple silicon Macs, and x64
-Windows. You don't need Rust to use a prebuilt binary.
+The release includes x64 and ARM64 binaries for Linux, macOS, and Windows.
+On macOS, choose x64 for Intel or ARM64 for Apple silicon. You don't need
+Rust to use a prebuilt binary.
 
 Once the release includes the installer scripts, run the following on Linux
 or macOS:

@@ -79,6 +79,18 @@ See [work offline](guides/offline-workflows.md) for the full workflow.
 
 ## Integrity and verification
 
+### Archive download returns a web page
+
+```text
+error: expected an archive, got HTML from <URL>
+```
+
+The server returned a web page instead of the source archive, such as a bot
+check, a sign-in page, or a mirror error. Open the URL in a browser to see
+what the server returned. If the registry offers another trusted mirror for
+the same archive, use that mirror. Report the failing URL to the registry
+maintainer so they can update the source location.
+
 ### Source checksum mismatch
 
 ```text

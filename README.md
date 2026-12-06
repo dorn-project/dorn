@@ -44,6 +44,8 @@ and reproduction instructions.
 Before 0.1.0 is published, build from a checkout with Rust 1.85 or newer:
 
 ```sh
+git clone https://github.com/dorn-project/dorn
+cd dorn
 cargo install --path crates/dorn-cli --locked
 dorn --help
 ```
@@ -97,11 +99,11 @@ to link zlib from that prefix with CMake or a compiler command.
 
 ## Platform support
 
-| Platform | Native support highlights |
-| --- | --- |
-| Linux x86-64 | GCC and Clang, CMake, Meson and Autotools; AArch64 cross-builds |
-| macOS ARM64 | Apple Clang, CMake, Meson and Autotools; shared-library relocation |
-| Windows x86-64 | MSVC and clang-cl, CMake and MSBuild; DLL consumers |
+| Platform | Release architectures | Toolchain and build system highlights |
+| --- | --- | --- |
+| Linux | x64 and ARM64 | GCC and Clang, CMake, Meson, and Autotools |
+| macOS | x64 (Intel) and ARM64 (Apple silicon) | Apple Clang, CMake, Meson, and Autotools |
+| Windows | x64 and ARM64 | MSVC and clang-cl, CMake, and MSBuild |
 
 See [platforms and toolchains](docs/getting-started/platforms.md) for platform guidance.
 

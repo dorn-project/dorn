@@ -5,9 +5,9 @@ description: Choose a compiler and install the build tools your dependencies nee
 
 # Platforms and toolchains
 
-Dorn targets x64 and ARM64 on Linux, macOS, and Windows. The Windows 0.1.0
-release binary is x64 only. Build Dorn from source for a native ARM64
-executable. See [installation](installation.md) for release availability.
+Dorn supports x64 and ARM64 on Linux, macOS, and Windows. On macOS, x64
+means Intel and ARM64 means Apple silicon. See [installation](installation.md)
+for release availability.
 
 ## Set up your host
 
