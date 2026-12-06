@@ -6,7 +6,7 @@ use dorn_core::VersionReq;
 use dorn_index::Backend;
 
 use crate::{
-    archive::has_supported_archive_ext,
+    archive::{archive_stem, has_supported_archive_ext},
     model::{
         Ecosystem, QuarantineEntry, RawCandidate, RawDependency, is_hex, normalize_homepage,
         parse_semver, validate_https_url,
@@ -108,11 +108,7 @@ fn convert(
         "missing_source",
         "distinfo lacks one supported archive with a SHA-256/SHA-512 pin",
     ))?;
-    if !pin
-        .file
-        .strip_prefix(distname)
-        .is_some_and(|suffix| matches!(suffix, ".tar.gz" | ".tgz" | ".zip"))
-    {
+    if archive_stem(pin.file) != Some(distname) {
         return Err((
             "missing_source",
             "distinfo archive does not match literal DISTNAME",
@@ -417,6 +413,15 @@ mod tests {
         assert!(candidate.sha256.is_none());
         assert!(candidate.sha512.is_some());
         assert_eq!(candidate.dependencies[0].upstream_name, "dep");
+        for suffix in [".tar.xz", ".tar.bz2", ".tar.zst"] {
+            let distinfo = distinfo.replace(".tar.gz", suffix);
+            let candidate =
+                convert(makefile, Some(&distinfo), "tiny", "tiny-1.0", Some("1.0")).unwrap();
+            assert_eq!(
+                candidate.source_url,
+                format!("https://github.com/example/tiny/archive/v1.0{suffix}")
+            );
+        }
         assert!(
             convert(
                 makefile,

@@ -404,13 +404,17 @@ fn hex_lower(bytes: &[u8]) -> String {
 pub fn has_supported_archive_ext(url: &str) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let lower = path.to_ascii_lowercase();
-    let lower = lower.strip_suffix("/download").unwrap_or(&lower);
-    lower.ends_with(".tar.gz")
-        || lower.ends_with(".tgz")
-        || lower.ends_with(".tar.xz")
-        || lower.ends_with(".tar.bz2")
-        || lower.ends_with(".tar.zst")
-        || lower.ends_with(".zip")
+    archive_stem(lower.strip_suffix("/download").unwrap_or(&lower)).is_some()
+}
+
+pub(crate) fn archive_stem(filename: &str) -> Option<&str> {
+    [".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar.zst", ".zip"]
+        .into_iter()
+        .find_map(|suffix| {
+            let (stem, ext) =
+                filename.split_at_checked(filename.len().checked_sub(suffix.len())?)?;
+            ext.eq_ignore_ascii_case(suffix).then_some(stem)
+        })
 }
 
 #[cfg(test)]
