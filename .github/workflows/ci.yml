@@ -38,7 +38,7 @@ jobs:
             code=false docs=false benchmark=false renovate=false
             while IFS= read -r -d '' path; do
               case "$path" in
-                .github/*|dist/*|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain|*/rust-toolchain|rust-toolchain.toml|*/rust-toolchain.toml) code=true ;;
+                .github/*|crates/*|dist/*|ARCHITECTURE.md|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain|*/rust-toolchain|rust-toolchain.toml|*/rust-toolchain.toml) code=true ;;
                 renovate.json) renovate=true ;;
                 bench/*.py) docs=true benchmark=true ;;
                 docs/*|bench/charts/*|bench/results/*|*.md) docs=true ;;

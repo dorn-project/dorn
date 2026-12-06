@@ -23,6 +23,13 @@ def anchors(text):
 def main():
     files = subprocess.check_output(["git", "ls-files", "-z", "--", "*.md"])
     errors = []
+    for filename in subprocess.check_output(["git", "ls-files", "-z", "*.rs"]).decode().split("\0")[:-1]:
+        source = Path(filename)
+        includes = re.findall(r'include_(?:bytes|str)!\s*\(\s*"([^"]+\.md)"', source.read_text(encoding="utf-8"))
+        for include in includes:
+            target = (source.parent / include).resolve().relative_to(Path.cwd())
+            if target != Path("ARCHITECTURE.md") and target.parts[0] != "crates":
+                errors.append(f"{source}: classify the Rust Markdown input {target} as code in ci.yml")
     checked = 0
     for filename in files.decode().split("\0")[:-1]:
         path = Path(filename)
