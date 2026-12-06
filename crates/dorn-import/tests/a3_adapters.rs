@@ -120,6 +120,8 @@ fn msys2_accepts_sha1_for_bzip2_but_does_not_execute_shell() {
     );
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].ecosystem, Ecosystem::Msys2);
+    assert!(c[0].detect_backend);
+    assert_eq!(c[0].backend, Backend::Cmake);
     assert_eq!(c[0].upstream_name, "tiny");
     assert_eq!(c[0].license, "MIT");
     assert_eq!(c[0].sha1, Some("c".repeat(40)));

@@ -518,9 +518,14 @@ pub fn run_import(
                 archive::source_metadata(&c.source_url, expected).ok()?;
                 let archive = cache.entries.get(&expected.key(&c.source_url));
                 if c.detect_backend {
-                    // Backend inference needs archive evidence; don't download dedup losers
-                    // just to prioritize Repology.
-                    archive.and_then(root_backend)?;
+                    let archive = archive?;
+                    if c.backend == Backend::Recipe {
+                        root_backend(archive)?;
+                    } else if !archive.root_files_checked
+                        || required_root_marker(c.backend, archive).is_some()
+                    {
+                        return None;
+                    }
                 } else if archive.is_some_and(|a| required_root_marker(c.backend, a).is_some()) {
                     return None;
                 }
@@ -710,7 +715,7 @@ pub fn run_import(
                 }
             };
 
-            if sc.winner.detect_backend {
+            if sc.winner.detect_backend && sc.winner.backend == Backend::Recipe {
                 let Some(backend) = root_backend(&verified) else {
                     quarantine.push(candidate_skip(
                         &sc.winner,

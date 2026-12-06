@@ -175,11 +175,7 @@ impl<'a> Scan<'a> {
             sha256: recipe.source.sha256,
             sha512: recipe.source.sha512,
             allow_unpinned: recipe.source.allow_unpinned,
-            backend: if detect_backend {
-                Backend::Recipe
-            } else {
-                recipe.backend.unwrap_or(Backend::Recipe)
-            },
+            backend: recipe.backend.unwrap_or(Backend::Recipe),
             detect_backend,
             options: BTreeMap::new(),
             patches: Vec::new(),
