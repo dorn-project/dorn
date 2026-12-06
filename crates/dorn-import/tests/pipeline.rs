@@ -393,7 +393,7 @@ patches:
     fs::create_dir(&repology_dir).unwrap();
     fs::write(
         repology_dir.join("repology-v1.json"),
-        r#"{"names":{"vcpkg":{"zlib":{"checked_at":1,"value":"renamed-zlib"}}}}"#,
+        r#"{"requests":[],"versions":{},"names":{"vcpkg":{"zlib":{"checked_at":1,"value":"renamed-zlib"}}}}"#,
     )
     .unwrap();
     let stats2 = run_import(
