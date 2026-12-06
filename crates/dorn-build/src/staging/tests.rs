@@ -158,6 +158,42 @@ fn rejects_unsafe_entries_without_publishing() {
 }
 
 #[test]
+fn rejects_filesystem_aliased_directories_without_publishing() {
+    let dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+    let nfc = "caf\u{e9}";
+    let nfd = "cafe\u{301}";
+    let probe = dir.path().join("probe");
+    fs::create_dir(&probe).unwrap();
+    fs::create_dir(probe.join(nfc)).unwrap();
+    let aliases = match fs::create_dir(probe.join(nfd)) {
+        Ok(()) => false,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => true,
+        Err(error) => panic!("could not test directory normalization: {error}"),
+    };
+    let digest = cas
+        .put_bytes(&tar(&[
+            ("wrapper/caf\u{e9}", EntryType::Directory, b""),
+            ("wrapper/caf\u{e9}/first", EntryType::Regular, b"first"),
+            ("wrapper/cafe\u{301}/second", EntryType::Regular, b"second"),
+            ("wrapper/cafe\u{301}", EntryType::Directory, b""),
+        ]))
+        .unwrap();
+    let dest = dir.path().join("dest");
+    let result = stage_source(&cas, &digest, &dest);
+    if aliases {
+        assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists));
+        assert!(!dest.exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    } else {
+        assert_eq!(result.unwrap(), dest);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 2);
+        assert_eq!(fs::read(dest.join(nfc).join("first")).unwrap(), b"first");
+        assert_eq!(fs::read(dest.join(nfd).join("second")).unwrap(), b"second");
+    }
+}
+
+#[test]
 fn publishing_does_not_replace_an_existing_empty_destination() {
     let dir = tempfile::tempdir().unwrap();
     let staged = dir.path().join("staged");

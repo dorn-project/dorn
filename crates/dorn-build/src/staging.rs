@@ -1,7 +1,7 @@
 //! Extracts verified source archives into private staging trees before publication.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
     fs::{self, File},
     io::{self, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -260,9 +260,7 @@ impl Extraction {
             }
             let path = entry_path(&entry.path_bytes(), kind.is_dir())?;
             self.register(&path, kind.is_dir())?;
-            if kind.is_dir() {
-                fs::create_dir_all(self.tree.join(path))?;
-            } else if kind.is_file() {
+            if kind.is_file() {
                 let header = entry.header();
                 let mode = header.mode()?;
                 let modified = UNIX_EPOCH
@@ -274,7 +272,7 @@ impl Extraction {
                     .link_name_bytes()
                     .ok_or_else(|| Error::Entry(path.clone()))?;
                 self.link(path, &bytes, kind.is_hard_link())?;
-            } else {
+            } else if !kind.is_dir() {
                 return Err(Error::Entry(path));
             }
         }
@@ -290,7 +288,7 @@ impl Extraction {
             let path = entry_path(entry.name_raw(), entry.is_dir())?;
             self.register(&path, entry.is_dir())?;
             match (mode & 0o170000, entry.is_dir()) {
-                (0 | 0o040000, true) => fs::create_dir_all(self.tree.join(path))?,
+                (0 | 0o040000, true) => {}
                 (0 | 0o100000, false) => {
                     self.file(&path, &mut entry, mode)?;
                 }
@@ -318,10 +316,15 @@ impl Extraction {
         {
             let folded = prefix.to_lowercase();
             let is_dir = is_parent || directory;
-            let existing = self
-                .paths
-                .entry(folded)
-                .or_insert_with(|| (prefix.into(), is_dir, false));
+            let existing = match self.paths.entry(folded) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    if is_dir && !prefix.is_empty() {
+                        fs::create_dir(self.tree.join(prefix))?;
+                    }
+                    entry.insert((prefix.into(), is_dir, false))
+                }
+            };
             if existing.0 != prefix || existing.1 != is_dir || (!is_parent && existing.2) {
                 return Err(Error::Entry(path.into()));
             }
@@ -332,9 +335,6 @@ impl Extraction {
 
     fn file<R: Read>(&self, path: &str, entry: &mut R, mode: u32) -> Result<File, Error> {
         let destination = self.tree.join(path);
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let mut file = File::create_new(&destination)?;
         io::copy(entry, &mut file)?;
         set_executable(&file, mode)?;
@@ -373,8 +373,6 @@ impl Extraction {
                     return Err(Error::Entry(link.path.clone()));
                 }
             }
-            let parent = link.path.rsplit_once('/').map_or("", |(parent, _)| parent);
-            fs::create_dir_all(self.tree.join(parent))?;
         }
         for link in self.links.iter().filter(|link| link.hard) {
             let target = self.tree.join(&link.target);
