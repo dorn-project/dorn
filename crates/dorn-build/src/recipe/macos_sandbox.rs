@@ -77,6 +77,15 @@ pub(super) fn command(
     }
     if let Some(sdk) = ctx.darwin_sdk_path() {
         allow("file-read*", "subpath", &sdk.canonicalize()?);
+        // Use the selected tools directly so the step need not initialize Xcode through xcrun.
+        vars.entry("CC".into())
+            .or_insert_with(|| ctx.toolchain.cc.as_os_str().into());
+        if let Some(cxx) = &ctx.toolchain.cxx {
+            vars.entry("CXX".into())
+                .or_insert_with(|| cxx.as_os_str().into());
+        }
+        vars.entry("SDKROOT".into())
+            .or_insert_with(|| sdk.as_os_str().into());
     }
     let mut select = Command::new("/usr/bin/xcode-select");
     select.arg("-p").env_clear();

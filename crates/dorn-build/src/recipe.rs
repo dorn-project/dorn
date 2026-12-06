@@ -1354,6 +1354,8 @@ link = ["mixed"]
     fn macos_recipe_sandbox_compiles_and_denies_host_access_without_fallback() {
         use std::net::{TcpListener, TcpStream};
 
+        use dorn_toolchain::{AppleProbe, ToolchainProbe};
+
         let temp = tempfile::Builder::new()
             .prefix("dorn sandbox \"quoted\"\\")
             .tempdir_in("/tmp")
@@ -1364,8 +1366,15 @@ link = ["mixed"]
             .vars
             .insert("DORN_TEST_AMBIENT".into(), "not-declared".into());
         ctx.dependency_prefixes = vec![temp.path().join("dependency")];
-        ctx.toolchain.cc = "/usr/bin/cc".into();
-        ctx.toolchain.cxx = None;
+        ctx.host = dorn_core::Target::host();
+        ctx.env.vars.remove("CC");
+        ctx.env.vars.remove("SDKROOT");
+        ctx.toolchain = AppleProbe
+            .probe(&ctx.env)
+            .unwrap()
+            .into_iter()
+            .find(|toolchain| toolchain.target == ctx.host)
+            .expect("native Apple toolchain with SDK");
         for dir in [
             &ctx.source_dir,
             &ctx.build_dir,
@@ -1397,7 +1406,7 @@ link = ["mixed"]
             test "$DECLARED" = allowed
             test -z "${DORN_TEST_AMBIENT+x}"
             if /bin/cat "$1" || /usr/bin/touch "$2" || /usr/bin/touch readonly; then exit 1; fi
-            /usr/bin/cc main.c -o "$DORN_BUILD_DIR/hello"
+            "$CC" main.c -o "$DORN_BUILD_DIR/hello"
             "$DORN_BUILD_DIR/hello" > "$DORN_INSTALL_DIR/result"
             /usr/bin/touch "$TMPDIR/temp-output"
         "#,
