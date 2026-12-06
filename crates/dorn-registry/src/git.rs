@@ -3,11 +3,11 @@
 
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
-    io::{self, Read},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     rc::Rc,
 };
 
@@ -59,6 +59,21 @@ pub struct GitRegistry {
     pin: Option<GitSnapshot>,
     loaded: RefCell<Option<Rc<Loaded>>>,
     shards: RefCell<BTreeMap<PackageName, Rc<PackageIndex>>>,
+    batch: RefCell<Option<Batch>>,
+}
+
+/// One `git cat-file --batch` serving every metadata read, instead of a process per blob.
+struct Batch {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 fn invalid(error: impl std::fmt::Display) -> Error {
@@ -113,6 +128,7 @@ impl GitRegistry {
             pin,
             loaded: RefCell::new(None),
             shards: RefCell::new(BTreeMap::new()),
+            batch: RefCell::new(None),
         })
     }
 
@@ -286,37 +302,146 @@ impl GitRegistry {
         path: &str,
         offline: bool,
     ) -> Result<Vec<u8>, Error> {
-        let spec = format!("{revision}^{{commit}}:{path}");
-        let args = ["cat-file", "blob", spec.as_str()];
-        let mut child = self
-            .command_at(dir, &args, offline)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let mut bytes = Vec::new();
-        child
-            .stdout
-            .take()
-            .expect("piped stdout")
-            .take(MAX_METADATA_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_METADATA_BYTES {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Error::Git(format!(
-                "{path} at {revision} exceeds {MAX_METADATA_BYTES} bytes"
-            )));
-        }
-        let output = child.wait_with_output()?;
-        if output.status.success() {
-            Ok(bytes)
-        } else if offline {
-            Err(Error::Offline(format!(
-                "{path} at {revision} is not cached"
-            )))
+        let mut own = self.batch.borrow_mut();
+        let mut other = None;
+        // Fallback reads from sibling caches use a short-lived process.
+        let slot = if dir == self.dir && offline == self.offline {
+            &mut *own
         } else {
-            Err(git_error(&args, &output.stderr))
+            &mut other
+        };
+        if slot.is_none() {
+            let mut child = self
+                .command_at(dir, &["cat-file", "--batch"], offline)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let input = child.stdin.take().expect("piped stdin");
+            let output = BufReader::new(child.stdout.take().expect("piped stdout"));
+            *slot = Some(Batch {
+                child,
+                input,
+                output,
+            });
         }
+        let spec = format!("{revision}^{{commit}}:{path}");
+        let result = read_batch(slot.as_mut().expect("spawned above"), &spec);
+        if !matches!(result, Ok(Some(_))) {
+            // The stream may be mid-object or closed; the next read starts a fresh process.
+            *slot = None;
+        }
+        match result? {
+            Some(bytes) => Ok(bytes),
+            None if offline => Err(Error::Offline(format!(
+                "{path} at {revision} is not cached"
+            ))),
+            None => Err(Error::Git(format!("{path} not found at {revision}"))),
+        }
+    }
+
+    /// Fetches the shards of `roots` and of every package they can reach in one fetch per
+    /// dependency wave, instead of one lazy fetch per shard. Failures are left to the reads,
+    /// which retry lazily and report them as before.
+    pub fn prefetch(&self, roots: impl IntoIterator<Item = PackageName>) {
+        let mut wave: Vec<_> = roots.into_iter().collect();
+        if self.offline || wave.is_empty() {
+            return;
+        }
+        let Ok(loaded) = self.load() else { return };
+        let packages = &loaded.manifest.packages;
+        let mut seen = BTreeSet::new();
+        wave.retain(|name| packages.contains_key(name) && seen.insert(name.clone()));
+        while !wave.is_empty() {
+            let cached = self.shards.borrow();
+            let paths = wave
+                .iter()
+                .filter(|name| !cached.contains_key(*name))
+                .map(package_index_path)
+                .collect::<Vec<_>>();
+            drop(cached);
+            if self.fetch_blobs(&loaded.snapshot.revision, &paths).is_err() {
+                return;
+            }
+            let mut next = Vec::new();
+            for name in &wave {
+                let Ok(Some(shard)) = self.shard(name) else {
+                    continue;
+                };
+                for dep in shard
+                    .versions
+                    .iter()
+                    .flat_map(|release| &release.dependencies)
+                {
+                    if dep
+                        .source
+                        .as_ref()
+                        .is_none_or(|source| *source == self.source)
+                        && packages.contains_key(&dep.name)
+                        && seen.insert(dep.name.clone())
+                    {
+                        next.push(dep.name.clone());
+                    }
+                }
+            }
+            wave = next;
+        }
+    }
+
+    /// Fetches the blobs at `paths` that are not cached yet, in one request.
+    fn fetch_blobs(&self, revision: &str, paths: &[String]) -> Result<(), Error> {
+        // A lone blob costs one round trip either way; the lazy read is cheaper locally.
+        if paths.len() < 2 {
+            return Ok(());
+        }
+        let mut oids = String::new();
+        // Bounded so the command line stays under Windows' 32 KiB limit.
+        for chunk in paths.chunks(256) {
+            let mut args = vec!["ls-tree", "-z", revision, "--"];
+            args.extend(chunk.iter().map(String::as_str));
+            for entry in self.git(&args)?.split(|byte| *byte == 0) {
+                let entry = String::from_utf8_lossy(entry);
+                if let Some(oid) = entry
+                    .split('\t')
+                    .next()
+                    .and_then(|meta| meta.split(' ').nth(2))
+                {
+                    oids.push_str(oid);
+                    oids.push('\n');
+                }
+            }
+        }
+        if oids.is_empty() {
+            return Ok(());
+        }
+        // Offline flags, so the check itself never fetches.
+        let check = self.command_at(&self.dir, &["cat-file", "--batch-check"], true);
+        let missing = match run_with_input(check, oids.as_bytes()) {
+            Ok(output) => String::from_utf8_lossy(&output)
+                .lines()
+                .filter_map(|line| line.strip_suffix(" missing"))
+                .map(|oid| format!("{oid}\n"))
+                .collect::<String>(),
+            // Git < 2.45 ignores `GIT_NO_LAZY_FETCH` and dies on the blocked fetch instead.
+            Err(_) => oids,
+        };
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let fetch = self.command(&[
+            // Only blobs are wanted; there is no shared history worth negotiating.
+            "-c",
+            "fetch.negotiationAlgorithm=noop",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--recurse-submodules=no",
+            "--filter=blob:none",
+            "--stdin",
+            "origin",
+        ]);
+        run_with_input(fetch, missing.as_bytes()).map(drop)
     }
 
     fn load(&self) -> Result<Rc<Loaded>, Error> {
@@ -519,6 +644,63 @@ impl GitRegistry {
 }
 
 /// Requires the archive bytes to match BLAKE3 and every present upstream pin.
+/// Reads `spec` from a running `git cat-file --batch`; `None` if the object is absent.
+fn read_batch(batch: &mut Batch, spec: &str) -> Result<Option<Vec<u8>>, Error> {
+    // Git exits early without a cache repository; that is as absent as a missing object.
+    match writeln!(batch.input, "{spec}").and_then(|()| batch.input.flush()) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(None),
+        result => result?,
+    }
+    let mut header = String::new();
+    if batch.output.read_line(&mut header)? == 0 {
+        return Ok(None);
+    }
+    let fields = header.split_whitespace().collect::<Vec<_>>();
+    let size = match fields[..] {
+        [_, "blob", size] => size
+            .parse::<u64>()
+            .map_err(|_| Error::Git(format!("git cat-file: {}", header.trim())))?,
+        [.., "missing"] => return Ok(None),
+        _ => return Err(Error::Git(format!("git cat-file: {}", header.trim()))),
+    };
+    if size > MAX_METADATA_BYTES {
+        return Err(Error::Git(format!(
+            "{spec} exceeds {MAX_METADATA_BYTES} bytes"
+        )));
+    }
+    // The object is followed by a newline.
+    let mut bytes = vec![0; size as usize + 1];
+    batch.output.read_exact(&mut bytes)?;
+    bytes.pop();
+    Ok(Some(bytes))
+}
+
+/// Runs `command` with `input` on stdin, writing from a thread so a full stdout pipe can't deadlock.
+fn run_with_input(mut command: Command, input: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let (written, output) = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(input));
+        let output = child.wait_with_output();
+        (writer.join().expect("stdin writer"), output)
+    });
+    let output = output?;
+    if output.status.success() {
+        written?;
+        Ok(output.stdout)
+    } else {
+        let args = command
+            .get_args()
+            .filter_map(|arg| arg.to_str())
+            .collect::<Vec<_>>();
+        Err(git_error(&args, &output.stderr))
+    }
+}
+
 fn git_error(args: &[&str], stderr: &[u8]) -> Error {
     Error::Git(format!(
         "git {}: {}",
