@@ -1,3 +1,8 @@
+---
+title: Dorn Security and Threat Model
+description: Dorn’s trust boundaries, mitigations, and residual risks.
+---
+
 # Dorn Security and Threat Model
 
 This document describes Dorn's security properties, trust boundaries, supply

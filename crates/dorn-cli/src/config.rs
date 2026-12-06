@@ -280,6 +280,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reference_example_covers_user_config() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/configuration.md");
+        let reference = std::fs::read_to_string(path).unwrap();
+        let (_, section) = reference.split_once("## Supported keys").unwrap();
+        let (_, example) = section.split_once("```toml").unwrap();
+        let (example, _) = example.split_once("```").unwrap();
+        let UserConfig {
+            cache_dir,
+            offline,
+            color,
+        } = toml::from_str(example).unwrap();
+        assert!(cache_dir.is_some() && offline.is_some() && color.is_some());
+    }
+
+    #[test]
     fn resolves_platform_config_paths_and_dorn_config_override() {
         let root = std::env::current_dir().unwrap();
         let xdg = root.join("xdg");

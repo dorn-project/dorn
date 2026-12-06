@@ -1,3 +1,8 @@
+---
+title: Migrating from Conan or vcpkg
+description: Import existing C and C++ projects and recipes into Dorn.
+---
+
 # Migrating from Conan or vcpkg
 
 `dorn migrate` imports Conan and vcpkg projects and recipes **statically** —

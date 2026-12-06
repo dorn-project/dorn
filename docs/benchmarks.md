@@ -1,3 +1,9 @@
+---
+title: Package Manager Performance
+description: Measured dependency resolution, builds, cache reuse, installation, and storage.
+
+---
+
 # Package Manager Performance
 
 ## Overview
@@ -124,7 +130,9 @@ excluded. The final two columns count distinct fixtures with valid solutions.
 | Spack | 0 / 0 / 0 / 0 | 3 / 4 / 6 / 5 | 4/4 | 4/4 |
 
 Dorn and Spack chose equally fresh solutions on these fixtures. vcpkg
-selected older releases on the three generated lower-only graphs.
+selected older releases on the three generated lower-only graphs. These
+results do not measure the joint optimization objective; see
+[solver performance](solver.md) for controlled comparisons.
 
 ## Registry Performance
 
@@ -153,7 +161,8 @@ starting with an empty cache on the same fixture.
 - The harness pins Conan 2.17.1, vcpkg 2025.04.09 (tool `b8b513b`), and
   Spack 0.23.1; see the [pins](../bench/compare/versions.toml) and the raw
   report for the actual tool versions. Dorn 0.1.0 runs its production adaptive
-  resolver, not the solver research harness.
+  resolver; the [solver benchmarks](solver.md) measure optimization engines
+  on a normalized objective separately.
 - Resolution starts a new process after setup and initialization. It times
   startup and output as well as resolution. The 40-package workloads are
   projections into each tool's format, not live ecosystem measurements.
@@ -167,27 +176,9 @@ starting with an empty cache on the same fixture.
   resident memory. Storage is logical bytes with hard links deduplicated
   within each reported directory, not allocated disk bytes.
 - Results are Linux x86-64 only. See the [comparison methodology](../bench/compare/README.md)
-  for phase boundaries and [compatibility](compatibility.md) for platform checks.
+  for timing definitions and [compatibility](compatibility.md) for platform checks.
 
 ## Reproduction Instructions
 
-Use the [pinned comparator setup](../bench/compare/README.md), then run from
-the repository root. Use a separate results directory to keep new runs from
-overwriting the published samples.
-
-```sh
-cargo build --release --locked -p dorn-cli
-out="$HOME/dorn-comparison-results"
-python -B -m bench.compare.run --suite resolve --repeat 5 --results "$out"
-python -B -m bench.compare.run --suite ecosystem --repeat 5 --results "$out"
-python -B -m bench.compare.run --suite build --repeat 3 --results "$out"
-python -B -m bench.compare.run --suite build-large --repeat 1 --results "$out"
-python -B -m bench.compare.run --suite git-registry --repeat 5 --registry-repo ../registry --results "$out"
-```
-
-Regenerate the published SVGs from their committed JSON and check their bytes:
-
-```sh
-python3 -B bench/charts/generate.py
-python3 -B -m unittest discover -s bench/charts
-```
+See the [pinned comparator setup](../bench/compare/README.md) and
+[reproduction instructions](../bench/README.md#reproduce).

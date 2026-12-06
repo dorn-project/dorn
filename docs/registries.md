@@ -1,3 +1,8 @@
+---
+title: Registries and binary caches
+description: Configure registries, pinned Git snapshots, and remote binary caches.
+---
+
 # Registries and binary caches
 
 Dorn supports Git registries (`protocol = "git"`, `git-index/v1`),

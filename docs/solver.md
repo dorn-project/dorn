@@ -1,3 +1,9 @@
+---
+title: Solver Performance
+description: The resolution objective, solution quality, and proofs of optimality.
+
+---
+
 # Solver Performance
 
 ## Optimization Problem
@@ -112,7 +118,7 @@ curve.
 
 ## Methodology
 
-The [final solver matrix](../bench/results/solver/2026-12-05-linux-x86_64-solver-final.md)
+The [solver results](../bench/results/solver/2026-12-05-linux-x86_64-solver-final.md)
 and [raw trials](../bench/results/solver/2026-12-05-linux-x86_64-solver-final.json)
 record three trials per fixture at 1, 5, and 30 seconds on Linux x86-64. The
 figures here show the five-second slice: 15 synthetic graphs and two
@@ -127,17 +133,6 @@ the same fixed five-second optimization budget in the CLI.
 
 ## Reproduction Instructions
 
-Install the pinned Python solvers and comparator checkouts described in
-[bench/README.md](../bench/README.md#reproduce). From the repository root:
-
-```sh
-cargo build --release --locked -p dorn-cli --example joint_bench
-python -B -m bench.solver.solver_gap "$HOME/dorn-gap-trials" "$HOME/dorn-gap-results" \
-  --sizes 250 1000 4000 --real-limit 1000 --repeat 3 \
-  --solver auto pubgrub resolvo clingo rc2
-```
-
-Use a fresh scratch directory; the solver selector above is for the benchmark
-runner only. The [solver recipes](../bench/solver/README.md) include a longer-budget
-independent proof check. Regenerate the charts with
-`python3 -B bench/charts/generate.py` from the committed raw results.
+See the [pinned solver setup](../bench/README.md#reproduce) and
+[solver reproduction recipes](../bench/solver/README.md), which include
+a longer-budget independent proof check.
