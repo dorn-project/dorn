@@ -82,7 +82,14 @@ impl GitRegistry {
             )));
         }
         config.location = if config.location.contains("://") {
-            url::Url::parse(&config.location).map_err(invalid)?.into()
+            let location = url::Url::parse(&config.location).map_err(invalid)?;
+            if !matches!(location.scheme(), "https" | "ssh" | "file") {
+                return Err(invalid(format!(
+                    "Git registry transport '{}' is not allowed; use HTTPS, SSH, or a local file",
+                    location.scheme()
+                )));
+            }
+            location.into()
         } else {
             // The mirror need not exist when replaying a cached snapshot offline.
             std::path::absolute(&config.location)?
@@ -170,10 +177,12 @@ impl GitRegistry {
             .args(["-c", "core.hooksPath=/dev/null"])
             .env("GIT_TERMINAL_PROMPT", "0");
         if self.offline {
-            // `protocol.allow=never` also blocks lazy fetches on Git older than 2.45.
+            // The protocol allowlist also blocks lazy fetches on Git older than 2.45.
             command
-                .args(["-c", "protocol.allow=never"])
+                .env("GIT_ALLOW_PROTOCOL", "")
                 .env("GIT_NO_LAZY_FETCH", "1");
+        } else {
+            command.env("GIT_ALLOW_PROTOCOL", "https:ssh:file");
         }
         command.args(args);
         command

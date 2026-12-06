@@ -41,7 +41,8 @@ index = "ssh://git@mirror.example.com/registry.git"
 ref = "refs/heads/main"
 ```
 
-`overlay` is not allowed on Git registries.
+Git registries accept HTTPS, SSH, and local files or paths. Plaintext
+`http://` and `git://` are not supported. `overlay` is not allowed.
 
 ### Caching, snapshot pinning, and offline replay
 

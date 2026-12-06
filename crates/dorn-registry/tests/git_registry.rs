@@ -112,6 +112,34 @@ fn id(name: &str) -> PackageId {
 }
 
 #[test]
+fn accepts_only_authenticated_or_local_transports() {
+    let cache = tempfile::tempdir().unwrap();
+    let open = |location: &str| {
+        GitRegistry::open(
+            source(),
+            GitRegistryConfig {
+                identity: IDENTITY.into(),
+                location: location.into(),
+                reference: "refs/heads/main".into(),
+            },
+            cache.path(),
+            false,
+            None,
+        )
+    };
+    for scheme in ["http", "git"] {
+        assert!(matches!(
+            open(&format!("{scheme}://example.test/registry")),
+            Err(Error::Index(message)) if message.contains("use HTTPS, SSH, or a local file")
+        ));
+    }
+    for scheme in ["https", "ssh"] {
+        assert!(open(&format!("{scheme}://example.test/registry")).is_ok());
+    }
+    assert!(open(&Upstream::new().url()).is_ok());
+}
+
+#[test]
 fn offline_heads_are_isolated_by_origin() {
     let first = Upstream::new();
     let second = Upstream::new();
