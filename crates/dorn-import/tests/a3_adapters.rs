@@ -61,6 +61,7 @@ fn alpine_uses_named_sha512_and_records_missing_pin() {
     assert_eq!(c[0].dependencies[0].upstream_name, "zlib-dev");
     assert_eq!(q.len(), 1);
     assert_eq!(q[0].ecosystem, Ecosystem::Alpine);
+    assert_eq!(q[0].upstream_ref, "community/broken/APKBUILD");
     assert!(q[0].reason.contains("SHA-512"));
 }
 
@@ -179,10 +180,10 @@ fn debian_does_not_attach_the_repacked_orig_hash_to_the_upstream_url() {
         debian::scan_debian,
         &[
             ("Sources", &combined),
-            ("metadata/tiny/1:1.2.3-4/debian/watch", watch),
-            ("metadata/tiny/1:1.2.3+ds1-4/debian/watch", watch),
+            ("metadata/tiny/1_1.2.3-4/debian/watch", watch),
+            ("metadata/tiny/1_1.2.3+ds1-4/debian/watch", watch),
             (
-                "metadata/tiny/1:1.2.3+ds1-4/debian/copyright",
+                "metadata/tiny/1_1.2.3+ds1-4/debian/copyright",
                 "Files: *\nLicense: MIT\n",
             ),
         ],

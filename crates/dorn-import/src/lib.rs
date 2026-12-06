@@ -144,6 +144,7 @@ pub struct ImportStats {
     pub accepted_packages: usize,
     pub accepted_releases: usize,
     pub github_license_requests: u32,
+    pub repology_eligible_identities: usize,
     pub repology_requests: u32,
     pub repology_matched: usize,
     pub repology_newer_projects: usize,
@@ -158,6 +159,7 @@ pub struct RunOptions {
     pub repology: Option<repology::Options>,
     pub github_license: Option<github_license::Options>,
     pub baseline: Option<ImportConfig>,
+    pub repology_baseline: Option<ImportConfig>,
     /// Emit `packages/<name>/index.json` authoring inputs only (do not write `git-index/v1/packages/`),
     /// letting `dorn-index build` / `scripts/publish.sh` generate and sign `git-index/v1/**`.
     pub authoring_only: bool,
@@ -174,6 +176,7 @@ impl Default for RunOptions {
             repology: None,
             github_license: None,
             baseline: None,
+            repology_baseline: None,
             authoring_only: false,
         }
     }
@@ -307,6 +310,39 @@ fn corroborate_candidates(
     });
 }
 
+fn release_identity(c: &RawCandidate) -> (Ecosystem, String, String, Version) {
+    (
+        c.ecosystem,
+        c.upstream_url.clone(),
+        c.upstream_name.clone(),
+        c.version.clone(),
+    )
+}
+
+const ROOT_BACKENDS: [(&str, dorn_index::Backend); 3] = [
+    ("CMakeLists.txt", dorn_index::Backend::Cmake),
+    ("meson.build", dorn_index::Backend::Meson),
+    ("configure", dorn_index::Backend::Autotools),
+];
+
+fn root_backend(verified: &VerifiedArchive) -> Option<dorn_index::Backend> {
+    ROOT_BACKENDS
+        .into_iter()
+        .find_map(|(marker, backend)| verified.root_files.contains(marker).then_some(backend))
+}
+
+fn required_root_marker(
+    backend: dorn_index::Backend,
+    archive: &VerifiedArchive,
+) -> Option<&'static str> {
+    if !archive.root_files_checked && archive.root_files.is_empty() {
+        return None;
+    }
+    ROOT_BACKENDS.into_iter().find_map(|(marker, expected)| {
+        (expected == backend && !archive.root_files.contains(marker)).then_some(marker)
+    })
+}
+
 /// Run the full multi-ecosystem import, deduplication, archive verification,
 /// `dorn-index` validation, and idempotent emission into `output_dir`.
 pub fn run_import(
@@ -328,12 +364,14 @@ pub fn run_import(
         .collect::<Result<BTreeSet<_>, _>>()?;
     let mut raw_candidates: Vec<RawCandidate> = Vec::new();
     let mut quarantine: Vec<QuarantineEntry> = Vec::new();
+    let compare = opts.baseline.as_ref().or(opts.repology_baseline.as_ref());
+    let mut changed_releases = BTreeSet::new();
 
     for src in &config.sources {
         if !src.enabled {
             continue;
         }
-        let baseline = opts.baseline.as_ref().and_then(|config| {
+        let baseline = compare.and_then(|config| {
             config
                 .sources
                 .iter()
@@ -344,11 +382,15 @@ pub fn run_import(
                 })
                 .map(|source| (config, source))
         });
-        if baseline.is_some_and(|(_, old)| old.upstream_revision == src.upstream_revision) {
+        if opts.baseline.is_some()
+            && baseline.is_some_and(|(_, old)| old.upstream_revision == src.upstream_revision)
+        {
             continue;
         }
         let before = raw_candidates.len();
-        if let Some((old_config, old)) = baseline {
+        if let Some((old_config, old)) = baseline.filter(|(_, old)| {
+            old.upstream_revision != src.upstream_revision && !old.path.as_os_str().is_empty()
+        }) {
             let mut previous = Vec::new();
             let mut current = Vec::new();
             scan_source(old, old_config, &mut previous, &mut Vec::new())?;
@@ -363,13 +405,22 @@ pub fn run_import(
                     .or_default()
                     .push(&*candidate);
             }
-            raw_candidates.extend(current.into_iter().filter(|candidate| {
-                !previous_by_key
+            for candidate in current {
+                let changed = !previous_by_key
                     .get(&(&candidate.upstream_name, &candidate.version))
-                    .is_some_and(|matches| matches.contains(&candidate))
-            }));
+                    .is_some_and(|matches| matches.contains(&&candidate));
+                if changed {
+                    changed_releases.insert(release_identity(&candidate));
+                }
+                if changed || opts.baseline.is_none() {
+                    raw_candidates.push(candidate);
+                }
+            }
         } else {
             scan_source(src, config, &mut raw_candidates, &mut quarantine)?;
+            if compare.is_some() && (baseline.is_none() || opts.baseline.is_some()) {
+                changed_releases.extend(raw_candidates[before..].iter().map(release_identity));
+            }
         }
         let added = raw_candidates.len() - before;
         eprintln!(
@@ -387,11 +438,13 @@ pub fn run_import(
             .or_insert(0) += 1;
     }
 
-    if let Some(options) = &opts.repology {
-        let repology = repology::enrich(&mut raw_candidates, options)?;
-        stats.repology_requests = repology.requests;
-        stats.repology_matched = repology.matched;
-        stats.repology_newer_projects = repology.newer_projects;
+    let mut repology_cache = opts
+        .repology
+        .as_ref()
+        .map(repology::Cache::load)
+        .transpose()?;
+    if let Some(cache) = &repology_cache {
+        cache.apply(&mut raw_candidates);
     }
 
     if let Some(options) = &opts.github_license {
@@ -399,7 +452,6 @@ pub fn run_import(
     }
 
     corroborate_candidates(&mut raw_candidates, &mut quarantine);
-    let canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
     raw_candidates.retain_mut(|c| {
         if c.license.trim().is_empty() {
             quarantine.push(candidate_skip(
@@ -442,6 +494,64 @@ pub fn run_import(
     });
     let deny: BTreeSet<String> = config.deny_packages.iter().cloned().collect();
 
+    let mut cache = match &opts.cache_path {
+        Some(p) => ArchiveCache::load(p)?,
+        None => ArchiveCache::default(),
+    };
+    let mut canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
+    if let (Some(options), Some(repology_cache)) = (&opts.repology, &mut repology_cache) {
+        let names: Vec<_> = raw_candidates
+            .iter()
+            .map(|c| {
+                let name = canonicalizer.resolve(c.ecosystem, &c.upstream_name)?;
+                let canonical = name.to_string();
+                if deny.contains(&canonical)
+                    || deny.contains(&c.upstream_name)
+                    || deny.contains(&format!("{}:{}", c.ecosystem.as_str(), c.upstream_name))
+                    || (!opts.only_packages.is_empty()
+                        && !opts.only_packages.contains(&canonical)
+                        && !opts.only_packages.contains(&c.upstream_name))
+                {
+                    return None;
+                }
+                let expected = expected_hashes(c);
+                archive::source_metadata(&c.source_url, expected).ok()?;
+                let archive = cache.entries.get(&expected.key(&c.source_url));
+                if c.detect_backend {
+                    // Backend inference needs archive evidence; don't download dedup losers
+                    // just to prioritize Repology.
+                    archive.and_then(root_backend)?;
+                } else if archive.is_some_and(|a| required_root_marker(c.backend, a).is_some()) {
+                    return None;
+                }
+                Some(name)
+            })
+            .collect();
+        let mut overlaps = BTreeMap::<_, BTreeSet<_>>::new();
+        for (c, name) in raw_candidates.iter().zip(&names) {
+            if let Some(name) = name {
+                overlaps.entry(name).or_default().insert(c.ecosystem);
+            }
+        }
+        let ranks: Vec<_> = raw_candidates
+            .iter()
+            .zip(&names)
+            .map(|(c, name)| {
+                name.as_ref().map(|name| {
+                    (
+                        changed_releases.contains(&release_identity(c)),
+                        overlaps[name].len(),
+                    )
+                })
+            })
+            .collect();
+        let repology = repology::enrich(&mut raw_candidates, options, repology_cache, &ranks)?;
+        stats.repology_eligible_identities = repology.eligible_identities;
+        stats.repology_requests = repology.requests;
+        stats.repology_matched = repology.matched;
+        stats.repology_newer_projects = repology.newer_projects;
+        canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
+    }
     let (mut selected, _skipped_policy) =
         deduplicate(raw_candidates, &canonicalizer, &opts.only_packages, &deny);
 
@@ -469,12 +579,6 @@ pub fn run_import(
     if let Some(limit) = opts.limit_packages {
         pkg_list.truncate(limit);
     }
-
-    // Load archive verification cache.
-    let mut cache = match &opts.cache_path {
-        Some(p) => ArchiveCache::load(p)?,
-        None => ArchiveCache::default(),
-    };
 
     // Flatten tasks for parallel archive verification.
     let mut verify_targets = Vec::new();
@@ -607,16 +711,7 @@ pub fn run_import(
             };
 
             if sc.winner.detect_backend {
-                let backend = [
-                    ("CMakeLists.txt", dorn_index::Backend::Cmake),
-                    ("meson.build", dorn_index::Backend::Meson),
-                    ("configure", dorn_index::Backend::Autotools),
-                ]
-                .into_iter()
-                .find_map(|(marker, backend)| {
-                    verified.root_files.contains(marker).then_some(backend)
-                });
-                let Some(backend) = backend else {
+                let Some(backend) = root_backend(&verified) else {
                     quarantine.push(candidate_skip(
                         &sc.winner,
                         "missing_root_build_file",
@@ -633,29 +728,19 @@ pub fn run_import(
             }
 
             // Verify root build-system marker file whenever archive layout was inspected.
-            if verified.root_files_checked || !verified.root_files.is_empty() {
-                let required_marker = match sc.winner.backend {
-                    dorn_index::Backend::Cmake => Some("CMakeLists.txt"),
-                    dorn_index::Backend::Meson => Some("meson.build"),
-                    dorn_index::Backend::Autotools => Some("configure"),
-                    _ => None,
-                };
-                if let Some(marker) = required_marker {
-                    if !verified.root_files.contains(marker) {
-                        quarantine.push(QuarantineEntry {
-                            ecosystem: sc.winner.ecosystem,
-                            upstream_name: sc.winner.upstream_name.clone(),
-                            version: Some(ver_str),
-                            upstream_ref: sc.winner.upstream_ref.clone(),
-                            category: "missing_root_build_file".into(),
-                            reason: format!(
-                                "archive root after strip_components={} lacks required {marker}",
-                                verified.strip_components
-                            ),
-                        });
-                        continue;
-                    }
-                }
+            if let Some(marker) = required_root_marker(sc.winner.backend, &verified) {
+                quarantine.push(QuarantineEntry {
+                    ecosystem: sc.winner.ecosystem,
+                    upstream_name: sc.winner.upstream_name.clone(),
+                    version: Some(ver_str),
+                    upstream_ref: sc.winner.upstream_ref.clone(),
+                    category: "missing_root_build_file".into(),
+                    reason: format!(
+                        "archive root after strip_components={} lacks required {marker}",
+                        verified.strip_components
+                    ),
+                });
+                continue;
             }
 
             // Map dependencies to canonical names and build sorted unique list.
@@ -916,7 +1001,14 @@ fn render_summary(stats: &ImportStats, total_quarantined: usize) -> String {
         stats.archive_fetches,
         stats.archive_failures,
     ));
-    if stats.repology_requests != 0 || stats.repology_matched != 0 {
+    if stats.repology_eligible_identities != 0
+        || stats.repology_requests != 0
+        || stats.repology_matched != 0
+    {
+        out.push_str(&format!(
+            "- **Repology eligible identities:** {}\n",
+            stats.repology_eligible_identities
+        ));
         out.push_str(&format!(
             "- **Repology requests / matched candidates / projects with newer versions:** {} / {} / {}\n\n",
             stats.repology_requests, stats.repology_matched, stats.repology_newer_projects,

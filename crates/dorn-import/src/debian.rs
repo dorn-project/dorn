@@ -14,7 +14,7 @@ use crate::{
 
 /// Scan a pinned, decompressed Debian `Sources` index at the snapshot root.
 /// Materialize each package's `debian/watch` and optionally `copyright` and `rules`
-/// under `metadata/<Package>/<Version>/debian/`, using the exact index version (including epoch).
+/// under `metadata/<Package>/<Version>/debian/`, with `:` replaced by `_` in the index version.
 pub fn scan_debian(
     root: &Path,
     upstream_url: &str,
@@ -58,7 +58,7 @@ pub fn scan_debian(
             let metadata = root
                 .join("metadata")
                 .join(name)
-                .join(version)
+                .join(version.replace(':', "_"))
                 .join("debian");
             let metadata = fs::canonicalize(&metadata)
                 .map_err(|e| format!("resolve Debian metadata {}: {e}", metadata.display()))?;

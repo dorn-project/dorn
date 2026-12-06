@@ -100,7 +100,8 @@ impl<'a> Scan<'a> {
             let relative = file
                 .strip_prefix(self.root)
                 .unwrap_or(&file)
-                .to_string_lossy();
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/");
             self.push(
                 &relative,
                 name,

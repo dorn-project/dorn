@@ -1,6 +1,7 @@
 //! Cached Repology identity and version signals; recipe metadata stays upstream.
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     fs,
     path::PathBuf,
@@ -30,13 +31,14 @@ pub struct Options {
 
 #[derive(Default)]
 pub(crate) struct Stats {
+    pub eligible_identities: usize,
     pub requests: u32,
     pub matched: usize,
     pub newer_projects: usize,
 }
 
 #[derive(Default, Deserialize, Serialize)]
-struct Cache {
+pub(crate) struct Cache {
     requests: Vec<u64>,
     names: BTreeMap<String, BTreeMap<String, Entry<Option<String>>>>,
     versions: BTreeMap<String, Entry<BTreeSet<String>>>,
@@ -182,15 +184,70 @@ fn parse_versions(mut response: Response) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
-pub(crate) fn enrich(candidates: &mut [RawCandidate], options: &Options) -> Result<Stats, String> {
-    let path = options.cache_dir.join("repology-v1.json");
-    let mut cache: Cache = match fs::read(&path) {
-        Ok(data) => {
-            serde_json::from_slice(&data).map_err(|e| format!("decode Repology cache: {e}"))?
+impl Cache {
+    pub(crate) fn load(options: &Options) -> Result<Self, String> {
+        match fs::read(options.cache_dir.join("repology-v1.json")) {
+            Ok(data) => {
+                serde_json::from_slice(&data).map_err(|e| format!("decode Repology cache: {e}"))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("read Repology cache: {e}")),
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Cache::default(),
-        Err(e) => return Err(format!("read Repology cache: {e}")),
-    };
+    }
+
+    pub(crate) fn apply(&self, candidates: &mut [RawCandidate]) {
+        for c in candidates {
+            if let Some(entry) = repository(c.ecosystem)
+                .and_then(|repo| self.names.get(repo))
+                .and_then(|names| names.get(&c.upstream_name))
+            {
+                c.repology_project.clone_from(&entry.value);
+            }
+        }
+    }
+}
+
+type Lookup<'a> = (Reverse<bool>, Reverse<usize>, bool, &'static str, &'a str);
+
+fn pending<'a>(
+    candidates: impl IntoIterator<Item = (&'a RawCandidate, bool, usize)>,
+    cache: &Cache,
+    now: u64,
+) -> (usize, Vec<Lookup<'a>>) {
+    let mut keys = BTreeMap::new();
+    for (c, changed, overlap) in candidates {
+        if let Some(repo) = repository(c.ecosystem) {
+            let rank = keys
+                .entry((repo, c.upstream_name.as_str()))
+                .or_insert((false, 0));
+            rank.0 |= changed;
+            rank.1 = rank.1.max(overlap);
+        }
+    }
+    let count = keys.len();
+    let mut pending: Vec<_> = keys
+        .into_iter()
+        .filter_map(|((repo, name), (changed, overlap))| {
+            let cached = cache.names.get(repo).and_then(|names| names.get(name));
+            (!cached.is_some_and(|entry| entry.fresh(now))).then_some((
+                Reverse(changed),
+                Reverse(overlap),
+                cached.is_some(),
+                repo,
+                name,
+            ))
+        })
+        .collect();
+    pending.sort_unstable();
+    (count, pending)
+}
+
+pub(crate) fn enrich(
+    candidates: &mut [RawCandidate],
+    options: &Options,
+    cache: &mut Cache,
+    ranks: &[Option<(bool, usize)>],
+) -> Result<Stats, String> {
     let now = unix_time();
     cache
         .requests
@@ -208,33 +265,32 @@ pub(crate) fn enrich(candidates: &mut [RawCandidate], options: &Options) -> Resu
         last: None,
     };
 
-    let keys: BTreeSet<_> = candidates
-        .iter()
-        .filter(|candidate| candidate.repology_project.is_none())
-        .filter_map(|candidate| {
-            Some((
-                repository(candidate.ecosystem)?,
-                candidate.upstream_name.as_str(),
-            ))
-        })
-        .collect();
-    let mut pending: Vec<_> = keys
-        .into_iter()
-        .filter_map(
-            |(repo, name)| match cache.names.get(repo).and_then(|names| names.get(name)) {
-                Some(entry) if entry.fresh(now) => None,
-                old => Some((old.is_some(), repo, name)),
-            },
-        )
-        .collect();
-    pending.sort_unstable();
+    let (eligible_identities, pending) = pending(
+        candidates
+            .iter()
+            .zip(ranks)
+            .filter_map(|(candidate, rank)| {
+                rank.map(|(changed, overlap)| (candidate, changed, overlap))
+            }),
+        cache,
+        now,
+    );
+    eprintln!(
+        "[dorn-import] Repology: {eligible_identities} eligible identities, {} due for lookup",
+        pending.len()
+    );
+    for (Reverse(changed), Reverse(overlap), _, repo, name) in pending.iter().take(5) {
+        eprintln!(
+            "[dorn-import] Repology queue: {repo}/{name} (changed={changed}, ecosystems={overlap})"
+        );
+    }
     let reserved = client.remaining / 4;
-    for (_, repo, name) in pending {
+    for (_, _, _, repo, name) in pending {
         if client.remaining <= reserved {
             break;
         }
         match client
-            .get(&mut cache, &lookup_url(repo, name))
+            .get(cache, &lookup_url(repo, name))
             .map(|result| result.and_then(parse_lookup))
         {
             Some(Ok(value)) => {
@@ -256,13 +312,14 @@ pub(crate) fn enrich(candidates: &mut [RawCandidate], options: &Options) -> Resu
     }
 
     let mut projects: BTreeMap<_, &dorn_core::Version> = BTreeMap::new();
-    let mut stats = Stats::default();
-    for candidate in candidates {
-        if candidate.repology_project.is_none() {
-            candidate.repology_project = repository(candidate.ecosystem)
-                .and_then(|repo| cache.names.get(repo))
-                .and_then(|names| names.get(&candidate.upstream_name))
-                .and_then(|entry| entry.value.clone());
+    let mut stats = Stats {
+        eligible_identities,
+        ..Stats::default()
+    };
+    cache.apply(candidates);
+    for (candidate, rank) in candidates.iter().zip(ranks) {
+        if rank.is_none() {
+            continue;
         }
         if let Some(project) = &candidate.repology_project {
             stats.matched += 1;
@@ -288,7 +345,7 @@ pub(crate) fn enrich(candidates: &mut [RawCandidate], options: &Options) -> Resu
                 .pop_if_empty()
                 .push(project);
             match client
-                .get(&mut cache, &url)
+                .get(cache, &url)
                 .map(|result| result.and_then(parse_versions))
             {
                 Some(Ok(value)) => {
@@ -319,9 +376,10 @@ pub(crate) fn enrich(candidates: &mut [RawCandidate], options: &Options) -> Resu
     }
     stats.requests = (cache.requests.len() - requests_before) as u32;
     if stats.requests != 0 {
+        let path = options.cache_dir.join("repology-v1.json");
         fs::create_dir_all(&options.cache_dir)
             .map_err(|e| format!("create Repology cache dir: {e}"))?;
-        let data = serde_json::to_vec(&cache).map_err(|e| format!("encode Repology cache: {e}"))?;
+        let data = serde_json::to_vec(cache).map_err(|e| format!("encode Repology cache: {e}"))?;
         let temporary = path.with_extension("tmp");
         fs::write(&temporary, data).map_err(|e| format!("write Repology cache: {e}"))?;
         fs::rename(&temporary, &path).map_err(|e| format!("replace Repology cache: {e}"))?;
@@ -375,13 +433,19 @@ mod tests {
             candidate(Ecosystem::Vcpkg, "libdemo"),
             candidate(Ecosystem::Xmake, "untracked"),
         ];
+        let options = Options {
+            cache_dir: dir.path().into(),
+            budget: 30,
+            offline: true,
+        };
+        let mut cache = Cache::load(&options).unwrap();
+        cache.apply(&mut candidates);
+        assert_eq!(candidates[0].repology_project.as_deref(), Some("demo"));
         let stats = enrich(
             &mut candidates,
-            &Options {
-                cache_dir: dir.path().into(),
-                budget: 30,
-                offline: true,
-            },
+            &options,
+            &mut cache,
+            &[Some((false, 2)); 3],
         )
         .unwrap();
         assert_eq!(
@@ -404,6 +468,79 @@ mod tests {
             "libdemo:cpp"
         );
         assert!(project_name("https://example.org/api/v1/project/example").is_err());
+    }
+
+    #[test]
+    fn orders_expired_changes_before_unchanged_overlaps_and_deduplicates_keys() {
+        let changed = candidate(Ecosystem::Vcpkg, "z-changed");
+        let overlap = candidate(Ecosystem::Conan, "z-overlap");
+        let single = candidate(Ecosystem::Conan, "a-single");
+        let fresh = candidate(Ecosystem::Vcpkg, "fresh");
+        let cache = Cache {
+            names: BTreeMap::from([(
+                "vcpkg".into(),
+                BTreeMap::from([
+                    (
+                        "z-changed".into(),
+                        Entry {
+                            checked_at: 0,
+                            value: Some("cached".into()),
+                        },
+                    ),
+                    (
+                        "fresh".into(),
+                        Entry {
+                            checked_at: TTL,
+                            value: None,
+                        },
+                    ),
+                ]),
+            )]),
+            ..Cache::default()
+        };
+        let (count, queue) = pending(
+            [
+                (&single, false, 1),
+                (&changed, false, 1),
+                (&overlap, false, 3),
+                (&fresh, true, 4),
+                (&changed, true, 1),
+            ],
+            &cache,
+            TTL,
+        );
+        assert_eq!(count, 4);
+        assert_eq!(
+            queue
+                .into_iter()
+                .map(|(_, _, _, repo, name)| (repo, name))
+                .collect::<Vec<_>>(),
+            [
+                ("vcpkg", "z-changed"),
+                ("conancenter", "z-overlap"),
+                ("conancenter", "a-single")
+            ]
+        );
+    }
+
+    #[test]
+    fn budget_and_rolling_cap_prevent_requests_with_pending_identities() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut candidates = [candidate(Ecosystem::Vcpkg, "demo")];
+        for (budget, recent) in [(0, 0), (DEFAULT_BUDGET, DAILY_BUDGET)] {
+            let options = Options {
+                cache_dir: dir.path().into(),
+                budget,
+                offline: false,
+            };
+            let mut cache = Cache {
+                requests: vec![unix_time(); recent],
+                ..Cache::default()
+            };
+            let stats = enrich(&mut candidates, &options, &mut cache, &[Some((true, 1))]).unwrap();
+            assert_eq!((stats.eligible_identities, stats.requests), (1, 0));
+            assert_eq!(cache.requests.len(), recent);
+        }
     }
 
     #[test]

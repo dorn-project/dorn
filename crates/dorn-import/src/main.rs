@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, fs, path::PathBuf, process::ExitCode};
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use dorn_import::{
     ImportConfig, RunOptions, github_license, repology, run_import, validate_registry_dir,
 };
@@ -18,50 +18,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Import, deduplicate, verify, and emit Git registry package shards and reports.
-    Run {
-        /// Path to import TOML configuration file.
-        #[arg(long)]
-        config: PathBuf,
-        /// Config of materialized previous revisions; only process changed candidates.
-        #[arg(long)]
-        baseline_config: Option<PathBuf>,
-        /// Target Dorn Git registry directory.
-        #[arg(long)]
-        output: PathBuf,
-        /// Optional persistent archive verification cache JSON.
-        #[arg(long)]
-        cache: Option<PathBuf>,
-        /// Enable Repology enrichment using a JSON cache in this directory.
-        #[arg(long)]
-        repology_cache: Option<PathBuf>,
-        /// Maximum Repology HTTP requests for this run, including project lookups.
-        #[arg(long, default_value_t = repology::DEFAULT_BUDGET)]
-        repology_budget: u32,
-        /// Read Repology signals only from cache.
-        #[arg(long, requires = "repology_cache")]
-        repology_offline: bool,
-        /// Fill missing licenses using GitHub at the source archive ref, with a persistent cache.
-        #[arg(long)]
-        github_license_cache: Option<PathBuf>,
-        /// Maximum GitHub license requests per run; uses GITHUB_TOKEN if available.
-        #[arg(long, default_value_t = github_license::DEFAULT_BUDGET)]
-        github_license_budget: u32,
-        /// Skip all network fetching (only use pre-populated caches).
-        #[arg(long)]
-        offline: bool,
-        /// Parallel archive download/verification threads.
-        #[arg(long, default_value_t = 8)]
-        jobs: usize,
-        /// Optional cap on number of packages to emit.
-        #[arg(long)]
-        limit: Option<usize>,
-        /// Comma-separated canonical package names to import.
-        #[arg(long, value_delimiter = ',')]
-        only: Vec<String>,
-        /// Emit `packages/<name>/index.json` authoring inputs only (skip `git-index/v1/packages/`).
-        #[arg(long)]
-        authoring_only: bool,
-    },
+    Run(Box<RunArgs>),
     /// Validate every Git registry package shard and sidecar in a registry directory.
     Validate {
         /// Target Dorn Git registry directory.
@@ -70,25 +27,76 @@ enum Command {
     },
 }
 
+#[derive(Args)]
+struct RunArgs {
+    /// Path to import TOML configuration file.
+    #[arg(long)]
+    config: PathBuf,
+    /// Config of materialized previous revisions; only process changed candidates.
+    #[arg(long)]
+    baseline_config: Option<PathBuf>,
+    /// Keep unchanged candidates; use the baseline only for Repology priority.
+    #[arg(long, requires_all = ["baseline_config", "repology_cache"])]
+    full_reconciliation: bool,
+    /// Target Dorn Git registry directory.
+    #[arg(long)]
+    output: PathBuf,
+    /// Optional persistent archive verification cache JSON.
+    #[arg(long)]
+    cache: Option<PathBuf>,
+    /// Enable Repology enrichment using a JSON cache in this directory.
+    #[arg(long)]
+    repology_cache: Option<PathBuf>,
+    /// Maximum Repology HTTP requests for this run, including project lookups.
+    #[arg(long, default_value_t = repology::DEFAULT_BUDGET)]
+    repology_budget: u32,
+    /// Read Repology signals only from cache.
+    #[arg(long, requires = "repology_cache")]
+    repology_offline: bool,
+    /// Fill missing licenses using GitHub at the source archive ref, with a persistent cache.
+    #[arg(long)]
+    github_license_cache: Option<PathBuf>,
+    /// Maximum GitHub license requests per run; uses GITHUB_TOKEN if available.
+    #[arg(long, default_value_t = github_license::DEFAULT_BUDGET)]
+    github_license_budget: u32,
+    /// Skip all network fetching (only use pre-populated caches).
+    #[arg(long)]
+    offline: bool,
+    /// Parallel archive download/verification threads.
+    #[arg(long, default_value_t = 8)]
+    jobs: usize,
+    /// Optional cap on number of packages to emit.
+    #[arg(long)]
+    limit: Option<usize>,
+    /// Comma-separated canonical package names to import.
+    #[arg(long, value_delimiter = ',')]
+    only: Vec<String>,
+    /// Emit `packages/<name>/index.json` authoring inputs only (skip `git-index/v1/packages/`).
+    #[arg(long)]
+    authoring_only: bool,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Command::Run {
-            config,
-            baseline_config,
-            output,
-            cache,
-            repology_cache,
-            repology_budget,
-            repology_offline,
-            github_license_cache,
-            github_license_budget,
-            offline,
-            jobs,
-            limit,
-            only,
-            authoring_only,
-        } => {
+        Command::Run(args) => {
+            let RunArgs {
+                config,
+                baseline_config,
+                full_reconciliation,
+                output,
+                cache,
+                repology_cache,
+                repology_budget,
+                repology_offline,
+                github_license_cache,
+                github_license_budget,
+                offline,
+                jobs,
+                limit,
+                only,
+                authoring_only,
+            } = *args;
             let cfg = match read_config(&config) {
                 Ok(c) => c,
                 Err(e) => {
@@ -102,6 +110,11 @@ fn main() -> ExitCode {
                     eprintln!("error: {e}");
                     return ExitCode::FAILURE;
                 }
+            };
+            let (baseline, repology_baseline) = if full_reconciliation {
+                (None, baseline)
+            } else {
+                (baseline, None)
             };
             let opts = RunOptions {
                 verify_archives: !offline,
@@ -120,6 +133,7 @@ fn main() -> ExitCode {
                     offline,
                 }),
                 baseline,
+                repology_baseline,
                 authoring_only,
             };
             match run_import(&cfg, &output, &opts) {

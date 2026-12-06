@@ -79,6 +79,16 @@ impl ExpectedHashes<'_> {
     }
 }
 
+pub(crate) fn source_metadata(url: &str, expected: ExpectedHashes<'_>) -> Result<String, String> {
+    expected.check_required()?;
+    let original = crate::model::validate_source_url(url)
+        .ok_or_else(|| format!("invalid source URL: {url}"))?;
+    if original.starts_with("http://") && !expected.is_pinned() {
+        return Err("HTTP source metadata requires an upstream hash".into());
+    }
+    Ok(original)
+}
+
 impl ArchiveCache {
     pub fn load(path: &Path) -> Result<Self, String> {
         if !path.is_file() {
@@ -143,13 +153,8 @@ fn verify_download(
     expected: ExpectedHashes<'_>,
     mut download: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<VerifiedArchive, String> {
-    expected.check_required()?;
-    let original = crate::model::validate_source_url(url)
-        .ok_or_else(|| format!("invalid source URL: {url}"))?;
+    let original = source_metadata(url, expected)?;
     if let Some(rest) = original.strip_prefix("http://") {
-        if !expected.is_pinned() {
-            return Err("HTTP source metadata requires an upstream hash".into());
-        }
         let upgraded = format!("https://{rest}");
         let mirror = rest
             .strip_prefix("ftp.gnu.org/gnu/")

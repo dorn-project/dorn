@@ -352,6 +352,7 @@ patches:
         repology: None,
         github_license: None,
         baseline: None,
+        repology_baseline: None,
     };
 
     let stats = run_import(&cfg, &out, &opts).unwrap();
@@ -467,6 +468,7 @@ fn quarantines_archive_with_no_root_build_files() {
         repology: None,
         github_license: None,
         baseline: None,
+        repology_baseline: None,
     };
     let stats = run_import(&cfg, &out, &opts).unwrap();
     assert_eq!(stats.published_packages, 0);
@@ -544,6 +546,85 @@ fn license_policy_checks_expressions_and_uses_release_specific_cached_metadata()
 }
 
 #[test]
+fn repology_baseline_keeps_unchanged_candidates_and_filters_ineligible_lookups() {
+    let root = tempfile::tempdir().unwrap();
+    let baseline = root.path().join("baseline");
+    let current = root.path().join("current");
+    let (_, _, valid) = make_tar_gz("valid");
+    let (bad_archive, _, bad) = make_tar_gz_with_file("bad-root", "README.md", b"no CMake");
+    for (name, version, license, pin) in [
+        ("unchanged", "1.0.0", "MIT", &valid),
+        ("updated", "2.0.0", "MIT", &valid),
+        ("rejected-license", "1.0.0", "GPL-3.0-only", &valid),
+        ("bad-root", "1.0.0", "MIT", &bad),
+    ] {
+        for checkout in [&baseline, &current] {
+            let version = if checkout == &baseline && name == "updated" {
+                "1.0.0"
+            } else {
+                version
+            };
+            let port = checkout.join("ports").join(name);
+            fs::create_dir_all(&port).unwrap();
+            fs::write(
+                port.join("vcpkg.json"),
+                format!(r#"{{"name":"{name}","version":"{version}","license":"{license}"}}"#),
+            )
+            .unwrap();
+            fs::write(port.join("portfile.cmake"), format!(
+                "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO test/{name} REF v{version} SHA512 {pin})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\n"
+            )).unwrap();
+        }
+    }
+    let cache_path = root.path().join("archives.json");
+    let mut archives = ArchiveCache::default();
+    archives.insert(
+        "https://github.com/test/bad-root/archive/v1.0.0.tar.gz",
+        None,
+        Some(&bad),
+        verify_archive_bytes(&bad_archive, None, Some(&bad)).unwrap(),
+    );
+    archives.save(&cache_path).unwrap();
+    let config = |path: &std::path::Path, rev| {
+        format!(
+            "allowed_licenses = ['MIT']\n[[sources]]\necosystem = 'vcpkg'\npath = {:?}\nupstream_url = 'https://example.org/feed'\nupstream_revision = '{rev}'\n",
+            path.to_str().unwrap()
+        )
+    };
+    let old = root.path().join("old.toml");
+    let new = root.path().join("new.toml");
+    fs::write(&old, config(&baseline, "old")).unwrap();
+    fs::write(&new, config(&current, "new")).unwrap();
+    let out = root.path().join("out");
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_dorn-import"))
+        .arg("run")
+        .arg("--config")
+        .arg(new)
+        .arg("--baseline-config")
+        .arg(old)
+        .arg("--full-reconciliation")
+        .arg("--repology-cache")
+        .arg(root.path().join("repology"))
+        .arg("--cache")
+        .arg(cache_path)
+        .arg("--output")
+        .arg(out)
+        .arg("--offline")
+        .output()
+        .unwrap();
+    let log = String::from_utf8(result.stderr).unwrap();
+    assert!(result.status.success(), "{log}");
+    assert!(log.contains("Repology: 2 eligible identities"), "{log}");
+    let updated = log
+        .find("vcpkg/updated (changed=true, ecosystems=1)")
+        .unwrap();
+    let unchanged = log
+        .find("vcpkg/unchanged (changed=false, ecosystems=1)")
+        .unwrap();
+    assert!(updated < unchanged, "{log}");
+}
+
+#[test]
 fn cppget_original_archive_requires_a_supported_root_backend() {
     let root = tempfile::tempdir().unwrap();
     let manifest = root.path().join("packages.manifest");
@@ -568,6 +649,7 @@ fn cppget_original_archive_requires_a_supported_root_backend() {
         repology: None,
         github_license: None,
         baseline: None,
+        repology_baseline: None,
     };
     for (file, expected) in [("README.md", 0), ("meson.build", 1)] {
         let (bytes, hash, _) = make_tar_gz_with_file("demo", file, b"fixture");
