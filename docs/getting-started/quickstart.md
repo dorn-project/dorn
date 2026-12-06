@@ -62,7 +62,7 @@ headers and library in `.dorn/prefix`. Look for a line like this one, with
 your project's absolute path:
 
 ```text
-installed zlib 1.4.0 -> /home/you/hello-zlib/.dorn/prefix
+installed zlib 1.4.0+dorn.1 -> /home/you/hello-zlib/.dorn/prefix
 ```
 
 ## Link and run your program
@@ -107,7 +107,7 @@ cc main.c -I.dorn/prefix/include -L.dorn/prefix/lib -lz -o hello
 ./hello
 ```
 
-The registry lists this release as version 1.4.0. The library itself reports
+The registry version includes a packaging suffix. The library itself reports
 its version as 1.4, so either executable prints:
 
 ```text

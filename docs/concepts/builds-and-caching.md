@@ -33,8 +33,10 @@ don't make every upstream build produce identical bytes.
 An install prefix is a directory that holds the headers, libraries, and
 other files your project can use. For regular files, `dorn install` tries
 a copy-on-write clone (reflink) and falls back to a regular copy if the
-filesystem doesn't support cloning. It doesn't hardlink installed files
-to the cache. On Unix, Dorn recreates symlinks within the install prefix.
+filesystem doesn't support cloning. It never hardlinks installed files
+to the cache. Files that need path relocation always get a private copy,
+which may be a reflink. On Unix, Dorn recreates symlinks within the install
+prefix.
 On Windows, it copies the contents those links point to. Dorn records which
 files each package installed and what their contents should be. It uses those records,
 called receipts, to verify an installation and leave locally modified files

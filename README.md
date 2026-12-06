@@ -86,7 +86,13 @@ dorn install
 ```
 
 Dorn records the resolved version in `dorn.lock` and installs the headers
-and library in `.dorn/prefix`. Follow the [quickstart](docs/getting-started/quickstart.md)
+and library in `.dorn/prefix`. For example:
+
+```text
+installed zlib 1.4.0+dorn.1 -> /home/you/hello-zlib/.dorn/prefix
+```
+
+Follow the [quickstart](docs/getting-started/quickstart.md)
 to link zlib from that prefix with CMake or a compiler command.
 
 ## Platform support

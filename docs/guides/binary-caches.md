@@ -34,7 +34,29 @@ key. Offline mode skips the remote cache. See the
 Build the dependency locally. To upload its artifact, you need write access
 to the cache, the exact full build key of the local artifact, and the
 32-byte raw Ed25519 seed that matches a public key in `trusted-keys`. The
-short key printed by `dorn build` isn't enough.
+build output from `dorn build` shows only the first 12 characters of the
+key. Run `dorn config` with the same cache settings and use the path on the
+`cache-dir:` line to find the full key.
+
+Under `binary-cache/index-v1/` in that cache, the two-character directory
+name and the 62-character filename form the full key. In Bash, replace
+`cache_root` with your cache path and `short_key` with the prefix for the
+package you want to upload:
+
+```bash
+cache_root='/path/from/dorn/config'
+short_key='0123456789ab'
+matches=( "$cache_root/binary-cache/index-v1/${short_key:0:2}/${short_key:2}"* )
+if (( ${#matches[@]} == 1 )) && [[ -f "${matches[0]}" ]]; then
+  printf '%s%s\n' "${short_key:0:2}" "${matches[0]##*/}"
+else
+  printf 'No unique build key for %s\n' "$short_key" >&2
+fi
+```
+
+If the lookup doesn't find a unique key, check the cache path and prefix.
+If multiple entries share the prefix, rebuild with a fresh cache and look
+up the key there. Use that same cache when you push.
 
 Replace the example arguments with the full build key and the path to the
 seed file:
