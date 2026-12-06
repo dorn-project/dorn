@@ -1,7 +1,9 @@
 use std::{collections::BTreeSet, fs, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
-use dorn_import::{ImportConfig, RunOptions, repology, run_import, validate_registry_dir};
+use dorn_import::{
+    ImportConfig, RunOptions, github_license, repology, run_import, validate_registry_dir,
+};
 
 #[derive(Parser)]
 #[command(
@@ -38,7 +40,13 @@ enum Command {
         /// Read Repology signals only from cache.
         #[arg(long, requires = "repology_cache")]
         repology_offline: bool,
-        /// Skip network archive and Repology fetching (only use pre-populated caches).
+        /// Fill missing licenses using GitHub at the source archive ref, with a persistent cache.
+        #[arg(long)]
+        github_license_cache: Option<PathBuf>,
+        /// Maximum GitHub license requests per run; uses GITHUB_TOKEN if available.
+        #[arg(long, default_value_t = github_license::DEFAULT_BUDGET)]
+        github_license_budget: u32,
+        /// Skip all network fetching (only use pre-populated caches).
         #[arg(long)]
         offline: bool,
         /// Parallel archive download/verification threads.
@@ -73,6 +81,8 @@ fn main() -> ExitCode {
             repology_cache,
             repology_budget,
             repology_offline,
+            github_license_cache,
+            github_license_budget,
             offline,
             jobs,
             limit,
@@ -103,6 +113,11 @@ fn main() -> ExitCode {
                     cache_dir,
                     budget: repology_budget,
                     offline: offline || repology_offline,
+                }),
+                github_license: github_license_cache.map(|cache_path| github_license::Options {
+                    cache_path,
+                    budget: github_license_budget,
+                    offline,
                 }),
                 baseline,
                 authoring_only,

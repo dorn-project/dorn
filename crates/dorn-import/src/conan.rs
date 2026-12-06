@@ -13,7 +13,6 @@ use crate::{
         normalize_homepage, parse_semver, validate_https_url,
     },
     patch::normalize_unified_patch,
-    spdx_norm::normalize_license,
 };
 
 #[derive(Deserialize)]
@@ -306,18 +305,7 @@ fn parse_folder(port: &str, dir: &Path) -> Result<ParsedFolder, (String, String)
         }
     }
 
-    let raw_license = extract_license(&text).ok_or_else(|| {
-        (
-            "missing_license".into(),
-            "no static license attribute".into(),
-        )
-    })?;
-    let license = normalize_license(&raw_license).ok_or_else(|| {
-        (
-            "invalid_license".into(),
-            format!("non-SPDX Conan license {raw_license:?}"),
-        )
-    })?;
+    let license = extract_license(&text).unwrap_or_default();
 
     let homepage = extract_class_attr(&text, "homepage")
         .or_else(|| extract_class_attr(&text, "url"))

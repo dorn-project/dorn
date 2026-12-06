@@ -11,14 +11,12 @@ use crate::{
         Ecosystem, QuarantineEntry, RawCandidate, RawDependency, is_hex, normalize_homepage,
         parse_semver, validate_source_url,
     },
-    spdx_norm::normalize_license,
 };
 
 /// Scan a `cpp-pm/hunter` checkout (`<root>/cmake/projects/<Name>/hunter.cmake`).
 ///
 /// Hunter recipes do not declare SPDX licenses and store SHA-1 checksums only.
-/// Verified SPDX licenses may be supplied via `known_licenses`; packages without
-/// a verified license are quarantined.
+/// Optional license overrides cover exceptions to automatic license lookup.
 pub fn scan_hunter(
     root: &Path,
     upstream_url: &str,
@@ -233,19 +231,11 @@ fn parse_hunter_cmake(
         options.clear();
     }
 
-    let raw_lic = known_licenses
+    let license = known_licenses
         .get(pkg_name)
         .or_else(|| known_licenses.get(&pkg_name.to_ascii_lowercase()))
-        .cloned();
-    let Some(license) = raw_lic.as_deref().and_then(normalize_license) else {
-        push_q(
-            quarantine,
-            None,
-            "missing_license",
-            "Hunter recipe has no verified SPDX license".into(),
-        );
-        return;
-    };
+        .cloned()
+        .unwrap_or_default();
 
     if versions.is_empty() {
         push_q(

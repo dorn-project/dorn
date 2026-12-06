@@ -8,7 +8,6 @@ use serde::Deserialize;
 use crate::{
     archive::has_supported_archive_ext,
     model::{Ecosystem, QuarantineEntry, RawCandidate, is_hex, parse_semver, validate_https_url},
-    spdx_norm::normalize_license,
 };
 
 #[derive(Deserialize)]
@@ -20,9 +19,7 @@ struct WrapRelease {
 }
 
 /// Scan a `mesonbuild/wrapdb` checkout (`<root>/subprojects/<name>.wrap` + `<root>/releases.json`).
-/// WrapDB wraps do not always embed a license field in `.wrap`, so an optional license map
-/// (e.g. from curated config or cross-ecosystem matching) can supply verified SPDX expressions;
-/// wraps without a verified SPDX license are quarantined.
+/// Optional license overrides cover exceptions to automatic license lookup.
 pub fn scan_wrapdb(
     root: &Path,
     upstream_url: &str,
@@ -162,21 +159,11 @@ pub fn scan_wrapdb(
             continue;
         };
 
-        let raw_lic = props
-            .get("license")
-            .or_else(|| known_licenses.get(stem))
-            .cloned();
-        let Some(license) = raw_lic.as_deref().and_then(normalize_license) else {
-            quarantine.push(QuarantineEntry {
-                ecosystem: Ecosystem::Wrapdb,
-                upstream_name: stem.to_owned(),
-                version: Some(raw_ver),
-                upstream_ref: rel_ref,
-                category: "missing_license".into(),
-                reason: "WrapDB wrap has no verified SPDX license".into(),
-            });
-            continue;
-        };
+        let license = known_licenses
+            .get(stem)
+            .or_else(|| props.get("license"))
+            .cloned()
+            .unwrap_or_default();
 
         let _ = releases.get(stem).map(|r| &r.dependency_names);
 

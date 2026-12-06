@@ -11,7 +11,6 @@ use crate::{
         Ecosystem, QuarantineEntry, RawCandidate, RawDependency, is_hex, normalize_homepage,
         parse_semver, validate_https_url,
     },
-    spdx_norm::normalize_license,
 };
 
 /// Scan an `xmake-io/xmake-repo` checkout (`<root>/packages/<letter>/<name>/xmake.lua`).
@@ -216,24 +215,7 @@ fn parse_xmake_lua(
         );
         return;
     };
-    let Some(raw_lic) = raw_license else {
-        push_q(
-            quarantine,
-            None,
-            "missing_license",
-            "xmake.lua missing set_license()".into(),
-        );
-        return;
-    };
-    let Some(license) = normalize_license(&raw_lic) else {
-        push_q(
-            quarantine,
-            None,
-            "invalid_license",
-            format!("non-SPDX xmake license {raw_lic:?}"),
-        );
-        return;
-    };
+    let license = raw_license.unwrap_or_default();
     if versions.is_empty() || url_templates.is_empty() {
         push_q(
             quarantine,

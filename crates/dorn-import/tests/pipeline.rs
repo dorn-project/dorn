@@ -336,7 +336,7 @@ patches:
         wrapdb_licenses,
         hunter_licenses: BTreeMap::new(),
         cget_licenses: BTreeMap::new(),
-        allow_packages: Vec::new(),
+        allowed_licenses: ["BSD-3-Clause", "MIT", "Zlib"].map(str::to_owned).into(),
         deny_packages: Vec::new(),
         max_versions_per_package: None,
     };
@@ -350,6 +350,7 @@ patches:
         cache_path: Some(cache_path.clone()),
         authoring_only: false,
         repology: None,
+        github_license: None,
         baseline: None,
     };
 
@@ -450,7 +451,7 @@ fn quarantines_archive_with_no_root_build_files() {
         wrapdb_licenses: BTreeMap::new(),
         hunter_licenses: BTreeMap::new(),
         cget_licenses: BTreeMap::new(),
-        allow_packages: Vec::new(),
+        allowed_licenses: ["MIT".into()].into(),
         deny_packages: Vec::new(),
         max_versions_per_package: None,
     };
@@ -464,12 +465,82 @@ fn quarantines_archive_with_no_root_build_files() {
         cache_path: Some(cache_path),
         authoring_only: true,
         repology: None,
+        github_license: None,
         baseline: None,
     };
     let stats = run_import(&cfg, &out, &opts).unwrap();
     assert_eq!(stats.published_packages, 0);
     let q_text = fs::read_to_string(out.join("import/reports/quarantine.json")).unwrap();
     assert!(q_text.contains("missing_root_build_file"));
+}
+
+#[test]
+fn license_policy_checks_expressions_and_uses_release_specific_cached_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let wraps = root.path().join("subprojects");
+    fs::create_dir(&wraps).unwrap();
+    for (name, license) in [
+        ("choice", "MIT OR GPL-3.0-only"),
+        ("conjunction", "(MIT OR GPL-3.0-only) AND LGPL-2.1-or-later"),
+        ("all-required", "MIT AND GPL-3.0-only"),
+        ("ambiguous", "BSD"),
+        ("cached", ""),
+        ("wrong-ref", ""),
+    ] {
+        let pin = "a".repeat(64);
+        fs::write(
+            wraps.join(format!("{name}.wrap")),
+            format!("[wrap-file]\ndirectory = {name}-1.0.0\nsource_url = https://github.com/test/{name}/archive/refs/tags/v1.0.0.tar.gz\nsource_hash = {pin}\nlicense = {license}\n"),
+        )
+        .unwrap();
+    }
+    let config: ImportConfig = toml::from_str(&format!(
+        "allowed_licenses = ['MIT', 'LGPL-2.1-or-later']\n[[sources]]\necosystem = 'wrapdb'\npath = {:?}\nupstream_url = 'https://github.com/mesonbuild/wrapdb'\nupstream_revision = 'fixture'\n",
+        root.path().to_str().unwrap()
+    ))
+    .unwrap();
+    let license_cache = root.path().join("licenses.json");
+    fs::write(
+        &license_cache,
+        r#"{
+          "https://api.github.com/repos/test/cached/license?ref=refs%2Ftags%2Fv1.0.0": {"checked_at": 18446744073709551615, "license": "MIT"},
+          "https://api.github.com/repos/test/wrong-ref/license?ref=refs%2Ftags%2Fv2.0.0": {"checked_at": 18446744073709551615, "license": "MIT"}
+        }"#,
+    )
+    .unwrap();
+    let out = root.path().join("registry");
+    let stats = run_import(
+        &config,
+        &out,
+        &RunOptions {
+            verify_archives: false,
+            github_license: Some(dorn_import::github_license::Options {
+                cache_path: license_cache,
+                budget: 0,
+                offline: true,
+            }),
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(stats.github_license_requests, 0);
+    assert_eq!((stats.accepted_packages, stats.accepted_releases), (3, 3));
+    let quarantine: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(out.join("import/reports/quarantine.json")).unwrap())
+            .unwrap();
+    for (name, category) in [
+        ("all-required", "license_not_allowed"),
+        ("ambiguous", "invalid_license"),
+        ("wrong-ref", "missing_license"),
+        ("cached", "archive_verification_failed"),
+    ] {
+        assert!(
+            quarantine
+                .iter()
+                .any(|q| q["upstream_name"] == name && q["category"] == category),
+            "{name} should be in {category}: {quarantine:?}"
+        );
+    }
 }
 
 #[test]
@@ -483,7 +554,7 @@ fn cppget_original_archive_requires_a_supported_root_backend() {
     )
     .unwrap();
     let cfg: ImportConfig = toml::from_str(&format!(
-        "[[sources]]\necosystem = 'build2'\npath = {:?}\nupstream_url = 'https://pkg.cppget.org/1/stable'\nupstream_revision = 'fixture'\n",
+        "allowed_licenses = ['MIT']\n[[sources]]\necosystem = 'build2'\npath = {:?}\nupstream_url = 'https://pkg.cppget.org/1/stable'\nupstream_revision = 'fixture'\n",
         manifest.to_str().unwrap()
     )).unwrap();
     let cache_path = root.path().join("archive.json");
@@ -495,6 +566,7 @@ fn cppget_original_archive_requires_a_supported_root_backend() {
         cache_path: Some(cache_path.clone()),
         authoring_only: true,
         repology: None,
+        github_license: None,
         baseline: None,
     };
     for (file, expected) in [("README.md", 0), ("meson.build", 1)] {

@@ -11,7 +11,6 @@ use crate::{
         Ecosystem, QuarantineEntry, RawCandidate, RawDependency, is_hex, normalize_homepage,
         parse_semver, validate_source_url,
     },
-    spdx_norm::normalize_license,
 };
 
 /// Scan a `pfultz2/cget-recipes` checkout (`<root>/recipes/`).
@@ -286,19 +285,11 @@ fn parse_cget_recipe(
         return;
     };
 
-    let raw_lic = known_licenses
+    let license = known_licenses
         .get(rel_name)
         .or_else(|| known_licenses.get(short_name))
-        .cloned();
-    let Some(license) = raw_lic.as_deref().and_then(normalize_license) else {
-        push_q(
-            quarantine,
-            Some(raw_ver),
-            "missing_license",
-            "cget recipe has no verified SPDX license".into(),
-        );
-        return;
-    };
+        .cloned()
+        .unwrap_or_default();
 
     candidates.push(RawCandidate {
         ecosystem,

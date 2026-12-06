@@ -19,6 +19,9 @@
 //! If no upstream hash exists, set `allow_unpinned` only for a version-specific
 //! HTTPS upstream archive. Its computed pin is recorded and ranks below an
 //! upstream pin. Once published, the pin is immutable.
+//! If upstream does not specify a license, leave it empty. The pipeline can look
+//! it up at the GitHub archive ref, and checks SPDX expressions against the
+//! configured `allowed_licenses` before selecting releases.
 //!
 //! Staging supports .tar.gz/.tgz, .tar.xz, .tar.bz2, .tar.zst and ZIP. Skip .tar.lz.
 //! For a pinned source listed as HTTP, adapters may retain the original URL. The
@@ -46,6 +49,7 @@ pub mod cppget;
 pub mod dedup;
 pub mod freebsd;
 pub mod gentoo;
+pub mod github_license;
 pub mod guix;
 pub mod homebrew;
 pub mod hunter;
@@ -98,7 +102,7 @@ pub struct ImportConfig {
     #[serde(default)]
     pub cget_licenses: BTreeMap<String, String>,
     #[serde(default)]
-    pub allow_packages: Vec<String>,
+    pub allowed_licenses: BTreeSet<String>,
     #[serde(default)]
     pub deny_packages: Vec<String>,
     /// Optional cap on how many newest versions per package to publish in a run.
@@ -132,6 +136,9 @@ pub struct ImportStats {
     pub archive_cache_hits: usize,
     pub archive_fetches: usize,
     pub archive_failures: usize,
+    pub accepted_packages: usize,
+    pub accepted_releases: usize,
+    pub github_license_requests: u32,
     pub repology_requests: u32,
     pub repology_matched: usize,
     pub repology_newer_projects: usize,
@@ -144,6 +151,7 @@ pub struct RunOptions {
     pub only_packages: BTreeSet<String>,
     pub cache_path: Option<PathBuf>,
     pub repology: Option<repology::Options>,
+    pub github_license: Option<github_license::Options>,
     pub baseline: Option<ImportConfig>,
     /// Emit `packages/<name>/index.json` authoring inputs only (do not write `git-index/v1/packages/`),
     /// letting `dorn-index build` / `scripts/publish.sh` generate and sign `git-index/v1/**`.
@@ -159,6 +167,7 @@ impl Default for RunOptions {
             only_packages: BTreeSet::new(),
             cache_path: None,
             repology: None,
+            github_license: None,
             baseline: None,
             authoring_only: false,
         }
@@ -248,7 +257,7 @@ fn corroborate_candidates(
                 .or_default()
                 .entry(c.version.clone())
                 .or_default()
-                .insert(c.license.clone());
+                .extend(spdx_norm::normalize_license(&c.license));
         }
     }
     candidates.retain_mut(|c| {
@@ -295,6 +304,18 @@ pub fn run_import(
     output_dir: &Path,
     opts: &RunOptions,
 ) -> Result<ImportStats, String> {
+    let policy = config
+        .allowed_licenses
+        .iter()
+        .map(|name| {
+            spdx::license_id(name)
+                .filter(|id| id.name == name && id.is_osi_approved() && !id.is_deprecated())
+                .map(|id| id.name)
+                .ok_or_else(|| {
+                    format!("allowed_licenses requires an OSI-approved SPDX ID, got {name:?}")
+                })
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?;
     let mut raw_candidates: Vec<RawCandidate> = Vec::new();
     let mut quarantine: Vec<QuarantineEntry> = Vec::new();
 
@@ -363,17 +384,56 @@ pub fn run_import(
         stats.repology_newer_projects = repology.newer_projects;
     }
 
+    if let Some(options) = &opts.github_license {
+        stats.github_license_requests = github_license::enrich(&mut raw_candidates, options)?;
+    }
+
     corroborate_candidates(&mut raw_candidates, &mut quarantine);
     let canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
-
-    let mut allow: BTreeSet<String> = config.allow_packages.iter().cloned().collect();
-    if !opts.only_packages.is_empty() {
-        allow = opts.only_packages.clone();
-    }
+    raw_candidates.retain_mut(|c| {
+        if c.license.trim().is_empty() {
+            quarantine.push(candidate_skip(
+                c,
+                "missing_license",
+                "no verified SPDX license for this release",
+            ));
+            return false;
+        }
+        let Some(license) = spdx_norm::normalize_license(&c.license) else {
+            quarantine.push(candidate_skip(
+                c,
+                "invalid_license",
+                &format!("unmappable license {:?}", c.license),
+            ));
+            return false;
+        };
+        let expression = spdx::Expression::parse(&license).expect("validated SPDX expression");
+        if !expression
+            .requirements()
+            .any(|req| req.req.license.id().is_some())
+        {
+            quarantine.push(candidate_skip(
+                c,
+                "invalid_license",
+                &format!("no recognized SPDX license in {license:?}"),
+            ));
+            return false;
+        }
+        if !spdx_norm::allowed(&expression, &policy) {
+            quarantine.push(candidate_skip(
+                c,
+                "license_not_allowed",
+                &format!("{license:?} does not satisfy allowed_licenses"),
+            ));
+            return false;
+        }
+        c.license = license;
+        true
+    });
     let deny: BTreeSet<String> = config.deny_packages.iter().cloned().collect();
 
     let (mut selected, _skipped_policy) =
-        deduplicate(raw_candidates, &canonicalizer, &allow, &deny);
+        deduplicate(raw_candidates, &canonicalizer, &opts.only_packages, &deny);
 
     // Group selected candidates by canonical package so we can apply per-package version cap
     // and optional package limit deterministically.
@@ -394,6 +454,8 @@ pub fn run_import(
     }
 
     let mut pkg_list: Vec<(PackageName, Vec<SelectedCandidate>)> = by_pkg.into_iter().collect();
+    stats.accepted_packages = pkg_list.len();
+    stats.accepted_releases = pkg_list.iter().map(|(_, releases)| releases.len()).sum();
     if let Some(limit) = opts.limit_packages {
         pkg_list.truncate(limit);
     }
@@ -829,6 +891,10 @@ pub fn run_import(
 fn render_summary(stats: &ImportStats, total_quarantined: usize) -> String {
     let mut out = String::new();
     out.push_str("# Package Ecosystem Import Summary\n\n");
+    out.push_str(&format!(
+        "- **Accepted before archive verification:** {} packages / {} releases\n- **GitHub license requests:** {}\n",
+        stats.accepted_packages, stats.accepted_releases, stats.github_license_requests,
+    ));
     out.push_str(&format!(
         "- **Published packages:** {}\n- **Published releases:** {} ({} preserved from existing registry)\n- **Cross-ecosystem deduplicated overlaps:** {}\n- **Quarantined entries:** {}\n- **Archive cache hits / live fetches / failures:** {} / {} / {}\n\n",
         stats.published_packages,
