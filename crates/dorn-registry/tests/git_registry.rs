@@ -7,7 +7,7 @@ use std::{
 };
 
 use dorn_cas::LocalCas;
-use dorn_core::{Digest, PackageId, SourceId};
+use dorn_core::{Digest, PackageId, PackageName, SourceId};
 use dorn_index::{MANIFEST_PATH, Manifest, PackageIndex, package_index_path};
 use dorn_registry::{Error, GitRegistry, GitRegistryConfig, GitSnapshot, Registry, verify_archive};
 
@@ -372,4 +372,59 @@ fn rejects_oversized_metadata() {
     let registry = open(&upstream, cache.path(), false, None);
     let name = "demo/base".parse().unwrap();
     assert!(matches!(registry.versions(&name), Err(Error::Git(m)) if m.contains("exceeds")));
+}
+
+fn promisor_packs(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| match path.is_dir() {
+            true => promisor_packs(&path),
+            false => usize::from(path.extension().is_some_and(|ext| ext == "promisor")),
+        })
+        .sum()
+}
+
+#[test]
+fn prefetches_a_dependency_wave_in_one_fetch() {
+    let upstream = Upstream::new();
+    // A filtering server, so shard reads really are lazy fetches from a blobless clone.
+    git(
+        &upstream.work,
+        &["config", "uploadpack.allowFilter", "true"],
+    );
+    git(
+        &upstream.work,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    upstream.publish(|_, _| {});
+    let names: [PackageName; 2] = [
+        "demo/base".parse().unwrap(),
+        "demo/wrapper".parse().unwrap(),
+    ];
+
+    // Without a prefetch, every shard costs its own fetch.
+    let lazy = tempfile::tempdir().unwrap();
+    let registry = open(&upstream, lazy.path(), false, None);
+    registry.snapshot().unwrap();
+    let head = promisor_packs(lazy.path());
+    for name in &names {
+        registry.versions(name).unwrap();
+    }
+    assert_eq!(promisor_packs(lazy.path()), head + 2);
+
+    let cache = tempfile::tempdir().unwrap();
+    let registry = open(&upstream, cache.path(), false, None);
+    registry.prefetch(names.clone());
+    assert_eq!(promisor_packs(cache.path()), head + 1);
+    for name in &names {
+        assert_eq!(registry.versions(name).unwrap().len(), 1);
+    }
+    assert_eq!(promisor_packs(cache.path()), head + 1);
+    // The fetched shards are cached for offline use at the same revision.
+    let offline = open(&upstream, cache.path(), true, None);
+    for name in &names {
+        assert_eq!(offline.versions(name).unwrap().len(), 1);
+    }
+    assert_eq!(offline.snapshot().unwrap(), registry.snapshot().unwrap());
 }

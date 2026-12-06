@@ -110,6 +110,15 @@ fn lock_with(
             Err(_) => None,
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
+    for (source, registry) in &git {
+        registry.prefetch(
+            roots
+                .iter()
+                .flat_map(|root| &root.dependencies)
+                .filter(|dep| dep.source == *source)
+                .map(|dep| dep.name.clone()),
+        );
+    }
     let foreign = registries.keys().any(|source| {
         matches!(
             source,
