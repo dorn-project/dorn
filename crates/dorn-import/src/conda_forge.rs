@@ -174,7 +174,6 @@ fn parse_conda_forge(text: &str, v1: bool) -> Result<Recipe, String> {
                     .as_str()
                     .or_else(|| out["name"].as_str())
                     == Some(&name)
-                    || recipe["requirements"].is_null()
             })
             .map(|out| &out["requirements"]),
     );

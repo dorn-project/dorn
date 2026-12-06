@@ -152,17 +152,22 @@ fn conda_forge_scans_both_formats_and_quarantines_ambiguous_sources() {
         "\n- url: https://example.org/extra.tar.gz\nbuild:",
     );
     let non_native = meta.replace("compiler('cxx')", "compiler('fortran')");
+    let split = v1.replace(
+        "requirements:\n  build:\n    - ${{ compiler('c') }}\n    - cmake",
+        "outputs:\n  - package:\n      name: other\n    requirements:\n      build:\n        - ${{ compiler('c') }}\n        - cmake\n  - package:\n      name: other-python\n    requirements:\n      run:\n        - python",
+    );
     let (c, q) = scan(
         conda_forge::scan_conda_forge,
         &[
             ("tiny-feedstock/recipe/meta.yaml", meta),
             ("other-feedstock/recipe/recipe.yaml", v1),
+            ("split-feedstock/recipe/recipe.yaml", &split),
             ("dynamic-feedstock/recipe/recipe.yaml", &dynamic),
             ("multi-feedstock/recipe/recipe.yaml", &multi),
             ("non-native-feedstock/recipe/meta.yaml", &non_native),
         ],
     );
-    assert_eq!(c.len(), 2, "{q:?}");
+    assert_eq!(c.len(), 3, "{q:?}");
     assert!(
         c.iter()
             .all(|c| c.ecosystem == Ecosystem::CondaForge && c.backend == Backend::Cmake)
@@ -176,6 +181,8 @@ fn conda_forge_scans_both_formats_and_quarantines_ambiguous_sources() {
     );
     assert_eq!(c[1].sha256, Some("d".repeat(64)));
     assert_eq!(c[1].dependencies[0].upstream_name, "zlib");
+    assert_eq!(c[2].upstream_name, "other");
+    assert!(c[2].dependencies.is_empty());
     assert_eq!(q.len(), 3);
     assert!(q.iter().any(|q| q.reason.contains("nonliteral")));
     assert!(q.iter().any(|q| q.reason.contains("single conda source")));
