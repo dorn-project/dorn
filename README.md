@@ -1,13 +1,13 @@
-# Dorn
+<h1 align="center"><img src="assets/dorn-wordmark.svg" alt="Dorn" width="280"></h1>
 
-A fast, deterministic package manager for C and C++.
+<p align="center">A fast, deterministic package manager for C and C++.</p>
 
 [![CI](https://github.com/dorn-project/dorn/actions/workflows/ci.yml/badge.svg)](https://github.com/dorn-project/dorn/actions/workflows/ci.yml)
 [![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
-[![Release status](https://img.shields.io/badge/release-pre--release-informational)](https://github.com/dorn-project/dorn/releases)
+[![Release](https://img.shields.io/github/v/release/dorn-project/dorn?include_prereleases)](https://github.com/dorn-project/dorn/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-informational)](#platform-support)
 
-[Documentation](#documentation) · [Benchmarks](docs/benchmarks.md) · [Registry](https://github.com/dorn-project/registry)
+[Website](https://dorn-project.github.io/) · [Documentation](https://dorn-project.github.io/docs/) · [Benchmarks](docs/benchmarks.md) · [Registry](https://github.com/dorn-project/registry)
 
 ## Overview
 
@@ -41,14 +41,27 @@ and reproduction instructions.
 
 ## Installation
 
-With Rust 1.85 or newer, run from a Dorn checkout:
+Install a prebuilt binary on Linux or macOS:
+
+```sh
+curl -fsSL https://github.com/dorn-project/dorn/releases/latest/download/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/dorn-project/dorn/releases/latest/download/install.ps1 | iex
+```
+
+To build from a checkout with Rust 1.85 or newer:
 
 ```sh
 cargo install --path crates/dorn-cli --locked
 dorn --help
 ```
 
-Source builds also need a C/C++ toolchain and the package's build tools.
+Building packages from source also needs a C/C++ toolchain and the package's
+build tools.
 
 ## Quick Start
 
@@ -103,7 +116,7 @@ See [compatibility](docs/compatibility.md) for tested hosts, packages, and gaps.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing, and ownership.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing, and crate responsibilities.
 
 ## License
 

@@ -37,10 +37,10 @@ jobs:
             code=false benchmark=false renovate=false
             while IFS= read -r -d '' path; do
               case "$path" in
-                .github/*|crates/*|dist/*|ARCHITECTURE.md|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain|*/rust-toolchain|rust-toolchain.toml|*/rust-toolchain.toml) code=true ;;
+                .github/*|crates/*|dist/*|ARCHITECTURE.md|deny.toml|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain|*/rust-toolchain|rust-toolchain.toml|*/rust-toolchain.toml) code=true ;;
                 renovate.json) renovate=true ;;
                 bench/*.py) benchmark=true ;;
-                docs/*|bench/charts/*|bench/results/*|*.md) ;;
+                assets/*|docs/*|bench/charts/*|bench/results/*|*.md) ;;
                 *) code=true ;;
               esac
             done < "$RUNNER_TEMP/changed-paths"
@@ -117,6 +117,23 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  deny:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repo, actions/checkout#1843)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraHeader="Authorization: Basic ${auth}" fetch --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+      - uses: EmbarkStudios/cargo-deny-action@v2
 
   test:
     needs: changes
@@ -201,7 +218,7 @@ jobs:
 
   ci:
     if: always()
-    needs: [changes, lightweight, fmt, clippy, test, e2e, msrv]
+    needs: [changes, lightweight, fmt, clippy, deny, test, e2e, msrv]
     runs-on: ubuntu-latest
     env:
       RESULTS: ${{ join(needs.*.result, ' ') }}

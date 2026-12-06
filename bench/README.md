@@ -13,7 +13,7 @@ byte-identical with `python3 -B -m unittest discover -s bench/charts`.
 | Suite | What it measures |
 | --- | --- |
 | [Package-manager comparison](compare/README.md) | Dorn, Conan, vcpkg, and Spack on seeded lower-only and bounded dependency graphs, and on cold builds, cache reuse, and deployment of real libraries. Reports timings, resource use, and correctness; engine phases are not always directly comparable. |
-| [Solver research](solver/README.md) | Equal-budget version and build-variant selection on chain, diamonds, hubs, modular, and conflicts graphs at 250, 1,000, and 4,000 packages, plus 1,000-package projections from pinned vcpkg and Spack inputs. |
+| [Solver comparison](solver/README.md) | Equal-budget version and build-variant selection on chain, diamonds, hubs, modular, and conflicts graphs at 250, 1,000, and 4,000 packages, plus 1,000-package projections from pinned vcpkg and Spack inputs. |
 | Rust microbenchmarks | Criterion measures CAS insertion and build-graph ordering: `cargo bench --workspace --locked`. |
 
 The final solver matrix uses seed 20261204 and three serial repeats per cell
@@ -58,7 +58,7 @@ cargo build --release --locked -p dorn-cli --example joint_bench
 ```
 
 Use a new scratch directory for every matrix run. The `--solver` option above
-belongs only to the Python research runner. Production `dorn lock` selects its
+belongs only to the Python benchmark runner. Production `dorn lock` selects its
 strategy automatically and does not take solver-selection or budget flags.
 
 ## Results

@@ -2,13 +2,12 @@
 
 ## Supported Versions
 
-Dorn is preparing for its first public release (`0.1.0`). Security fixes are
-applied to the latest release series on `main`.
+Security fixes are applied to the latest release series.
 
 | Version | Supported |
 | --- | --- |
 | `0.1.x` | Yes |
-| `< 0.1.0` | No (pre-release development) |
+| `< 0.1.0` | No |
 
 ## Reporting a Vulnerability
 
