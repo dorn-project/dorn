@@ -745,6 +745,17 @@ fn cppget_original_archive_requires_a_supported_root_backend() {
         verify_archive_bytes(&bytes, Some(&hash), None).unwrap(),
     );
     cache.save(&cache_path).unwrap();
+    let index = out.join("packages/demo/index.json");
+    let before = fs::read(&index).unwrap();
+    let valid = fs::read(&provenance).unwrap();
+    fs::write(&provenance, "{").unwrap();
+    assert!(
+        run_import(&cfg, &out, &opts)
+            .unwrap_err()
+            .contains("parse provenance")
+    );
+    assert_eq!(fs::read(&index).unwrap(), before);
+    fs::write(&provenance, valid).unwrap();
     assert_eq!(run_import(&cfg, &out, &opts).unwrap().published_releases, 2);
     let new: serde_json::Value = serde_json::from_slice(&fs::read(provenance).unwrap()).unwrap();
     assert_eq!(old["versions"]["1.0.0"]["hash_origin"], "computed");

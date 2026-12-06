@@ -940,22 +940,6 @@ pub fn run_import(
         PackageIndex::parse(&canonical_bytes)
             .map_err(|e| format!("round-trip validate {pkg_name}: {e}"))?;
 
-        if let Some(parent) = authoring_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("create authoring dir {}: {e}", parent.display()))?;
-        }
-        fs::write(&authoring_path, &canonical_bytes)
-            .map_err(|e| format!("write authoring index {}: {e}", authoring_path.display()))?;
-
-        if !opts.authoring_only {
-            if let Some(parent) = shard_path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
-            }
-            fs::write(&shard_path, &canonical_bytes)
-                .map_err(|e| format!("write shard {}: {e}", shard_path.display()))?;
-        }
-
         for (p_path, p_bytes) in sidecars_to_write {
             if let Some(parent) = p_path.parent() {
                 fs::create_dir_all(parent)
@@ -985,6 +969,22 @@ pub fn run_import(
                 .map_err(|e| format!("encode provenance: {e}"))?;
             fs::write(&prov_path, format!("{prov_json}\n"))
                 .map_err(|e| format!("write provenance {}: {e}", prov_path.display()))?;
+        }
+
+        if let Some(parent) = authoring_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("create authoring dir {}: {e}", parent.display()))?;
+        }
+        fs::write(&authoring_path, &canonical_bytes)
+            .map_err(|e| format!("write authoring index {}: {e}", authoring_path.display()))?;
+
+        if !opts.authoring_only {
+            if let Some(parent) = shard_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+            }
+            fs::write(&shard_path, &canonical_bytes)
+                .map_err(|e| format!("write shard {}: {e}", shard_path.display()))?;
         }
 
         stats.published_packages += 1;
