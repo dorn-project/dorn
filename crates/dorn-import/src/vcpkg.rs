@@ -697,6 +697,8 @@ fn convert_port(
         source_url,
         sha256: None,
         sha512,
+        sha1: None,
+        allow_unpinned: false,
         backend,
         options,
         patches,

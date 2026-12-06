@@ -171,7 +171,7 @@ pub fn scan_conan_center(
                         version: Some(raw_version),
                         upstream_ref: format!("{rel_folder}/conandata.yml"),
                         category: "unsupported_archive".into(),
-                        reason: "no HTTPS .tar.gz/.tgz/.zip source URL".into(),
+                        reason: "no supported HTTPS source archive URL".into(),
                     });
                     continue;
                 }
@@ -261,6 +261,8 @@ pub fn scan_conan_center(
                 source_url: url,
                 sha256: Some(source.sha256.to_ascii_lowercase()),
                 sha512: None,
+                sha1: None,
+                allow_unpinned: false,
                 backend: folder_data.backend,
                 options: folder_data.options.clone(),
                 patches,

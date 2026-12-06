@@ -12,6 +12,10 @@ use std::{
 use dorn_cas::LocalCas;
 use dorn_core::{Digest, SourceId};
 use flate2::read::MultiGzDecoder;
+use liblzma::{
+    read::XzDecoder,
+    stream::{CONCATENATED, Stream},
+};
 use zip::ZipArchive;
 
 #[derive(Debug, thiserror::Error)]
@@ -22,7 +26,7 @@ pub enum Error {
     Zip(#[from] zip::result::ZipError),
     #[error(transparent)]
     Cas(#[from] dorn_cas::Error),
-    #[error("expected a gzip-compressed tar or ZIP archive")]
+    #[error("expected a gzip- or xz-compressed tar or ZIP archive")]
     UnsupportedArchive,
     #[error("staging destination already exists: {0:?}")]
     DestinationExists(PathBuf),
@@ -49,7 +53,7 @@ pub struct SourceSidecars {
     pub patches: Vec<Vec<u8>>,
 }
 
-/// Stage a verified tar.gz or ZIP. Strip a single enclosing directory, if present.
+/// Stage a verified tar.gz, tar.xz or ZIP. Strip a single enclosing directory, if present.
 /// The destination's parent must exist and the destination must not exist.
 pub fn stage_source(
     cas: &LocalCas,
@@ -85,7 +89,7 @@ pub fn stage_source_with(
         .into());
     }
     source.rewind()?;
-    let mut magic = [0; 4];
+    let mut magic = [0; 6];
     if let Err(error) = source.read_exact(&mut magic) {
         return if error.kind() == io::ErrorKind::UnexpectedEof {
             Err(Error::UnsupportedArchive)
@@ -100,8 +104,13 @@ pub fn stage_source_with(
         links: Vec::new(),
     };
     match &magic {
-        [0x1f, 0x8b, ..] => extraction.tar(source)?,
-        b"PK\x03\x04" | b"PK\x05\x06" => extraction.zip(source)?,
+        [0x1f, 0x8b, ..] => extraction.tar(MultiGzDecoder::new(source))?,
+        b"\xfd7zXZ\x00" => {
+            let stream = Stream::new_stream_decoder(128 * 1024 * 1024, CONCATENATED)
+                .map_err(io::Error::from)?;
+            extraction.tar(XzDecoder::new_stream(source, stream))?;
+        }
+        [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] => extraction.zip(source)?,
         _ => return Err(Error::UnsupportedArchive),
     }
     let stripped = match sidecars.map(|sidecars| sidecars.strip_components) {
@@ -235,7 +244,7 @@ struct Link {
 
 impl Extraction {
     fn tar(&mut self, source: impl Read) -> Result<(), Error> {
-        let mut archive = tar::Archive::new(MultiGzDecoder::new(source));
+        let mut archive = tar::Archive::new(source);
         for entry in archive.entries()? {
             let mut entry = entry?;
             let kind = entry.header().entry_type();

@@ -92,6 +92,10 @@ pub struct RawCandidate {
     pub source_url: String,
     pub sha256: Option<String>,
     pub sha512: Option<String>,
+    /// Legacy upstream download check only; never a published registry pin.
+    pub sha1: Option<String>,
+    /// Opt in only for a version-specific upstream source with no available upstream pin.
+    pub allow_unpinned: bool,
     pub backend: Backend,
     pub options: BTreeMap<String, String>,
     pub patches: Vec<RawPatch>,

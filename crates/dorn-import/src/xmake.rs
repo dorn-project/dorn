@@ -268,7 +268,7 @@ fn parse_xmake_lua(
                 quarantine,
                 Some(raw_ver),
                 "unsupported_archive",
-                "could not expand static HTTPS .tar.gz/.tgz/.zip URL".into(),
+                "could not expand a supported static HTTPS source archive URL".into(),
             );
             continue;
         };
@@ -287,6 +287,8 @@ fn parse_xmake_lua(
             source_url,
             sha256: Some(sha256),
             sha512: None,
+            sha1: None,
+            allow_unpinned: false,
             backend,
             options: options.clone(),
             patches: Vec::new(),

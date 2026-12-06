@@ -350,6 +350,8 @@ mod tests {
             source_url: "https://example.org/example.tar.gz".into(),
             sha256: Some("a".repeat(64)),
             sha512: None,
+            sha1: None,
+            allow_unpinned: false,
             backend: dorn_index::Backend::Cmake,
             options: BTreeMap::new(),
             patches: vec![],
@@ -401,5 +403,33 @@ mod tests {
             "libdemo:cpp"
         );
         assert!(project_name("https://example.org/api/v1/project/example").is_err());
+    }
+
+    #[test]
+    fn upstream_pin_outweighs_the_higher_scoring_computed_candidate() {
+        let pinned = candidate(Ecosystem::Spack, "demo");
+        let mut computed = candidate(Ecosystem::Vcpkg, "demo");
+        computed.sha256 = None;
+        computed.allow_unpinned = true;
+        computed.faithfulness = 100;
+        let candidates = vec![computed.clone(), pinned];
+        let canonicalizer = Canonicalizer::build(&BTreeMap::new(), &candidates).unwrap();
+        let (selection, _) = crate::dedup::deduplicate(
+            candidates,
+            &canonicalizer,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        assert_eq!(selection[0].winner.ecosystem, Ecosystem::Spack);
+        let (selection, _) = crate::dedup::deduplicate(
+            vec![computed],
+            &canonicalizer,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        assert_eq!(
+            selection[0].provenance.hash_origin.as_deref(),
+            Some("computed")
+        );
     }
 }
