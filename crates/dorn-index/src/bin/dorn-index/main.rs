@@ -67,7 +67,7 @@ fn run(args: Args) -> Result<()> {
                 )?;
             }
             if let Some(previous) = previous {
-                checkout.check_previous(&previous, &manifest)?;
+                checkout.check_previous(&previous)?;
             }
             Ok(())
         }

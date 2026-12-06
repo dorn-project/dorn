@@ -34,8 +34,23 @@ fn published_releases_only_allow_yanks_and_additions() {
     let build = ["build", "--registry", registry];
     fs::write(old.path().join(input), shard.canonical_bytes().unwrap()).unwrap();
     ok(cli(old.path(), &build));
+    let published = tempfile::tempdir().unwrap();
+    let shard_path = package_index_path(&shard.name);
+    let published_shard = published.path().join(&shard_path);
+    fs::create_dir_all(published_shard.parent().unwrap()).unwrap();
+    fs::copy(old.path().join(&shard_path), published_shard).unwrap();
+    let mut signed_manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(old.path().join(MANIFEST_PATH)).unwrap()).unwrap();
+    signed_manifest["sequence"] = 2.into();
+    signed_manifest["issued_at"] = 1735689600.into();
+    signed_manifest["expires_at"] = 1735776000.into();
+    fs::write(
+        published.path().join(MANIFEST_PATH),
+        serde_json::to_vec(&signed_manifest).unwrap(),
+    )
+    .unwrap();
     let baseline = shard.clone();
-    let previous = old.path().to_str().unwrap();
+    let previous = published.path().to_str().unwrap();
     let verify = ["verify", "--registry", registry, "--previous", previous];
     for (change, error) in [
         ("rewrite", "immutable except for yanked"),

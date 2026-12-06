@@ -7,7 +7,8 @@ use std::{
 
 use dorn_core::{Digest, PackageName};
 use dorn_index::{
-    INDEX_PATH, MANIFEST_PATH, Manifest, PackageIndex, package_index_path, release_dir, verify_blob,
+    INDEX_PATH, MANIFEST_PATH, Manifest, PACKAGE_INDEX_DIR, PackageIndex, package_index_path,
+    release_dir, verify_blob,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -201,31 +202,30 @@ impl Checkout {
             .filter(move |path| !expected.contains_key(*path))
     }
 
-    pub fn check_previous(&self, previous_root: &Path, manifest: &Manifest) -> Result<()> {
-        let path = previous_root.join(MANIFEST_PATH);
-        let previous = at(&path, Manifest::parse(&read(&path)?))?;
-        if *manifest == previous {
-            return Ok(());
-        }
-        if manifest.registry != previous.registry {
-            return Err(format!(
-                "{}: a changed snapshot requires the same registry identity",
-                path.display()
-            )
-            .into());
-        }
-        for (name, digest) in &previous.packages {
-            let path = previous_root.join(package_index_path(name));
-            let Some(current) = manifest.packages.get(name) else {
-                return Err(
-                    format!("{}: published package {name} was removed", path.display()).into(),
-                );
+    pub fn check_previous(&self, previous_root: &Path) -> Result<()> {
+        for path in files(&previous_root.join(PACKAGE_INDEX_DIR))? {
+            let bytes = read(&path)?;
+            let old = at(&path, PackageIndex::parse(&bytes))?;
+            if path != previous_root.join(package_index_path(&old.name)) {
+                return Err(format!(
+                    "{}: misplaced published shard for {}",
+                    path.display(),
+                    old.name
+                )
+                .into());
+            }
+            let Some(current) = self.shards.get(&old.name) else {
+                return Err(format!(
+                    "{}: published package {} was removed",
+                    path.display(),
+                    old.name
+                )
+                .into());
             };
-            if current == digest {
+            if *current == bytes {
                 continue;
             }
-            let old = at(&path, previous.verify_package(name, &read(&path)?))?;
-            let new = at(&path, PackageIndex::parse(&self.shards[name]))?;
+            let new = at(&path, PackageIndex::parse(current))?;
             let versions = new
                 .versions
                 .into_iter()
@@ -258,10 +258,33 @@ impl Checkout {
         let path = self.root.join(MANIFEST_PATH);
         let expected = self.expected(&mut manifest)?;
         if self.generated.contains(&path) {
-            self.check_previous(&self.root, &manifest)?;
+            let current = self.manifest()?;
+            if current.registry != manifest.registry {
+                return Err(format!(
+                    "{}: a changed snapshot requires the same registry identity",
+                    path.display()
+                )
+                .into());
+            }
+            if current != manifest {
+                for (name, digest) in current.packages {
+                    if manifest.packages.get(&name) != Some(&digest) {
+                        let path = self.root.join(package_index_path(&name));
+                        if !manifest.packages.contains_key(&name) {
+                            return Err(format!(
+                                "{}: published package {name} was removed",
+                                path.display()
+                            )
+                            .into());
+                        }
+                        at(&path, verify_blob(&read(&path)?, &digest))?;
+                    }
+                }
+                self.check_previous(&self.root)?;
+            }
         }
         if let Some(previous) = previous {
-            self.check_previous(previous, &manifest)?;
+            self.check_previous(previous)?;
         }
         if let Some(extra) = self.extras(&expected).next() {
             return Err(format!(
