@@ -27,6 +27,10 @@ and reproduction instructions.
 
 ## Features
 
+- **Optimized dependency resolution:** Resolve dependencies quickly while
+  looking for versions that cut rebuild costs and let you reuse more compatible
+  binaries. If the solver runs out of time before proving optimality, it uses
+  the best valid solution it found.
 - Commit one lockfile for reproducible dependencies across target platforms.
 - Pin Git registry revisions and replay installs offline once inputs are cached.
 - Reuse ABI-compatible binaries without recompiling dependencies.
