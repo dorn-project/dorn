@@ -72,7 +72,7 @@ impl Ecosystem {
 
 /// A parsed, completeness-checked candidate release from one upstream ecosystem,
 /// prior to cross-ecosystem deduplication and archive BLAKE3 verification.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RawCandidate {
     pub ecosystem: Ecosystem,
     pub upstream_name: String,
@@ -101,13 +101,13 @@ pub struct RawCandidate {
     pub faithfulness: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RawPatch {
     pub name: String,
     pub bytes: Vec<u8>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RawDependency {
     pub upstream_name: String,
     pub req: VersionReq,

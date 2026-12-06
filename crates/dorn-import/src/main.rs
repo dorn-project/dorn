@@ -20,6 +20,9 @@ enum Command {
         /// Path to import TOML configuration file.
         #[arg(long)]
         config: PathBuf,
+        /// Config of materialized previous revisions; only process changed candidates.
+        #[arg(long)]
+        baseline_config: Option<PathBuf>,
         /// Target Dorn Git registry directory.
         #[arg(long)]
         output: PathBuf,
@@ -64,6 +67,7 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Run {
             config,
+            baseline_config,
             output,
             cache,
             repology_cache,
@@ -75,17 +79,17 @@ fn main() -> ExitCode {
             only,
             authoring_only,
         } => {
-            let text = match fs::read_to_string(&config) {
-                Ok(t) => t,
+            let cfg = match read_config(&config) {
+                Ok(c) => c,
                 Err(e) => {
-                    eprintln!("error: read config {}: {e}", config.display());
+                    eprintln!("error: {e}");
                     return ExitCode::FAILURE;
                 }
             };
-            let cfg: ImportConfig = match toml::from_str(&text) {
+            let baseline = match baseline_config.as_deref().map(read_config).transpose() {
                 Ok(c) => c,
                 Err(e) => {
-                    eprintln!("error: parse config {}: {e}", config.display());
+                    eprintln!("error: {e}");
                     return ExitCode::FAILURE;
                 }
             };
@@ -100,6 +104,7 @@ fn main() -> ExitCode {
                     budget: repology_budget,
                     offline: offline || repology_offline,
                 }),
+                baseline,
                 authoring_only,
             };
             match run_import(&cfg, &output, &opts) {
@@ -133,4 +138,10 @@ fn main() -> ExitCode {
             }
         },
     }
+}
+
+fn read_config(path: &std::path::Path) -> Result<ImportConfig, String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("read config {}: {e}", path.display()))?;
+    toml::from_str(&text).map_err(|e| format!("parse config {}: {e}", path.display()))
 }

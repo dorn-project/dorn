@@ -16,6 +16,8 @@ pub struct PackageProvenance {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct VersionProvenance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidecar_dir: Option<String>,
     pub selected_ecosystem: Ecosystem,
     pub selected_ref: String,
     pub selection_reason: String,
@@ -251,6 +253,8 @@ pub fn deduplicate(
         };
 
         let provenance = VersionProvenance {
+            sidecar_dir: (!winner.patches.is_empty())
+                .then(|| dorn_index::release_dir(&canonical_name, &winner.version)),
             selected_ecosystem: winner.ecosystem,
             selected_ref: winner.upstream_ref.clone(),
             selection_reason,
