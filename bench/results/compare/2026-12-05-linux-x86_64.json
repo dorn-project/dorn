@@ -1984,10 +1984,15 @@
     "actual_tools": {
       "cpus": 8,
       "dorn": "dorn 0.1.0",
+      "conan": "Conan version 2.17.1",
+      "vcpkg": "vcpkg package management program version 2025-04-07-b8b513ba8778c918cff49c3e837aae5999d5d2aa",
+      "spack": "0.23.1 (2bfcc69fa870d3c6919be87593f22647981b648a)",
       "cmake": "cmake version 4.5.1",
       "ninja": "1.13.2.git.kitware.jobserver-pipe-1",
       "cc": "cc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
       "c++": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "vcpkg_checkout": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+      "spack_checkout": "2bfcc69fa870d3c6919be87593f22647981b648a",
       "cci_checkout": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
     },
     "repeat": 5,
@@ -1998,34 +2003,34 @@
         "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.16548513600082515,
+            "seconds": 0.16576684699975885,
+            "peak_rss_bytes": 10878976,
+            "packages": 3,
+            "storage_bytes": 354881
+          },
+          {
+            "seconds": 0.17515072700007295,
             "peak_rss_bytes": 11010048,
             "packages": 3,
-            "storage_bytes": 1456544
+            "storage_bytes": 354896
           },
           {
-            "seconds": 0.19447657799992157,
+            "seconds": 0.17300021499977447,
+            "peak_rss_bytes": 11141120,
+            "packages": 3,
+            "storage_bytes": 354907
+          },
+          {
+            "seconds": 0.16707692999989376,
+            "peak_rss_bytes": 10747904,
+            "packages": 3,
+            "storage_bytes": 354914
+          },
+          {
+            "seconds": 0.1653117209989432,
             "peak_rss_bytes": 11010048,
             "packages": 3,
-            "storage_bytes": 1456192
-          },
-          {
-            "seconds": 0.17458266400080902,
-            "peak_rss_bytes": 10747904,
-            "packages": 3,
-            "storage_bytes": 1457324
-          },
-          {
-            "seconds": 0.16206631600016408,
-            "peak_rss_bytes": 10747904,
-            "packages": 3,
-            "storage_bytes": 1458224
-          },
-          {
-            "seconds": 0.15873987300074077,
-            "peak_rss_bytes": 10747904,
-            "packages": 3,
-            "storage_bytes": 1456679
+            "storage_bytes": 354895
           }
         ]
       },
@@ -2034,34 +2039,34 @@
         "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.23616128400044545,
-            "peak_rss_bytes": 11534336,
-            "packages": 29,
-            "storage_bytes": 1457187
-          },
-          {
-            "seconds": 0.23904431400023896,
+            "seconds": 0.7406485379997321,
             "peak_rss_bytes": 11272192,
             "packages": 29,
-            "storage_bytes": 1458417
+            "storage_bytes": 404952
           },
           {
-            "seconds": 0.23855488699973648,
-            "peak_rss_bytes": 11403264,
+            "seconds": 0.6557290589989861,
+            "peak_rss_bytes": 11272192,
             "packages": 29,
-            "storage_bytes": 1455931
+            "storage_bytes": 404964
           },
           {
-            "seconds": 0.23559232500065264,
+            "seconds": 0.6717377839995606,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 404950
+          },
+          {
+            "seconds": 0.6678115300001082,
             "peak_rss_bytes": 11534336,
             "packages": 29,
-            "storage_bytes": 1457747
+            "storage_bytes": 404937
           },
           {
-            "seconds": 0.25370855599976494,
-            "peak_rss_bytes": 11010048,
+            "seconds": 0.7029018419998465,
+            "peak_rss_bytes": 11272192,
             "packages": 29,
-            "storage_bytes": 1457055
+            "storage_bytes": 404915
           }
         ]
       },
@@ -2070,34 +2075,34 @@
         "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.28389418900042074,
-            "peak_rss_bytes": 11010048,
-            "packages": 29,
-            "storage_bytes": 1904380
-          },
-          {
-            "seconds": 0.30512150100003055,
+            "seconds": 0.3181733040000836,
             "peak_rss_bytes": 11403264,
             "packages": 29,
-            "storage_bytes": 1904768
+            "storage_bytes": 559947
           },
           {
-            "seconds": 0.24782171700007893,
-            "peak_rss_bytes": 11534336,
-            "packages": 29,
-            "storage_bytes": 1903439
-          },
-          {
-            "seconds": 0.24085329700028524,
+            "seconds": 0.3122086789990135,
             "peak_rss_bytes": 11665408,
             "packages": 29,
-            "storage_bytes": 1904365
+            "storage_bytes": 559947
           },
           {
-            "seconds": 0.25984100899950135,
-            "peak_rss_bytes": 11796480,
+            "seconds": 0.29517922600098245,
+            "peak_rss_bytes": 11141120,
             "packages": 29,
-            "storage_bytes": 1904407
+            "storage_bytes": 559947
+          },
+          {
+            "seconds": 0.2816590139991604,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 559947
+          },
+          {
+            "seconds": 0.3236579799995525,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 559947
           }
         ]
       },
@@ -2106,34 +2111,34 @@
         "tool": "dorn",
         "samples": [
           {
-            "seconds": 0.12192881800001487,
+            "seconds": 0.2349147790009738,
             "peak_rss_bytes": 11272192,
             "packages": 29,
-            "storage_bytes": 1458906
+            "storage_bytes": 404922
           },
           {
-            "seconds": 0.13249127500057511,
+            "seconds": 0.2370064499991713,
+            "peak_rss_bytes": 11796480,
+            "packages": 29,
+            "storage_bytes": 404935
+          },
+          {
+            "seconds": 0.19712993099892628,
             "peak_rss_bytes": 11272192,
             "packages": 29,
-            "storage_bytes": 1458031
+            "storage_bytes": 404942
           },
           {
-            "seconds": 0.12317922500005807,
-            "peak_rss_bytes": 11665408,
+            "seconds": 0.19220581599984143,
+            "peak_rss_bytes": 11403264,
             "packages": 29,
-            "storage_bytes": 1459354
+            "storage_bytes": 404950
           },
           {
-            "seconds": 0.12303779699959705,
-            "peak_rss_bytes": 11534336,
+            "seconds": 0.20394125200073177,
+            "peak_rss_bytes": 11272192,
             "packages": 29,
-            "storage_bytes": 1458495
-          },
-          {
-            "seconds": 0.12724365599933662,
-            "peak_rss_bytes": 11665408,
-            "packages": 29,
-            "storage_bytes": 1459004
+            "storage_bytes": 404965
           }
         ]
       }

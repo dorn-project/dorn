@@ -110,14 +110,14 @@ Per-package Dorn cold compile times (sequential sum `81.107 s`) are recorded in 
 
 ### Native Git Registry Benchmarks (`dorn-project/registry`, 5 repeats)
 
-Measured against local bare mirrors of real `dorn-project/registry` commits (`85a6d22` sequence 1 with 651 packages -> `99757f1` sequence 2 with 834 packages), using release `dorn lock` / `dorn --offline lock`.
+Measured against local bare mirrors of real `dorn-project/registry` commits (`85a6d22` sequence 1 with 651 packages -> `99757f1` sequence 2 with 834 packages) with `uploadpack.allowFilter=true` (true blobless partial clone), using release `dorn lock` / `dorn --offline lock`.
 
 | Workload | Wall (s) | Peak RSS (MiB) | Locked pkgs | Cache (MiB) |
 | --- | ---: | ---: | ---: | ---: |
-| `cold-clone-1pkg (834-pkg index)` | **0.165** [0.159, 0.194] | **10.25** | 3 | 1.39 |
-| `cold-clone-20pkg (834-pkg index)` | **0.239** [0.236, 0.254] | **10.88** | 29 | 1.39 |
-| `incremental-sync-20pkg (651->834 pkgs)` | **0.260** [0.241, 0.305] | **11.00** | 29 | 1.82 |
-| `offline-lock-20pkg (834-pkg index)` | **0.123** [0.122, 0.132] | **11.00** | 29 | 1.39 |
+| `cold-clone-1pkg (834-pkg index)` | **0.167** [0.165, 0.175] | **10.50** | 3 | **0.34** |
+| `cold-clone-20pkg (834-pkg index)` | **0.672** [0.656, 0.741] | **10.75** | 29 | **0.39** |
+| `incremental-sync-20pkg (651->834 pkgs)` | **0.312** [0.282, 0.324] | **10.75** | 29 | **0.53** |
+| `offline-lock-20pkg (834-pkg index)` | **0.204** [0.192, 0.237] | **10.75** | 29 | **0.39** |
 
 ## Measured Hot-Path Optimizations
 
