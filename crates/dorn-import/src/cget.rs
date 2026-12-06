@@ -6,7 +6,7 @@ use dorn_core::VersionReq;
 use dorn_index::Backend;
 
 use crate::{
-    archive::has_supported_archive_ext,
+    archive::{archive_stem, has_supported_archive_ext},
     model::{
         Ecosystem, QuarantineEntry, RawCandidate, RawDependency, is_hex, normalize_homepage,
         parse_semver, validate_source_url,
@@ -363,15 +363,31 @@ fn strip_repo_prefix(git_ref: &str, repo: &str) -> String {
 }
 
 fn extract_version_from_url(url: &str) -> Option<String> {
-    let filename = url.rsplit('/').next()?;
-    let stem = filename
-        .strip_suffix(".tar.gz")
-        .or_else(|| filename.strip_suffix(".tgz"))
-        .or_else(|| filename.strip_suffix(".zip"))?;
+    let path = url.split(['?', '#']).next()?;
+    let filename = path
+        .strip_suffix("/download")
+        .unwrap_or(path)
+        .rsplit('/')
+        .next()?;
+    let stem = archive_stem(filename)?;
     if parse_semver(stem).is_some() {
         return Some(stem.to_owned());
     }
     // Common `name-1.2.3` pattern
     let (_, tail) = stem.rsplit_once('-')?;
     Some(tail.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn extracts_versions_from_supported_direct_archive_formats() {
+        for suffix in [".tar.xz", ".tar.bz2", ".tar.zst"] {
+            let url = format!("https://example.org/project-1.2.3{suffix}?download=1");
+            assert_eq!(
+                super::extract_version_from_url(&url).as_deref(),
+                Some("1.2.3")
+            );
+        }
+    }
 }
