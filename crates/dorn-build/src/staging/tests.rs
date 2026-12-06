@@ -208,7 +208,7 @@ fn publishing_does_not_replace_an_existing_empty_destination() {
     assert!(dest.is_dir());
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn keeps_internal_symlinks_after_stripping() {
     let dir = tempfile::tempdir().unwrap();
@@ -219,7 +219,20 @@ fn keeps_internal_symlinks_after_stripping() {
             ("wrapper/bin/link", EntryType::Symlink, b"../lib/source"),
         ]))
         .unwrap();
-    let dest = stage_source(&cas, &digest, &dir.path().join("dest")).unwrap();
+    let dest = dir.path().join("dest");
+    let result = stage_source(&cas, &digest, &dest);
+    #[cfg(windows)]
+    if let Err(Error::Symlink(path, error)) = &result {
+        assert_eq!(path, "wrapper/bin/link");
+        assert!(
+            error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(1314),
+            "{error}"
+        );
+        assert!(!dest.exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        return;
+    }
+    assert_eq!(result.unwrap(), dest);
     assert_eq!(
         fs::read_link(dest.join("bin/link")).unwrap(),
         Path::new("../lib/source")

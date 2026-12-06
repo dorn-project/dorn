@@ -301,7 +301,10 @@ mod tests {
 
     #[test]
     fn reads_literal_github_archive_not_conditional_checksum() {
-        let text = include_str!("../tests/fixtures/a2-macports.Portfile").replace("\\\n", " ");
+        let text = read_metadata(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/a2-macports.Portfile"),
+        )
+        .unwrap();
         let candidate =
             convert(&text, "tiny", Some("1.0"), &["example", "tiny", "1.0", "v"]).unwrap();
         assert_eq!(

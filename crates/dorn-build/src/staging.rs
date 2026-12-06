@@ -33,6 +33,8 @@ pub enum Error {
     DestinationExists(PathBuf),
     #[error("invalid, duplicate, or unsupported archive entry: {0:?}")]
     Entry(String),
+    #[error("could not create source symlink {0:?}: {1}")]
+    Symlink(String, #[source] io::Error),
     #[error("ZIP central directory contains duplicate entries")]
     DuplicateZipEntry,
     #[error("strip-components = {0} needs a single directory at each stripped level")]
@@ -406,7 +408,8 @@ impl Extraction {
                 relative,
                 &self.tree.join(&link.path),
                 self.tree.join(&link.target).is_dir(),
-            )?;
+            )
+            .map_err(|error| Error::Symlink(link.path.clone(), error))?;
         }
         Ok(())
     }
