@@ -414,8 +414,8 @@ impl GitRegistry {
         if oids.is_empty() {
             return Ok(());
         }
-        let mut check = self.command(&["cat-file", "--batch-check"]);
-        check.env("GIT_NO_LAZY_FETCH", "1");
+        // Offline flags, so the check itself never fetches (`GIT_NO_LAZY_FETCH` needs Git 2.45).
+        let check = self.command_at(&self.dir, &["cat-file", "--batch-check"], true);
         let missing = String::from_utf8_lossy(&run_with_input(check, oids.as_bytes())?)
             .lines()
             .filter_map(|line| line.strip_suffix(" missing"))
