@@ -5,13 +5,30 @@ description: Learn to manage C and C++ dependencies with Dorn.
 
 # Dorn documentation
 
-Dorn is a package manager for C and C++. Use it to resolve dependencies for
-multiple targets in one lockfile, build packages from source, and reuse
-compatible binaries.
+Dorn is a package manager for C and C++ projects. List the libraries your
+project needs, and Dorn builds them or uses compatible prebuilt libraries when
+available. Dorn records the versions it selects in a lockfile that you can
+share with your team, so everyone builds against the same dependencies.
 
-- [Getting Started](getting-started/quickstart.md): Build your first project with Dorn.
-- [Guides](guides/managing-dependencies.md): Manage dependencies and complete common tasks.
-- [Concepts](concepts/resolution-and-lockfiles.md): Learn how Dorn resolves and builds dependencies.
-- [Reference](reference/cli.md): Look up commands, settings, and file formats.
-- [Performance](performance/benchmarks.md): Review benchmark results and methodology.
-- [Troubleshooting](troubleshooting.md): Diagnose and fix common problems.
+## First look
+
+```sh
+dorn init
+# Add to dorn.toml:
+# [dependencies]
+# zlib = "=1.4.0"
+dorn install
+```
+
+## Find what you need
+
+- **New to Dorn?** [Install Dorn](getting-started/installation.md), then follow
+  the [quickstart](getting-started/quickstart.md) to install and link a library.
+- **Already using Conan or vcpkg?** Follow the
+  [migration guide](guides/migrating.md) to import your project.
+- **Looking up a command or field?** See the [command reference](reference/cli.md)
+  or [project manifest reference](reference/manifest.md).
+
+You can also [learn how lockfiles work](concepts/resolution-and-lockfiles.md),
+[compare performance](performance/benchmarks.md), or
+[troubleshoot a problem](troubleshooting.md).
