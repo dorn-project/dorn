@@ -588,8 +588,14 @@ pub fn verify(prefix: &Path, cache_root: &Path) -> Result<(), Error> {
     let mut drift = Vec::new();
     for receipt in receipts(&prefix)?.into_values() {
         for file in receipt.files {
-            if matches(&prefix, &file)? != Some(true) {
-                drift.push(prefix.join(file.path));
+            let path = prefix.join(&file.path);
+            if matches(&prefix, &file)? != Some(true)
+                || (file.strategy == LinkStrategy::Symlink
+                    && !path
+                        .canonicalize()
+                        .is_ok_and(|target| within(&target, &prefix)))
+            {
+                drift.push(path);
             }
         }
     }
@@ -796,6 +802,35 @@ mod tests {
             cas.read(&Digest::of(contents.as_bytes())).unwrap(),
             contents.as_bytes()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verify_detects_a_dangling_link_to_an_empty_directory() {
+        use std::os::unix::fs::symlink;
+
+        let (temp, cas, mut req) = setup();
+        let stage = temp.path().join("stage");
+        fs::create_dir_all(stage.join("empty")).unwrap();
+        symlink("empty", stage.join("alias")).unwrap();
+        let manifest = ArtifactManifest::capture(&cas, &stage).unwrap();
+        let package = package("links");
+        req.packages.push((package.clone(), manifest));
+        install(&cas, &req).unwrap();
+        verify(&req.prefix, &req.cache_root).unwrap();
+
+        fs::remove_dir(req.prefix.join("empty")).unwrap();
+        let alias = req.prefix.canonicalize().unwrap().join("alias");
+        assert!(matches!(
+            verify(&req.prefix, &req.cache_root),
+            Err(Error::Drift(paths)) if paths == [alias.clone()]
+        ));
+        assert!(
+            uninstall(&req.prefix, &req.cache_root, &package.name)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(fs::symlink_metadata(alias).is_err());
     }
 
     #[cfg(unix)]
