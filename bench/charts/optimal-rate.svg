@@ -34,13 +34,13 @@
 <text x="628" y="117" class="" text-anchor="end">0</text>
 <text x="16" y="144" class="" text-anchor="start">Resolvo</text>
 <rect x="140" y="132" width="69.18" height="14" fill="#81838f" opacity="1"/>
-<text x="628" y="144" class="" text-anchor="end">17.647</text>
+<text x="628" y="144" class="" text-anchor="end">17.6</text>
 <text x="16" y="171" class="" text-anchor="start">Clingo</text>
 <rect x="140" y="159" width="253.65" height="14" fill="#626873" opacity="1"/>
-<text x="628" y="171" class="" text-anchor="end">64.706</text>
+<text x="628" y="171" class="" text-anchor="end">64.7</text>
 <text x="16" y="198" class="" text-anchor="start">RC2</text>
 <rect x="140" y="186" width="230.59" height="14" fill="#8c8c8c" opacity="1"/>
-<text x="628" y="198" class="" text-anchor="end">58.824</text>
+<text x="628" y="198" class="" text-anchor="end">58.8</text>
 <text x="336" y="242" class="note" text-anchor="middle">% of trials</text>
 <text x="16" y="266" class="note" text-anchor="start">Timeouts · Clingo: 18; RC2: 21</text>
 </svg>

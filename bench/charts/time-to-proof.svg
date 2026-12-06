@@ -28,9 +28,9 @@
 <rect x="140" y="78" width="183.17" height="14" fill="#078b83" opacity="1"/>
 <text x="628" y="90" class="" text-anchor="end">0.252</text>
 <text x="16" y="117" class="" text-anchor="start">PubGrub</text>
-<text x="146" y="117" class="note" text-anchor="start">No proof</text>
+<text x="146" y="117" class="note" text-anchor="start">No optimality proof (feasibility solver)</text>
 <text x="16" y="144" class="" text-anchor="start">Resolvo</text>
-<text x="146" y="144" class="note" text-anchor="start">No proof</text>
+<text x="146" y="144" class="note" text-anchor="start">No optimality proof (feasibility solver)</text>
 <text x="16" y="171" class="" text-anchor="start">Clingo</text>
 <rect x="140" y="159" width="272.55" height="14" fill="#626873" opacity="1"/>
 <text x="628" y="171" class="" text-anchor="end">1.219</text>

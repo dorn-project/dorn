@@ -16,6 +16,8 @@ TOOLS = {"dorn": "Dorn", "conan": "Conan", "vcpkg": "vcpkg", "spack": "Spack"}
 SOLVERS = {
     "auto": "Dorn", "pubgrub": "PubGrub", "resolvo": "Resolvo", "clingo": "Clingo", "rc2": "RC2",
 }
+FEASIBILITY_SOLVERS = {"pubgrub", "resolvo"}
+NO_OPTIMALITY_PROOF = "No optimality proof (feasibility solver)"
 SIZES = (8, 24, 64)
 SOLVER_SIZES = (250, 1000, 4000)
 MIB = 1024**2
@@ -61,8 +63,8 @@ def svg(title, subtitle, height, elements):
     return "\n".join([*header, *elements, "</svg>", ""])
 
 
-def fmt(value):
-    return f"{value:,.3f}".rstrip("0").rstrip(".") if not isinstance(value, int) else f"{value:,}"
+def fmt(value, decimals=3):
+    return f"{value:,.{decimals}f}".rstrip("0").rstrip(".") if not isinstance(value, int) else f"{value:,}"
 
 
 def axis_position(value, ticks, log):
@@ -73,7 +75,7 @@ def axis_position(value, ticks, log):
     return (value - low) / (high - low)
 
 
-def bars(title, subtitle, unit, ticks, panels, *, log=False, note=None):
+def bars(title, subtitle, unit, ticks, panels, *, log=False, note=None, decimals=3):
     """A row is (label, number or status, color, optional stacked second value)."""
     elements = []
     y = 73
@@ -96,7 +98,7 @@ def bars(title, subtitle, unit, ticks, panels, *, log=False, note=None):
                 widths = [(right - LEFT) * axis_position(v, ticks, log) for v in parts]
                 for i, width in enumerate(widths):
                     elements.append(rect(round(LEFT + sum(widths[:i]), 2), y + 5, width, color, 1 if i == 0 else .48))
-                display = " + ".join(map(fmt, parts))
+                display = " + ".join(fmt(part, decimals) for part in parts)
                 elements.append(label(WIDTH - 12, y + 17, display, "", "end"))
             y += 27
         y += 34
@@ -194,11 +196,16 @@ def manager_figures(data):
         values = []
         for tool in TOOLS:
             runs = [r for r in fixtures if kind in r["workload"] and r["tool"] == tool]
-            values.append("Unsupported" if not any(r.get("samples") for r in runs)
-                          else 100 * sum(any("version_distance" in s for s in r["samples"]) for r in runs) / len(runs))
+            solved = sum(any("version_distance" in s for s in r.get("samples", [])) for r in runs)
+            if not any(r.get("samples") for r in runs):
+                values.append("Unsupported")
+            elif not solved and all(r.get("status", "").endswith("version conflict") for r in runs):
+                values.append("0 (version conflicts)")
+            else:
+                values.append(100 * solved / len(runs))
         panels.append((label_, tool_rows(TOOLS, values)))
-    figures["resolution-success"] = bars("Dependency resolution success", "Seeded and extracted graphs · Conan bounded: version conflicts",
-                                         "% of fixtures with a valid solution", (0, 25, 50, 75, 100), panels)
+    figures["resolution-success"] = bars("Dependency resolution success", "Seeded and extracted graphs",
+                                         "% of fixtures with a valid solution", (0, 25, 50, 75, 100), panels, decimals=1)
     registry = data["git-registry"]["entries"]
     for slug, title, rows in [
         ("registry-cold", "Cold Git synchronization", registry[:2]),
@@ -225,9 +232,13 @@ def solver_figures(data):
         ("optimal-rate", "Optimal solution rate", lambda g, r: r.get("objective") == g["reference"]["objective"]),
         ("proof-rate", "Proven optimality rate", lambda g, r: r["proven_optimal"]),
     ]:
-        values = [100 * sum(predicate(g, r) for g, r in rows) / len(rows) for rows in trials.values()]
+        values = [
+            NO_OPTIMALITY_PROOF if slug == "proof-rate" and solver in FEASIBILITY_SOLVERS
+            else 100 * sum(predicate(g, r) for g, r in rows) / len(rows)
+            for solver, rows in trials.items()
+        ]
         rates[slug] = bars(title, scope + " · timeouts count in denominator", "% of trials", (0, 25, 50, 75, 100),
-                           [("", tool_rows(SOLVERS, values))], note=timeout_note)
+                           [("", tool_rows(SOLVERS, values))], note=timeout_note, decimals=1)
     gaps = []
     for graph, cell in cells:
         if graph["packages"] != 4000:
@@ -240,9 +251,9 @@ def solver_figures(data):
     rates["optimality-gap"] = bars("Optimality gap at 4,000 packages", "Median compile-miss gap · 5 s budget · feasible results only",
                                   "Compile-miss cost above proven optimum", (0, 40000, 80000, 120000, 160000), gaps)
     proof_time = []
-    for rows in trials.values():
+    for solver, rows in trials.items():
         times = [r["wall_seconds"] for _, r in rows if r["proven_optimal"]]
-        proof_time.append(median(times) if times else "No proof")
+        proof_time.append(NO_OPTIMALITY_PROOF if solver in FEASIBILITY_SOLVERS else median(times) if times else "No proof")
     rates["time-to-proof"] = bars("Time to proven optimality", scope + " · proof trials only", "Median wall seconds",
                                   (.01, .1, 1, 10), [("", tool_rows(SOLVERS, proof_time))], log=True, note=timeout_note)
     rates["solver-memory"] = bars("Solver peak memory", scope + " · includes timeouts", "Median MiB", (1, 10, 100, 1000, 10000),

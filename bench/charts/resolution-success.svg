@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title desc">
 <title id="title">Dependency resolution success</title>
-<desc id="desc">Seeded and extracted graphs · Conan bounded: version conflicts</desc>
+<desc id="desc">Seeded and extracted graphs</desc>
 <style>
   svg { font-family: system-ui, sans-serif; }
   text { fill: #222a34; font-size: 17px; }
@@ -15,7 +15,7 @@
   }
 </style>
 <text x="16" y="30" class="title" text-anchor="start">Dependency resolution success</text>
-<text x="16" y="54" class="note" text-anchor="start">Seeded and extracted graphs · Conan bounded: version conflicts</text>
+<text x="16" y="54" class="note" text-anchor="start">Seeded and extracted graphs</text>
 <text x="16" y="87" class="head" text-anchor="start">Lower-only · four fixtures</text>
 <line class="axis" x1="140" y1="98" x2="140" y2="206"/>
 <text x="140" y="222" class="tick" text-anchor="middle">0</text>
@@ -54,8 +54,7 @@
 <rect x="140" y="270" width="392.00" height="14" fill="#078b83" opacity="1"/>
 <text x="628" y="282" class="" text-anchor="end">100</text>
 <text x="16" y="309" class="" text-anchor="start">Conan</text>
-<rect x="140" y="297" width="0.00" height="14" fill="#657a91" opacity="1"/>
-<text x="628" y="309" class="" text-anchor="end">0</text>
+<text x="146" y="309" class="note" text-anchor="start">0 (version conflicts)</text>
 <text x="16" y="336" class="" text-anchor="start">vcpkg</text>
 <text x="146" y="336" class="note" text-anchor="start">Unsupported</text>
 <text x="16" y="363" class="" text-anchor="start">Spack</text>

@@ -57,8 +57,8 @@ full optima without proving them.
 | Solver | Proved | Feasible without proof | Timed out |
 | --- | ---: | ---: | ---: |
 | Dorn | 51 | 0 | 0 |
-| PubGrub | 0 | 51 | 0 |
-| Resolvo | 0 | 51 | 0 |
+| PubGrub | Not applicable | 51 | 0 |
+| Resolvo | Not applicable | 51 | 0 |
 | Clingo | 33 | 0 | 18 |
 | RC2 | 30 | 0 | 21 |
 
@@ -72,8 +72,8 @@ baselines are not joint proof engines.
 | Solver | Median wall s, proved trials only | Trials included |
 | --- | ---: | ---: |
 | Dorn | 0.252 | 51 |
-| PubGrub | No proof | 0 |
-| Resolvo | No proof | 0 |
+| PubGrub | No optimality proof (feasibility solver) | Not applicable |
+| Resolvo | No optimality proof (feasibility solver) | Not applicable |
 | Clingo | 1.219 | 33 |
 | RC2 | 0.925 | 30 |
 
