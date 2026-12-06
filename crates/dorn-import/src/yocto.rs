@@ -102,6 +102,7 @@ pub fn scan_yocto(
 #[derive(Default)]
 struct Recipe {
     vars: BTreeMap<String, String>,
+    deferred: Vec<(String, bool, String)>,
     inherits: Vec<String>,
     sha256: BTreeMap<String, String>,
     sha512: BTreeMap<String, String>,
@@ -117,6 +118,14 @@ fn parse_recipe(root: &Path, path: &Path, pn: &str, pv: Option<&str>) -> Result<
         r.vars.insert("PV".into(), pv.into());
     }
     load(root, path, &mut r, 0)?;
+    for (name, prepend, value) in r.deferred {
+        let base = r.vars.entry(name).or_default();
+        if prepend {
+            base.insert_str(0, &value);
+        } else {
+            base.push_str(&value);
+        }
+    }
 
     if let Some(class) = r.inherits.iter().find(|c| {
         NON_C_CLASSES.contains(&c.as_str()) || c.starts_with("python_") || c.starts_with("nodejs")
@@ -301,17 +310,22 @@ fn load(root: &Path, path: &Path, r: &mut Recipe, depth: u8) -> Result<(), Skip>
             continue;
         }
         // Only unconditional `:append`/`:prepend` apply; other overrides are machine/class-specific.
-        let (name, op) = match name.split_once(':') {
-            None => (name, *op),
-            Some((base, "append")) => (base, ".="),
-            Some((base, "prepend")) => (base, "=."),
+        let (name, prepend) = match name.split_once(':') {
+            None => (name, None),
+            Some((base, "append")) => (base, Some(false)),
+            Some((base, "prepend")) => (base, Some(true)),
             Some(_) => continue,
         };
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
             continue;
         }
+        if let Some(prepend) = prepend {
+            r.deferred
+                .push((name.to_owned(), prepend, value.to_owned()));
+            continue;
+        }
         let cur = r.vars.get(name).cloned();
-        let new = match (op, cur) {
+        let new = match (*op, cur) {
             ("?=" | "??=", Some(c)) => c,
             ("+=", Some(c)) => format!("{c} {value}"),
             ("=+", Some(c)) => format!("{value} {c}"),

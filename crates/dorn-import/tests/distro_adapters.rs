@@ -124,7 +124,7 @@ fn yocto_fixtures() {
     assert_eq!(bar.license, "MIT AND BSD-3-Clause");
     assert_eq!(
         deps(bar),
-        ["zlib", "libfoo"],
+        ["lz4", "zlib", "libfoo"],
         "virtual/, -native and overrides are dropped"
     );
     assert!(bar.patches.is_empty(), "file:// patches are never imported");
