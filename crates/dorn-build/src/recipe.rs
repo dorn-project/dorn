@@ -338,10 +338,10 @@ fn process(
             ctx.install_dir.as_os_str().into(),
         );
     }
-    let mut command = if step.is_some() {
+    let (mut command, _shims) = if step.is_some() {
         step_command(ctx, program, vars)?
     } else {
-        direct_command(ctx, program, vars)
+        (direct_command(ctx, program, vars), None)
     };
     let path = ctx.build_dir.join("dorn-recipe.log");
     let mut log = OpenOptions::new()
@@ -409,10 +409,10 @@ fn step_command(
     ctx: &BuildContext,
     program: &Path,
     vars: BTreeMap<OsString, OsString>,
-) -> Result<Command, Error> {
+) -> Result<(Command, Option<tempfile::TempDir>), Error> {
     #[cfg(target_os = "linux")]
     if let Some(bwrap) = ctx.env.find_program(Path::new("bwrap")) {
-        return sandbox::command(ctx, &bwrap, program, vars);
+        return sandbox::command(ctx, &bwrap, program, vars).map(|command| (command, None));
     }
     #[cfg(target_os = "macos")]
     if Path::new(sandbox::LAUNCHER).try_exists()? {
@@ -422,7 +422,7 @@ fn step_command(
         return Err(Error::SandboxUnavailable);
     }
     eprintln!("warning: running unsandboxed recipe step {program:?}");
-    Ok(direct_command(ctx, program, vars))
+    Ok((direct_command(ctx, program, vars), None))
 }
 
 fn run_step(ctx: &BuildContext, step: &Step) -> Result<(), Error> {
@@ -1344,6 +1344,7 @@ link = ["mixed"]
         assert_eq!(
             step_command(&ctx, program, BTreeMap::new())
                 .unwrap()
+                .0
                 .get_program(),
             program.as_os_str()
         );
@@ -1376,7 +1377,7 @@ link = ["mixed"]
             .into_iter()
             .find(|toolchain| toolchain.target == ctx.host)
             .expect("native Apple toolchain with SDK");
-        ctx.env.path_dirs = vec!["/usr/bin".into(), "/bin".into()];
+        ctx.env.path_dirs = vec![ctx.source_dir.clone(), "/usr/bin".into(), "/bin".into()];
         for dir in [
             &ctx.source_dir,
             &ctx.build_dir,
@@ -1385,6 +1386,8 @@ link = ["mixed"]
         ] {
             fs::create_dir_all(dir).unwrap();
         }
+        let wrapper = ctx.source_dir.join("clang");
+        std::os::unix::fs::symlink("/usr/bin/true", &wrapper).unwrap();
         fs::write(
             ctx.source_dir.join("main.c"),
             "#include <stdio.h>\nint main(void) { puts(\"sandboxed\"); }",
@@ -1408,9 +1411,7 @@ link = ["mixed"]
             test "$DECLARED" = allowed
             test -z "${DORN_TEST_AMBIENT+x}"
             if /bin/cat "$1" || /usr/bin/touch "$2" || /usr/bin/touch readonly; then exit 1; fi
-            test "$(command -v "$CC")" = "$3"
-            test "${CC##*/}" = "$CC"
-            "$CC" main.c -o "$DORN_BUILD_DIR/hello"
+            $CC main.c -o "$DORN_BUILD_DIR/hello"
             "$DORN_BUILD_DIR/hello" > "$DORN_INSTALL_DIR/result"
             /usr/bin/touch "$TMPDIR/temp-output"
         "#,
@@ -1420,7 +1421,6 @@ link = ["mixed"]
                         .join("readonly")
                         .to_str()
                         .unwrap(),
-                    ctx.toolchain.cc.to_str().unwrap(),
                 ],
             ),
         )
@@ -1433,8 +1433,6 @@ link = ["mixed"]
             "sandboxed\n"
         );
 
-        let wrapper = ctx.source_dir.join("clang");
-        std::os::unix::fs::symlink("/usr/bin/true", &wrapper).unwrap();
         let mut prefer_wrapper = step(
             "/bin/sh",
             &[

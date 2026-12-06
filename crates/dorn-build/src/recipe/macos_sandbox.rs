@@ -2,8 +2,8 @@ use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
     fmt::Write,
-    io,
-    os::unix::ffi::OsStrExt,
+    fs, io,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::Path,
     process::Command,
 };
@@ -43,7 +43,7 @@ pub(super) fn command(
     ctx: &BuildContext,
     program: &Path,
     mut vars: BTreeMap<OsString, OsString>,
-) -> Result<Command, Error> {
+) -> Result<(Command, Option<tempfile::TempDir>), Error> {
     let source = ctx.source_dir.canonicalize()?;
     let build = ctx.build_dir.canonicalize()?;
     let install = ctx.install_dir.canonicalize()?;
@@ -76,33 +76,37 @@ pub(super) fn command(
     {
         allow("file-read*", "literal", &tool.canonicalize()?);
     }
+    let mut shims = None;
     if let Some(sdk) = ctx.darwin_sdk_path() {
         allow("file-read*", "subpath", &sdk.canonicalize()?);
-        // Bypass xcrun without putting space-sensitive Xcode paths in CC or CXX.
-        let mut dirs = Vec::new();
+        // A space-free path to the selected compiler works in unquoted Make recipes.
         for (key, compiler) in [
             ("CC", Some(&ctx.toolchain.cc)),
             ("CXX", ctx.toolchain.cxx.as_ref()),
         ] {
-            if let Some((dir, name)) = compiler.and_then(|path| path.parent().zip(path.file_name()))
+            if let (Some(compiler), std::collections::btree_map::Entry::Vacant(var)) =
+                (compiler, vars.entry(key.into()))
             {
-                vars.entry(key.into()).or_insert_with(|| {
-                    dirs.push(dir);
-                    name.into()
-                });
+                let name = compiler.file_name().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "missing compiler filename")
+                })?;
+                let dir = match &shims {
+                    Some(dir) => dir,
+                    None => shims.insert(tempfile::tempdir_in("/tmp")?),
+                };
+                let path = dir.path().join(name);
+                let compiler = shlex::bytes::try_quote(compiler.as_os_str().as_bytes())
+                    .map_err(io::Error::other)?;
+                fs::write(
+                    &path,
+                    [&b"#!/bin/sh\nexec "[..], &compiler, b" \"$@\"\n"].concat(),
+                )?;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o500))?;
+                var.insert(path.into_os_string());
             }
         }
-        if !dirs.is_empty() {
-            dirs.dedup();
-            let path = vars.entry("PATH".into()).or_default();
-            let mut search_dirs = std::env::split_paths(path).collect::<Vec<_>>();
-            // Bypass the system shims without shadowing earlier compiler wrappers.
-            let before = search_dirs
-                .iter()
-                .position(|dir| dir == Path::new("/usr/bin"))
-                .unwrap_or(search_dirs.len());
-            search_dirs.splice(before..before, dirs.into_iter().map(Path::to_path_buf));
-            *path = std::env::join_paths(search_dirs).map_err(io::Error::other)?;
+        if let Some(dir) = &shims {
+            allow("file-read*", "subpath", &dir.path().canonicalize()?);
         }
         vars.entry("SDKROOT".into())
             .or_insert_with(|| sdk.as_os_str().into());
@@ -141,7 +145,7 @@ pub(super) fn command(
         .arg(profile)
         .arg("--")
         .arg(program);
-    Ok(command)
+    Ok((command, shims))
 }
 
 #[cfg(test)]
