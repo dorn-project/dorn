@@ -56,7 +56,7 @@ fn alpine_uses_named_sha512_and_records_missing_pin() {
     );
     assert_eq!(c[0].sha512, Some("a".repeat(128)));
     assert!(c[0].detect_backend);
-    assert_eq!(c[0].backend, Backend::Recipe);
+    assert_eq!(c[0].backend, Backend::Autotools);
     assert!(c[0].patches.is_empty());
     assert_eq!(c[0].dependencies[0].upstream_name, "zlib-dev");
     assert_eq!(q.len(), 1);
