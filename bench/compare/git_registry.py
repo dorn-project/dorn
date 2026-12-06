@@ -42,6 +42,8 @@ def _make_bare_mirror(src_repo, dest, commit):
     full = subprocess.check_output(["git", "-C", str(src_repo), "rev-parse", commit], text=True).strip()
     _git(dest, "update-ref", "refs/heads/main", full)
     _git(dest, "symbolic-ref", "HEAD", "refs/heads/main")
+    _git(dest, "config", "uploadpack.allowFilter", "true")
+    _git(dest, "config", "uploadpack.allowAnySHA1InWant", "true")
     return full
 
 
