@@ -334,6 +334,8 @@ def summary(entries, suite):
 
     if suite in ("resolve", "ecosystem"):
         columns = ["Workload", "Tool", "Wall (s)", "Peak RSS (MiB)", "Packages", "Version distance", "Status"]
+    elif suite == "git-registry":
+        columns = ["Workload", "Tool", "Wall (s)", "Peak RSS (MiB)", "Locked pkgs", "Cache (MiB)", "Status"]
     elif suite == "build-large":
         columns = ["Tool", "Builds", "Cold (s)", "Binary reuse (s)", "Install/deploy (s)",
                    "Cold RSS (MiB)", "Cache/work/store (MiB)", "Prefix (MiB)", "Status"]
@@ -347,6 +349,9 @@ def summary(entries, suite):
         if suite in ("resolve", "ecosystem"):
             row = [item["workload"], item["tool"], stats(samples, "seconds"), stats(samples, "peak_rss_bytes", 2**20),
                    stats(samples, "packages"), stats(samples, "version_distance"), status]
+        elif suite == "git-registry":
+            row = [item["workload"], item["tool"], stats(samples, "seconds"), stats(samples, "peak_rss_bytes", 2**20),
+                   stats(samples, "packages"), stats(samples, "storage_bytes", 2**20), status]
         elif suite == "build-large":
             row = [item["tool"], stats(samples, "builds_executed"), stats(samples, "cold_seconds"),
                    stats(samples, "reuse_seconds"), stats(samples, "install_seconds"),
@@ -393,7 +398,8 @@ ECOSYSTEM_SEEDS = {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=["resolve", "ecosystem", "build", "build-large"], required=True)
+    parser.add_argument("--suite", choices=["resolve", "ecosystem", "build", "build-large", "git-registry"], required=True)
+    parser.add_argument("--registry-repo", type=Path, default=REPO.parent / "registry")
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--jobs", type=int,
                         default=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
@@ -464,6 +470,9 @@ def main():
                     except (Failed, ValueError, KeyError) as exc:
                         item["status"] = f"failed: {exc}"
                         print(item["status"], flush=True)
+    elif args.suite == "git-registry":
+        from bench.compare.git_registry import git_registry_suite
+        entries = git_registry_suite(Session, Failed, commands.get("dorn"), scratch, args.registry_repo, args.repeat)
     elif args.suite == "build-large":
         from bench.compare.build_large import build_large_suite
         entries = build_large_suite(Session, Failed, PINS, commands, scratch, tools_dir, args.repeat, args.jobs)
@@ -481,7 +490,7 @@ def main():
     universe.save(json_path, record)
     lines = [f"# Dorn comparative baseline — {host} {ARCH} ({date.today()})",
              "Values are median [min, max]. Numbers are not directly comparable where phases differ."]
-    for name in ("resolve", "ecosystem", "build", "build-large"):
+    for name in ("resolve", "ecosystem", "build", "build-large", "git-registry"):
         if name in record:
             data = record[name]
             lines.extend([f"## {name.capitalize()} ({data['repeat']} repeats)", summary(data["entries"], name)])

@@ -1931,5 +1931,217 @@
         ]
       }
     ]
+  },
+  "git-registry": {
+    "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.35",
+    "python": "3.12.16",
+    "pins": {
+      "tools": {
+        "conan": "2.17.1",
+        "python": "3.12.16",
+        "blake3": "1.0.8",
+        "clingo": "5.7.1",
+        "ortools": "9.12.4544",
+        "python_sat": "1.8.dev24",
+        "exact": "2.2.1",
+        "z3_solver": "4.15.4.0",
+        "resolvo": "0.12.2"
+      },
+      "vcpkg": {
+        "tag": "2025.04.09",
+        "commit": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+        "tool": "2025-04-07-b8b513ba8778c918cff49c3e837aae5999d5d2aa"
+      },
+      "spack": {
+        "tag": "v0.23.1",
+        "commit": "2bfcc69fa870d3c6919be87593f22647981b648a"
+      },
+      "conan_center_index": {
+        "commit": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
+      },
+      "baseline": {
+        "dorn_commit": "2a27764074109e8ae296362e3e4b9eb6c9203f1e8ae6cd638df226238ffff1ce",
+        "seed": 20261204
+      },
+      "libraries": {
+        "zlib": {
+          "version": "1.3.1",
+          "url": "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
+          "sha256": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+        },
+        "fmt": {
+          "version": "11.0.2",
+          "url": "https://github.com/fmtlib/fmt/releases/download/11.0.2/fmt-11.0.2.zip",
+          "sha256": "40fc58bebcf38c759e11a7bd8fdc163507d2423ef5058bba7f26280c5b9c5465"
+        },
+        "lz4": {
+          "version": "1.10.0",
+          "url": "https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz",
+          "sha256": "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b"
+        }
+      }
+    },
+    "actual_tools": {
+      "cpus": 8,
+      "dorn": "dorn 0.1.0",
+      "conan": "Conan version 2.17.1",
+      "vcpkg": "vcpkg package management program version 2025-04-07-b8b513ba8778c918cff49c3e837aae5999d5d2aa",
+      "spack": "0.23.1 (2bfcc69fa870d3c6919be87593f22647981b648a)",
+      "cmake": "cmake version 4.5.1",
+      "ninja": "1.13.2.git.kitware.jobserver-pipe-1",
+      "cc": "cc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "c++": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "vcpkg_checkout": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+      "spack_checkout": "2bfcc69fa870d3c6919be87593f22647981b648a",
+      "cci_checkout": "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
+    },
+    "repeat": 5,
+    "jobs": 8,
+    "entries": [
+      {
+        "workload": "cold-clone-1pkg (834-pkg index)",
+        "tool": "dorn",
+        "samples": [
+          {
+            "seconds": 0.16576684699975885,
+            "peak_rss_bytes": 10878976,
+            "packages": 3,
+            "storage_bytes": 354881
+          },
+          {
+            "seconds": 0.17515072700007295,
+            "peak_rss_bytes": 11010048,
+            "packages": 3,
+            "storage_bytes": 354896
+          },
+          {
+            "seconds": 0.17300021499977447,
+            "peak_rss_bytes": 11141120,
+            "packages": 3,
+            "storage_bytes": 354907
+          },
+          {
+            "seconds": 0.16707692999989376,
+            "peak_rss_bytes": 10747904,
+            "packages": 3,
+            "storage_bytes": 354914
+          },
+          {
+            "seconds": 0.1653117209989432,
+            "peak_rss_bytes": 11010048,
+            "packages": 3,
+            "storage_bytes": 354895
+          }
+        ]
+      },
+      {
+        "workload": "cold-clone-20pkg (834-pkg index)",
+        "tool": "dorn",
+        "samples": [
+          {
+            "seconds": 0.7406485379997321,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 404952
+          },
+          {
+            "seconds": 0.6557290589989861,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 404964
+          },
+          {
+            "seconds": 0.6717377839995606,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 404950
+          },
+          {
+            "seconds": 0.6678115300001082,
+            "peak_rss_bytes": 11534336,
+            "packages": 29,
+            "storage_bytes": 404937
+          },
+          {
+            "seconds": 0.7029018419998465,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 404915
+          }
+        ]
+      },
+      {
+        "workload": "incremental-sync-20pkg (651->834 pkgs)",
+        "tool": "dorn",
+        "samples": [
+          {
+            "seconds": 0.3181733040000836,
+            "peak_rss_bytes": 11403264,
+            "packages": 29,
+            "storage_bytes": 559947
+          },
+          {
+            "seconds": 0.3122086789990135,
+            "peak_rss_bytes": 11665408,
+            "packages": 29,
+            "storage_bytes": 559947
+          },
+          {
+            "seconds": 0.29517922600098245,
+            "peak_rss_bytes": 11141120,
+            "packages": 29,
+            "storage_bytes": 559947
+          },
+          {
+            "seconds": 0.2816590139991604,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 559947
+          },
+          {
+            "seconds": 0.3236579799995525,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 559947
+          }
+        ]
+      },
+      {
+        "workload": "offline-lock-20pkg (834-pkg index)",
+        "tool": "dorn",
+        "samples": [
+          {
+            "seconds": 0.2349147790009738,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 404922
+          },
+          {
+            "seconds": 0.2370064499991713,
+            "peak_rss_bytes": 11796480,
+            "packages": 29,
+            "storage_bytes": 404935
+          },
+          {
+            "seconds": 0.19712993099892628,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 404942
+          },
+          {
+            "seconds": 0.19220581599984143,
+            "peak_rss_bytes": 11403264,
+            "packages": 29,
+            "storage_bytes": 404950
+          },
+          {
+            "seconds": 0.20394125200073177,
+            "peak_rss_bytes": 11272192,
+            "packages": 29,
+            "storage_bytes": 404965
+          }
+        ]
+      }
+    ]
   }
 }
