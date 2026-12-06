@@ -647,11 +647,6 @@ fn zlib_macos_targets_build_distinct_architectures() {
 #[test]
 #[ignore = "requires network access, curl, Meson, Ninja, and a native C compiler"]
 fn inih_meson_installs_and_links_a_consumer() {
-    #[cfg(not(windows))]
-    if Command::new("meson").arg("--version").output().is_err() {
-        eprintln!("skipping inih: Meson is not installed");
-        return;
-    }
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let archive = Command::new("curl")

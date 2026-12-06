@@ -1354,6 +1354,8 @@ link = ["mixed"]
     fn macos_recipe_sandbox_compiles_and_denies_host_access_without_fallback() {
         use std::net::{TcpListener, TcpStream};
 
+        use dorn_toolchain::{AppleProbe, ToolchainProbe};
+
         let temp = tempfile::Builder::new()
             .prefix("dorn sandbox \"quoted\"\\")
             .tempdir_in("/tmp")
@@ -1364,8 +1366,17 @@ link = ["mixed"]
             .vars
             .insert("DORN_TEST_AMBIENT".into(), "not-declared".into());
         ctx.dependency_prefixes = vec![temp.path().join("dependency")];
-        ctx.toolchain.cc = "/usr/bin/cc".into();
-        ctx.toolchain.cxx = None;
+        ctx.host = dorn_core::Target::host();
+        ctx.env.vars.remove("CC");
+        ctx.env.vars.remove("CXX");
+        ctx.env.vars.remove("SDKROOT");
+        ctx.toolchain = AppleProbe
+            .probe(&ctx.env)
+            .unwrap()
+            .into_iter()
+            .find(|toolchain| toolchain.target == ctx.host)
+            .expect("native Apple toolchain with SDK");
+        ctx.env.path_dirs = vec![ctx.source_dir.clone(), "/usr/bin".into(), "/bin".into()];
         for dir in [
             &ctx.source_dir,
             &ctx.build_dir,
@@ -1374,6 +1385,8 @@ link = ["mixed"]
         ] {
             fs::create_dir_all(dir).unwrap();
         }
+        let wrapper = ctx.source_dir.join("clang");
+        std::os::unix::fs::symlink("/usr/bin/true", &wrapper).unwrap();
         fs::write(
             ctx.source_dir.join("main.c"),
             "#include <stdio.h>\nint main(void) { puts(\"sandboxed\"); }",
@@ -1396,6 +1409,7 @@ link = ["mixed"]
                     r#"
             test "$DECLARED" = allowed
             test -z "${DORN_TEST_AMBIENT+x}"
+            test -z "${CC+x}${CXX+x}"
             if /bin/cat "$1" || /usr/bin/touch "$2" || /usr/bin/touch readonly; then exit 1; fi
             /usr/bin/cc main.c -o "$DORN_BUILD_DIR/hello"
             "$DORN_BUILD_DIR/hello" > "$DORN_INSTALL_DIR/result"
@@ -1418,6 +1432,25 @@ link = ["mixed"]
             fs::read_to_string(ctx.install_dir.join("result")).unwrap(),
             "sandboxed\n"
         );
+
+        let mut prefer_wrapper = step(
+            "/bin/sh",
+            &[
+                "-ec",
+                r#"test "$(command -v "$CC")" = "$1""#,
+                "recipe-step",
+                wrapper.to_str().unwrap(),
+            ],
+        );
+        prefer_wrapper.env.insert("CC".into(), "clang".into());
+        prefer_wrapper.env.insert(
+            "PATH".into(),
+            std::env::join_paths([ctx.source_dir.as_path(), Path::new("/usr/bin")])
+                .unwrap()
+                .into_string()
+                .unwrap(),
+        );
+        run_step(&ctx, &prefer_wrapper).unwrap();
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
