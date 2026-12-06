@@ -847,8 +847,23 @@ fn has_nontrivial_profile_options(args: &[String]) -> bool {
             in_profile = false;
             continue;
         }
-        if in_profile && !a.contains("${CURRENT_PACKAGES_DIR}") {
-            return true;
+        if in_profile {
+            let is_install_layout_override = a
+                .strip_prefix("-D")
+                .and_then(|rest| rest.split_once('='))
+                .is_some_and(|(k, v)| {
+                    v.contains("${CURRENT_PACKAGES_DIR}")
+                        && (k.ends_with("INSTALL_DIR")
+                            || k.ends_with("DATADIR")
+                            || k.ends_with("DATAROOTDIR")
+                            || k.ends_with("INCLUDEDIR")
+                            || k.ends_with("LIBDIR")
+                            || k.ends_with("BINDIR")
+                            || k.ends_with("PKGCONFIG_DIR"))
+                });
+            if !is_install_layout_override {
+                return true;
+            }
         }
     }
     false

@@ -617,9 +617,15 @@ fn check_untranslatable_python(
     // Check if generate() sets dynamic toolchain variables beyond simple static booleans.
     if backend == Backend::Cmake {
         if let Some(gen_body) = extract_method_body(text, "generate") {
+            let base_indent = gen_body
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.len() - l.trim_start().len())
+                .unwrap_or(0);
             let mut assigned: BTreeMap<(&'static str, String), String> = BTreeMap::new();
             for line in gen_body.lines() {
                 let trimmed = line.trim();
+                let indent = line.len() - line.trim_start().len();
                 let (prefix, rest) = if let Some(r) = trimmed.strip_prefix("tc.cache_variables[") {
                     ("tc.cache_variables[", r)
                 } else if let Some(r) = trimmed.strip_prefix("tc.variables[") {
@@ -633,7 +639,11 @@ fn check_untranslatable_python(
                     match eval_static_conan_rhs(rhs, defaults, &assigned) {
                         Some(val) => {
                             if let Some(k) = python_string_literal(key_part.trim()) {
-                                assigned.insert((prefix, k.to_owned()), val);
+                                if indent <= base_indent {
+                                    assigned.insert((prefix, k.to_owned()), val);
+                                } else {
+                                    assigned.remove(&(prefix, k.to_owned()));
+                                }
                             }
                         }
                         None => {
@@ -660,8 +670,14 @@ fn extract_static_options(
     let mut assigned: BTreeMap<(&'static str, String), String> = BTreeMap::new();
     if backend == Backend::Cmake {
         if let Some(gen_body) = extract_method_body(text, "generate") {
+            let base_indent = gen_body
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.len() - l.trim_start().len())
+                .unwrap_or(0);
             for line in gen_body.lines() {
                 let trimmed = line.trim();
+                let indent = line.len() - line.trim_start().len();
                 let (prefix, rest) = if let Some(r) = trimmed.strip_prefix("tc.cache_variables[") {
                     ("tc.cache_variables[", r)
                 } else if let Some(r) = trimmed.strip_prefix("tc.variables[") {
@@ -676,9 +692,13 @@ fn extract_static_options(
                         continue;
                     };
                     if let Some(v) = eval_static_conan_rhs(rhs, defaults, &assigned) {
-                        assigned.insert((prefix, key.to_owned()), v.clone());
-                        if !key.is_empty() && !key.chars().any(char::is_control) {
-                            opts.insert(format!("cmake.{key}"), v);
+                        if indent <= base_indent {
+                            assigned.insert((prefix, key.to_owned()), v.clone());
+                            if !key.is_empty() && !key.chars().any(char::is_control) {
+                                opts.insert(format!("cmake.{key}"), v);
+                            }
+                        } else {
+                            assigned.remove(&(prefix, key.to_owned()));
                         }
                     }
                 }
