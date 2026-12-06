@@ -143,6 +143,18 @@ fn msys2_accepts_sha1_for_bzip2_but_does_not_execute_shell() {
 }
 
 #[test]
+fn conda_preserves_the_rendered_version_text() {
+    let recipe = include_str!("fixtures/distro/recipe.yaml").replace("1.2.3", "1.10");
+    let (c, q) = scan(
+        conda_forge::scan_conda_forge,
+        &[("other-feedstock/recipe/recipe.yaml", &recipe)],
+    );
+    assert!(q.is_empty(), "{q:?}");
+    assert_eq!(c[0].version.to_string(), "1.10.0");
+    assert!(c[0].source_url.ends_with("other-1.10.tar.zst"));
+}
+
+#[test]
 fn conda_forge_scans_both_formats_and_quarantines_ambiguous_sources() {
     let meta = include_str!("fixtures/distro/meta.yaml");
     let v1 = include_str!("fixtures/distro/recipe.yaml");

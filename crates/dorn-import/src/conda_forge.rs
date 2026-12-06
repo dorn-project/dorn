@@ -70,6 +70,9 @@ fn parse_conda_forge(text: &str, v1: bool) -> Result<Recipe, String> {
         if line == line.trim_start() {
             section = line.split_once(':').map_or("", |(key, _)| key);
         }
+        let version_line =
+            matches!(section, "package" | "recipe") && trimmed.starts_with("version:");
+        let rendered_start = yaml.len();
         if v1 && section == "context" {
             if let Some((key, value)) = (line != trimmed)
                 .then_some(trimmed)
@@ -114,13 +117,26 @@ fn parse_conda_forge(text: &str, v1: bool) -> Result<Recipe, String> {
             yaml.push_str(value);
             rest = after;
         }
-        writeln!(yaml, "{rest}").expect("writing to a String cannot fail");
+        yaml.push_str(rest);
+        if version_line {
+            let rendered = &yaml[rendered_start..];
+            if let Some(raw) = rendered.trim_start().strip_prefix("version:") {
+                let raw = raw.split(" #").next().unwrap_or(raw).trim();
+                if let Some(version) = literal(raw) {
+                    let version = version.to_owned();
+                    let indent = rendered.len() - rendered.trim_start().len();
+                    yaml.truncate(rendered_start + indent);
+                    write!(yaml, "version: \"{version}\"")
+                        .expect("writing to a String cannot fail");
+                }
+            }
+        }
+        yaml.push('\n');
     }
     let recipe: Value =
         serde_yaml_ng::from_str(&yaml).map_err(|e| format!("invalid conda recipe YAML: {e}"))?;
     let required = |value: &Value| match value {
         Value::String(s) => Ok(s.clone()),
-        Value::Number(n) => Ok(n.to_string()),
         _ => Err("missing package name or version"),
     };
     let package = if v1 && recipe.get("recipe").is_some() {
