@@ -22,6 +22,7 @@ dorn-cas.workspace = true
 dorn-cache.workspace = true
 dorn-planner.workspace = true
 flate2.workspace = true
+bzip2.workspace = true
 liblzma.workspace = true
 shlex.workspace = true
 tar.workspace = true
@@ -29,6 +30,7 @@ tempfile.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 zip.workspace = true
+zstd.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix.workspace = true

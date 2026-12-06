@@ -20,12 +20,10 @@
 //! HTTPS upstream archive. Its computed pin is recorded and ranks below an
 //! upstream pin. Once published, the pin is immutable.
 //!
-//! Staging supports .tar.gz/.tgz, .tar.xz and ZIP. The extended adapter contract
-//! also permits .tar.bz2 and .tar.zst once staging support lands; skip .tar.lz
-//! until it has a supported decoder. For a pinned source listed as HTTP, adapters
-//! may retain the original URL; the planned HTTPS upgrade must use the HTTPS form
-//! or a known HTTPS mirror and verify the original pin, never fetch or publish HTTP.
-//! Until upgrade support lands, supply a known HTTPS URL or skip with a reason.
+//! Staging supports .tar.gz/.tgz, .tar.xz, .tar.bz2, .tar.zst and ZIP. Skip .tar.lz.
+//! For a pinned source listed as HTTP, adapters may retain the original URL. The
+//! pipeline tries the HTTPS form or a known HTTPS mirror and verifies the original
+//! pin; it never fetches or publishes HTTP.
 //!
 //! For cppget only consider original upstream sources with a supported backend,
 //! never build2 repacks. Include the homepage and project repository when known.
@@ -554,7 +552,9 @@ pub fn run_import(
                     language: sc.winner.language.clone(),
                 },
                 source: SourcePin {
-                    url: sc.winner.source_url.clone(),
+                    url: verified
+                        .download_url
+                        .unwrap_or_else(|| sc.winner.source_url.clone()),
                     blake3: verified.blake3,
                     sha256: verified.sha256,
                     sha512: verified.sha512,
