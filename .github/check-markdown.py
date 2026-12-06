@@ -37,7 +37,11 @@ def main():
             url = urlsplit(link)
             if url.scheme or url.netloc:
                 continue
-            target = path.parent / unquote(url.path) if url.path else path
+            link_path = unquote(url.path)
+            if link_path.startswith("/"):
+                target = Path(link_path.lstrip("/"))
+            else:
+                target = path.parent / link_path if link_path else path
             if not target.exists():
                 errors.append(f"{path}: missing target {link}")
             elif url.fragment and target.suffix == ".md" and unquote(url.fragment) not in anchors(markdown(target)):
