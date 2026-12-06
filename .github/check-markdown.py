@@ -9,12 +9,19 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 CODE = re.compile(r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)", re.S)
 LABEL = r"\[(?:\\.|[^\[\]\\])*\]"
 TITLE = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\))"""
+FRONTMATTER_KEY = re.compile(r"^[A-Za-z_][\w-]*:(?:[ \t]+.*)?$")
+FRONTMATTER_CONTINUATION = re.compile(r"^[ \t]+[^ \t#]")
 
 
 def markdown(path):
     source = path.read_text(encoding="utf-8").splitlines()
     if source and source[0] == "---" and "---" in source[1:]:
-        source = source[source.index("---", 1) + 1:]
+        end = source.index("---", 1)
+        if end > 1 and FRONTMATTER_KEY.fullmatch(source[1]) and all(
+            FRONTMATTER_KEY.fullmatch(line) or FRONTMATTER_CONTINUATION.match(line)
+            for line in source[2:end]
+        ):
+            source = source[end + 1:]
     lines = []
     fence = ""
     for line in source:

@@ -1,6 +1,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).parent
 SPEC = importlib.util.spec_from_file_location("check_markdown", ROOT / "check-markdown.py")
@@ -35,6 +36,14 @@ class MarkdownTest(unittest.TestCase):
         })
         self.assertIn((1, "Setext with _markup_"), list(checker.headings(self.text)))
         self.assertIn((2, "Setext lower level"), list(checker.headings(self.text)))
+
+    def test_leading_horizontal_rule_preserves_body(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "page.md"
+            path.write_text("---\n\n# Heading\n[broken](missing.md)\n---\n", encoding="utf-8")
+            body = checker.markdown(path)
+        self.assertEqual(list(checker.links(body)), ["missing.md"])
+        self.assertIn("heading", checker.anchors(body))
 
 
 if __name__ == "__main__":
