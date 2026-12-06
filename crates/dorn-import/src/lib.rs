@@ -477,6 +477,9 @@ pub fn run_import(
                 build_options
                     .entry("cmake.BUILD_TESTING".to_owned())
                     .or_insert_with(|| "OFF".to_owned());
+                build_options
+                    .entry("cmake.CMAKE_POLICY_VERSION_MINIMUM".to_owned())
+                    .or_insert_with(|| "3.5".to_owned());
             }
 
             let release = Release {

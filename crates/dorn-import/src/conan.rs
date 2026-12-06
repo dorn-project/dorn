@@ -329,7 +329,7 @@ fn parse_folder(port: &str, dir: &Path) -> Result<ParsedFolder, (String, String)
     })?;
 
     // Check for untranslatable dynamic build/package mutations.
-    let default_bools = extract_default_bool_options(&text);
+    let default_bools = extract_default_options(&text);
     if let Some(reason) = check_untranslatable_python(&text, backend, &default_bools) {
         return Err(("dynamic_recipe".into(), reason));
     }
@@ -444,7 +444,7 @@ fn detect_backend(text: &str) -> Option<Backend> {
     }
 }
 
-fn extract_default_bool_options(text: &str) -> BTreeMap<String, bool> {
+fn extract_default_options(text: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     let mut in_block = false;
     for line in text.lines() {
@@ -465,12 +465,18 @@ fn extract_default_bool_options(text: &str) -> BTreeMap<String, bool> {
                     .trim();
                 match v {
                     "True" => {
-                        map.insert(k.to_owned(), true);
+                        map.insert(k.to_owned(), "ON".to_owned());
                     }
                     "False" => {
-                        map.insert(k.to_owned(), false);
+                        map.insert(k.to_owned(), "OFF".to_owned());
                     }
-                    _ => {}
+                    _ => {
+                        if let Some(lit) = python_string_literal(v) {
+                            if lit != "auto" {
+                                map.insert(k.to_owned(), lit.to_owned());
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -481,12 +487,26 @@ fn extract_default_bool_options(text: &str) -> BTreeMap<String, bool> {
     map
 }
 
-fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, bool>) -> Option<String> {
+fn eval_static_conan_rhs(
+    rhs: &str,
+    defaults: &BTreeMap<String, String>,
+    assigned: &BTreeMap<(&'static str, String), String>,
+) -> Option<String> {
     let rhs = strip_python_comment(rhs.trim());
     match rhs {
         "True" => return Some("ON".to_owned()),
-        "False" => return Some("OFF".to_owned()),
+        "False" | "is_msvc_static_runtime(self)" => return Some("OFF".to_owned()),
         _ => {}
+    }
+    if rhs.contains("tools.build:skip_test") {
+        return Some("OFF".to_owned());
+    }
+    for prefix in ["tc.cache_variables[", "tc.variables["] {
+        if let Some(inner) = rhs.strip_prefix(prefix).and_then(|s| s.strip_suffix(']')) {
+            if let Some(k) = python_string_literal(inner.trim()) {
+                return assigned.get(&(prefix, k.to_owned())).cloned();
+            }
+        }
     }
     if let Some(lit) = python_string_literal(rhs) {
         return Some(lit.to_owned());
@@ -510,11 +530,17 @@ fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, bool>) -> Option
     {
         let default_val = defaults
             .get(opt)
-            .copied()
-            .or_else(|| (opt == "shared").then_some(false))
-            .or_else(|| (opt == "fPIC").then_some(true))?;
-        let effective = if negated { !default_val } else { default_val };
-        return Some(if effective { "ON" } else { "OFF" }.to_owned());
+            .map(String::as_str)
+            .or_else(|| (opt == "shared").then_some("OFF"))
+            .or_else(|| (opt == "fPIC").then_some("ON"))?;
+        if negated {
+            return match default_val {
+                "ON" => Some("OFF".to_owned()),
+                "OFF" => Some("ON".to_owned()),
+                _ => None,
+            };
+        }
+        return Some(default_val.to_owned());
     }
     if let Some(args) = inner
         .strip_prefix("self.options.get_safe(")
@@ -523,13 +549,19 @@ fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, bool>) -> Option
         let mut parts = args.splitn(2, ',');
         let opt = python_string_literal(parts.next()?.trim())?;
         let fallback = parts.next().and_then(|s| match s.trim() {
-            "True" => Some(true),
-            "False" => Some(false),
-            _ => None,
+            "True" => Some("ON"),
+            "False" => Some("OFF"),
+            other => python_string_literal(other),
         });
-        let default_val = defaults.get(opt).copied().or(fallback)?;
-        let effective = if negated { !default_val } else { default_val };
-        return Some(if effective { "ON" } else { "OFF" }.to_owned());
+        let default_val = defaults.get(opt).map(String::as_str).or(fallback)?;
+        if negated {
+            return match default_val {
+                "ON" => Some("OFF".to_owned()),
+                "OFF" => Some("ON".to_owned()),
+                _ => None,
+            };
+        }
+        return Some(default_val.to_owned());
     }
     None
 }
@@ -537,7 +569,7 @@ fn eval_static_conan_rhs(rhs: &str, defaults: &BTreeMap<String, bool>) -> Option
 fn check_untranslatable_python(
     text: &str,
     backend: Backend,
-    defaults: &BTreeMap<String, bool>,
+    defaults: &BTreeMap<String, String>,
 ) -> Option<String> {
     // Reject recipes that rewrite upstream build files or invoke custom tools/scripts.
     let forbidden = [
@@ -585,16 +617,43 @@ fn check_untranslatable_python(
     // Check if generate() sets dynamic toolchain variables beyond simple static booleans.
     if backend == Backend::Cmake {
         if let Some(gen_body) = extract_method_body(text, "generate") {
+            let base_indent = gen_body
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.len() - l.trim_start().len())
+                .unwrap_or(0);
+            let mut assigned: BTreeMap<(&'static str, String), String> = BTreeMap::new();
             for line in gen_body.lines() {
                 let trimmed = line.trim();
-                if trimmed.contains("tc.cache_variables[") || trimmed.contains("tc.variables[") {
-                    if let Some((_, rhs)) = trimmed.split_once('=') {
-                        if eval_static_conan_rhs(rhs, defaults).is_none() {
+                let indent = line.len() - line.trim_start().len();
+                let (prefix, rest) = if let Some(r) = trimmed.strip_prefix("tc.cache_variables[") {
+                    ("tc.cache_variables[", r)
+                } else if let Some(r) = trimmed.strip_prefix("tc.variables[") {
+                    ("tc.variables[", r)
+                } else {
+                    continue;
+                };
+                if let Some((key_part, rhs)) =
+                    rest.split_once("]=").or_else(|| rest.split_once("] ="))
+                {
+                    match eval_static_conan_rhs(rhs, defaults, &assigned) {
+                        Some(val) => {
+                            if let Some(k) = python_string_literal(key_part.trim()) {
+                                if indent <= base_indent {
+                                    assigned.insert((prefix, k.to_owned()), val);
+                                } else {
+                                    assigned.remove(&(prefix, k.to_owned()));
+                                }
+                            }
+                        }
+                        None => {
                             return Some(format!(
                                 "generate() sets dynamic CMake variable: {trimmed}"
                             ));
                         }
                     }
+                } else {
+                    return Some(format!("generate() sets dynamic CMake variable: {trimmed}"));
                 }
             }
         }
@@ -605,31 +664,41 @@ fn check_untranslatable_python(
 fn extract_static_options(
     text: &str,
     backend: Backend,
-    defaults: &BTreeMap<String, bool>,
+    defaults: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     let mut opts = BTreeMap::new();
+    let mut assigned: BTreeMap<(&'static str, String), String> = BTreeMap::new();
     if backend == Backend::Cmake {
         if let Some(gen_body) = extract_method_body(text, "generate") {
+            let base_indent = gen_body
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.len() - l.trim_start().len())
+                .unwrap_or(0);
             for line in gen_body.lines() {
                 let trimmed = line.trim();
-                let prefix = if trimmed.contains("tc.cache_variables[") {
-                    "tc.cache_variables["
-                } else if trimmed.contains("tc.variables[") {
-                    "tc.variables["
+                let indent = line.len() - line.trim_start().len();
+                let (prefix, rest) = if let Some(r) = trimmed.strip_prefix("tc.cache_variables[") {
+                    ("tc.cache_variables[", r)
+                } else if let Some(r) = trimmed.strip_prefix("tc.variables[") {
+                    ("tc.variables[", r)
                 } else {
                     continue;
                 };
-                if let Some(rest) = trimmed.split_once(prefix).map(|(_, r)| r) {
-                    if let Some((key_part, rhs)) =
-                        rest.split_once("]=").or_else(|| rest.split_once("] ="))
-                    {
-                        let Some(key) = python_string_literal(key_part.trim()) else {
-                            continue;
-                        };
-                        if let Some(v) = eval_static_conan_rhs(rhs, defaults) {
-                            if !key.is_empty() && !key.chars().any(char::is_control) {
-                                opts.insert(format!("cmake.{key}"), v);
-                            }
+                if let Some((key_part, rhs)) =
+                    rest.split_once("]=").or_else(|| rest.split_once("] ="))
+                {
+                    let Some(key) = python_string_literal(key_part.trim()) else {
+                        continue;
+                    };
+                    if let Some(v) = eval_static_conan_rhs(rhs, defaults, &assigned) {
+                        if indent <= base_indent {
+                            assigned.insert((prefix, key.to_owned()), v.clone());
+                        } else {
+                            assigned.remove(&(prefix, key.to_owned()));
+                        }
+                        if !key.is_empty() && !key.chars().any(char::is_control) {
+                            opts.insert(format!("cmake.{key}"), v);
                         }
                     }
                 }
