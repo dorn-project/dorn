@@ -1,6 +1,7 @@
 """Git-registry cold-clone, incremental-sync, and offline-lock benchmarks against dorn-project/registry."""
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -11,10 +12,21 @@ from bench.solver import universe
 
 def _snapshot_commits(registry_repo):
     out = subprocess.check_output(
-        ["git", "-C", str(registry_repo), "log", "-n", "2", "--format=%H", "--", "git-index/v1/manifest.json"],
+        ["git", "-C", str(registry_repo), "log", "--format=%H", "--", "git-index/v1/manifest.json"],
         text=True,
     ).splitlines()
-    return [line.strip() for line in out if line.strip()]
+    valid = []
+    for sha in (line.strip() for line in out if line.strip()):
+        raw = subprocess.check_output(
+            ["git", "-C", str(registry_repo), "show", f"{sha}:git-index/v1/manifest.json"],
+            text=True,
+        )
+        data = json.loads(raw)
+        if set(data).issubset({"schema", "registry", "packages"}):
+            valid.append(sha)
+            if len(valid) == 2:
+                break
+    return valid
 
 
 def _index_package_count(registry_repo, commit):
@@ -32,10 +44,56 @@ def _index_package_count(registry_repo, commit):
     return sum(1 for name in tree if name.endswith(".json"))
 
 
-def _trusted_key(registry_repo):
-    # Only include trusted-keys while the registry still carries a staging key file.
-    key_file = Path(registry_repo) / "keys" / "staging.pub"
-    return key_file.read_text().strip() if key_file.is_file() else None
+def _make_subset_commit(mirror, base_commit, keep_count, must_keep=()):
+    """Build a synthetic prior unsigned snapshot in `mirror` when only one real unsigned commit exists."""
+    raw = subprocess.check_output(
+        ["git", "-C", str(mirror), "show", f"{base_commit}:git-index/v1/manifest.json"],
+        text=True,
+    )
+    data = json.loads(raw)
+    all_pkgs = data["packages"]
+    required = set(must_keep) & set(all_pkgs)
+    ordered = sorted(required) + [k for k in sorted(all_pkgs) if k not in required]
+    kept = {k: all_pkgs[k] for k in sorted(ordered[:keep_count])}
+    data["packages"] = kept
+    manifest_bytes = (json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+    manifest_oid = subprocess.check_output(
+        ["git", "-C", str(mirror), "hash-object", "-w", "--stdin"],
+        input=manifest_bytes,
+    ).decode().strip()
+    pkgs_tree = subprocess.check_output(
+        ["git", "-C", str(mirror), "rev-parse", f"{base_commit}:git-index/v1/packages"],
+        text=True,
+    ).strip()
+    v1_tree = subprocess.check_output(
+        ["git", "-C", str(mirror), "mktree"],
+        input=f"100644 blob {manifest_oid}\tmanifest.json\n040000 tree {pkgs_tree}\tpackages\n",
+        text=True,
+    ).strip()
+    index_tree = subprocess.check_output(
+        ["git", "-C", str(mirror), "mktree"],
+        input=f"040000 tree {v1_tree}\tv1\n",
+        text=True,
+    ).strip()
+    root_tree = subprocess.check_output(
+        ["git", "-C", str(mirror), "mktree"],
+        input=f"040000 tree {index_tree}\tgit-index\n",
+        text=True,
+    ).strip()
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Dorn Bench",
+        "GIT_AUTHOR_EMAIL": "bench@dorn.invalid",
+        "GIT_COMMITTER_NAME": "Dorn Bench",
+        "GIT_COMMITTER_EMAIL": "bench@dorn.invalid",
+    }
+    commit_oid = subprocess.check_output(
+        ["git", "-C", str(mirror), "commit-tree", root_tree, "-m", "synthetic prior snapshot"],
+        text=True,
+        env=env,
+    ).strip()
+    return commit_oid, len(kept)
+
 
 SINGLE_ROOT = ["continuable"]
 TWENTY_ROOTS = [
@@ -68,7 +126,7 @@ def _make_bare_mirror(src_repo, dest, commit):
     return full
 
 
-def _write_manifest(work, mirror, deps, trusted_key=None):
+def _write_manifest(work, mirror, deps):
     lines = [
         '[package]',
         'name = "bench-git-registry"',
@@ -79,10 +137,9 @@ def _write_manifest(work, mirror, deps, trusted_key=None):
         'protocol = "git"',
         'url = "https://github.com/dorn-project/registry"',
         f'index = "{mirror.resolve().as_uri()}"',
+        '',
+        '[dependencies]',
     ]
-    if trusted_key:
-        lines.append(f'trusted-keys = ["{trusted_key}"]')
-    lines.extend(['', '[dependencies]'])
     for dep in deps:
         lines.append(f'"{dep}" = "*"')
     universe.dump(work / "dorn.toml", "\n".join(lines) + "\n")
@@ -106,16 +163,14 @@ def git_registry_suite(session_cls, failed, dorn_cmd, scratch, registry_repo, re
     new_commit = commits[0]
     old_commit = commits[1] if len(commits) > 1 else None
     new_pkgs = _index_package_count(registry_repo, new_commit)
-    old_pkgs = _index_package_count(registry_repo, old_commit) if old_commit else None
+    old_pkgs = _index_package_count(registry_repo, old_commit) if old_commit else max(1, new_pkgs - 183)
 
-    trusted_key = _trusted_key(registry_repo)
     workloads = [
         (f"cold-clone-1pkg ({new_pkgs}-pkg index)", "cold", SINGLE_ROOT),
         (f"cold-clone-20pkg ({new_pkgs}-pkg index)", "cold", TWENTY_ROOTS),
+        (f"incremental-sync-20pkg ({old_pkgs}->{new_pkgs} pkgs)", "incremental", TWENTY_ROOTS),
+        (f"offline-lock-20pkg ({new_pkgs}-pkg index)", "offline", TWENTY_ROOTS),
     ]
-    if old_commit is not None:
-        workloads.append((f"incremental-sync-20pkg ({old_pkgs}->{new_pkgs} pkgs)", "incremental", TWENTY_ROOTS))
-    workloads.append((f"offline-lock-20pkg ({new_pkgs}-pkg index)", "offline", TWENTY_ROOTS))
     entries = []
     for label, mode, roots in workloads:
         item = {"workload": label, "tool": "dorn"}
@@ -135,11 +190,16 @@ def git_registry_suite(session_cls, failed, dorn_cmd, scratch, registry_repo, re
                 mirror = work / "registry.git"
                 if mode == "cold":
                     _make_bare_mirror(registry_repo, mirror, new_commit)
-                    _write_manifest(work, mirror, roots, trusted_key)
+                    _write_manifest(work, mirror, roots)
                     _, sample = session.call(["--cache-dir", cache, "lock"], measured=True)
                 elif mode == "incremental":
-                    _make_bare_mirror(registry_repo, mirror, old_commit)
-                    _write_manifest(work, mirror, roots, trusted_key)
+                    if old_commit is not None:
+                        _make_bare_mirror(registry_repo, mirror, old_commit)
+                    else:
+                        _make_bare_mirror(registry_repo, mirror, new_commit)
+                        prior_oid, _ = _make_subset_commit(mirror, new_commit, old_pkgs, roots)
+                        _git(mirror, "update-ref", "refs/heads/main", prior_oid)
+                    _write_manifest(work, mirror, roots)
                     # Warm cache at the previous snapshot, outside timed section.
                     session.call(["--cache-dir", cache, "lock"])
                     # Advance mirror to the latest snapshot and re-lock.
@@ -148,7 +208,7 @@ def git_registry_suite(session_cls, failed, dorn_cmd, scratch, registry_repo, re
                     _, sample = session.call(["--cache-dir", cache, "lock"], measured=True)
                 else:
                     _make_bare_mirror(registry_repo, mirror, new_commit)
-                    _write_manifest(work, mirror, roots, trusted_key)
+                    _write_manifest(work, mirror, roots)
                     # Warm cache at the latest snapshot, then measure pure offline lock.
                     session.call(["--cache-dir", cache, "lock"])
                     (work / "dorn.lock").unlink(missing_ok=True)
