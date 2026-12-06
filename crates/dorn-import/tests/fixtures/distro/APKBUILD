@@ -1,0 +1,17 @@
+pkgname=tiny
+pkgver=1.2.3
+url="https://example.org"
+license="MIT"
+source="$pkgname-$pkgver.tar.gz::https://example.org/releases/$pkgname-$pkgver.tar.gz
+  distro.patch"
+depends="zlib-dev"
+
+build() {
+  ./configure --prefix=/usr
+  make
+}
+
+sha512sums="
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  tiny-1.2.3.tar.gz
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  distro.patch
+"
