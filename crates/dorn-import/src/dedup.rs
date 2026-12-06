@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dorn_core::PackageName;
+use dorn_index::PackageIndex;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Ecosystem, RawCandidate, github_slug, sanitize_segment};
@@ -16,6 +17,10 @@ pub struct PackageProvenance {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct VersionProvenance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash_origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidecar_dir: Option<String>,
     pub selected_ecosystem: Ecosystem,
     pub selected_ref: String,
     pub selection_reason: String,
@@ -43,9 +48,10 @@ pub struct Canonicalizer {
 impl Canonicalizer {
     /// Build a canonicalizer from explicit config mappings (`"ecosystem:name" -> "canonical"` or `"name" -> "canonical"`)
     /// plus automatic GitHub `owner/repo` slug grouping across all candidates.
-    pub fn build(
+    pub fn build<'a>(
         explicit_map: &BTreeMap<String, String>,
-        candidates: &[RawCandidate],
+        candidates: impl IntoIterator<Item = &'a RawCandidate>,
+        published: &[PackageIndex],
     ) -> Result<Self, String> {
         let mut explicit = BTreeMap::new();
         for (k, v) in explicit_map {
@@ -55,50 +61,135 @@ impl Canonicalizer {
             explicit.insert(k.clone(), pkg);
         }
 
-        // First pass: collect GitHub slugs from candidates in ecosystem preference order
-        // (Vcpkg -> Conan -> Wrapdb -> Xmake -> Spack) so the most standard name wins each slug.
-        let mut sorted_indices: Vec<usize> = (0..candidates.len()).collect();
-        sorted_indices.sort_by_key(|&i| (candidates[i].ecosystem, &candidates[i].upstream_name));
+        let mut candidates: Vec<_> = candidates.into_iter().collect();
+        candidates.sort_by_key(|c| (c.ecosystem, &c.upstream_name));
 
         let mut slug_to_name: BTreeMap<String, PackageName> = BTreeMap::new();
         let mut upstream_to_name: BTreeMap<(Ecosystem, String), PackageName> = BTreeMap::new();
 
-        for &i in &sorted_indices {
-            let c = &candidates[i];
-            let eco_key = format!("{}:{}", c.ecosystem.as_str(), c.upstream_name);
-            let explicit_name = explicit
-                .get(&eco_key)
-                .or_else(|| explicit.get(&c.upstream_name))
-                .cloned();
-
-            let slug = c
-                .homepage
+        let alias_for = |candidate: &RawCandidate| {
+            explicit
+                .get(&format!(
+                    "{}:{}",
+                    candidate.ecosystem.as_str(),
+                    candidate.upstream_name
+                ))
+                .or_else(|| explicit.get(&candidate.upstream_name))
+                .cloned()
+        };
+        let slug_for = |c: &RawCandidate| {
+            c.repo_url
                 .as_deref()
                 .and_then(github_slug)
-                .or_else(|| github_slug(&c.source_url));
-
-            let chosen = if let Some(name) = explicit_name {
-                if let Some(ref s) = slug {
-                    slug_to_name
-                        .entry(s.clone())
-                        .or_insert_with(|| name.clone());
-                }
-                Some(name)
-            } else if let Some(ref s) = slug {
-                if let Some(existing) = slug_to_name.get(s) {
-                    Some(existing.clone())
-                } else if let Some(sanitized) =
-                    sanitize_segment(&c.upstream_name).and_then(|s| s.parse::<PackageName>().ok())
+                .or_else(|| c.homepage.as_deref().and_then(github_slug))
+                .or_else(|| github_slug(&c.source_url))
+        };
+        let mut published_slugs = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut published_refs = BTreeMap::<_, BTreeSet<_>>::new();
+        for index in published {
+            for release in &index.versions {
+                if let Some(slug) = github_slug(&release.source.url)
+                    .or_else(|| release.metadata.homepage.as_deref().and_then(github_slug))
                 {
-                    slug_to_name.insert(s.clone(), sanitized.clone());
-                    Some(sanitized)
-                } else {
-                    None
+                    published_slugs.entry(slug).or_default().insert(&index.name);
                 }
-            } else {
-                sanitize_segment(&c.upstream_name).and_then(|s| s.parse::<PackageName>().ok())
-            };
+                let p = &release.provenance;
+                if let (Some(url), Some(reference)) = (&p.upstream_url, &p.upstream_ref) {
+                    if p.ecosystem == Ecosystem::Debian.as_str()
+                        && reference.strip_prefix("Sources#").is_some_and(|line| {
+                            !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit())
+                        })
+                    {
+                        continue;
+                    }
+                    published_refs
+                        .entry((p.ecosystem.as_str(), url.as_str(), reference.as_str()))
+                        .or_default()
+                        .insert(&index.name);
+                }
+            }
+        }
+        let published_for = |c: &RawCandidate| {
+            published_refs
+                .get(&(
+                    c.ecosystem.as_str(),
+                    c.upstream_url.as_str(),
+                    c.upstream_ref.as_str(),
+                ))
+                .filter(|names| names.len() == 1)
+                .or_else(|| {
+                    published_slugs
+                        .get(&slug_for(c)?)
+                        .filter(|names| names.len() == 1)
+                })
+                .and_then(|names| names.first().copied())
+                .cloned()
+        };
+        let mut project_to_name = BTreeMap::new();
+        for &candidate in &candidates {
+            if let Some(alias) = alias_for(candidate) {
+                if let Some(project) = &candidate.repology_project {
+                    project_to_name
+                        .entry(project)
+                        .or_insert_with(|| alias.clone());
+                }
+                if let Some(slug) = slug_for(candidate) {
+                    slug_to_name.entry(slug).or_insert(alias);
+                }
+            }
+        }
+        for &c in &candidates {
+            if let Some(name) = published_for(c) {
+                if let Some(slug) = slug_for(c) {
+                    slug_to_name.entry(slug).or_insert(name);
+                }
+            }
+        }
+        let preferred_slug = slug_to_name.clone();
+        for &c in &candidates {
+            if let Some(project) = &c.repology_project {
+                if let Some(name) = slug_for(c)
+                    .and_then(|slug| preferred_slug.get(&slug).cloned())
+                    .or_else(|| published_for(c))
+                {
+                    project_to_name.entry(project).or_insert(name);
+                }
+            }
+        }
+        let fallback =
+            |name: &str| sanitize_segment(name).and_then(|s| s.parse::<PackageName>().ok());
 
+        // Populate known slug mappings before assigning names to candidates without a match.
+        for &c in &candidates {
+            let Some(project) = &c.repology_project else {
+                continue;
+            };
+            let name = project_to_name.get(project).cloned().or_else(|| {
+                let name = fallback(&project.replace([':', '/'], "-"))
+                    .or_else(|| fallback(&c.upstream_name))?;
+                project_to_name.insert(project, name.clone());
+                Some(name)
+            });
+            if let (Some(slug), Some(name)) = (slug_for(c), name) {
+                slug_to_name.entry(slug).or_insert(name);
+            }
+        }
+
+        for c in candidates {
+            let chosen = alias_for(c)
+                .or_else(|| published_for(c))
+                .or_else(|| preferred_slug.get(&slug_for(c)?).cloned())
+                .or_else(|| project_to_name.get(c.repology_project.as_ref()?).cloned())
+                .or_else(|| {
+                    let slug = slug_for(c)?;
+                    if let Some(name) = slug_to_name.get(&slug) {
+                        return Some(name.clone());
+                    }
+                    let name = fallback(&c.upstream_name)?;
+                    slug_to_name.insert(slug, name.clone());
+                    Some(name)
+                })
+                .or_else(|| fallback(&c.upstream_name));
             if let Some(name) = chosen {
                 upstream_to_name
                     .entry((c.ecosystem, c.upstream_name.clone()))
@@ -179,11 +270,15 @@ pub fn deduplicate(
 
     let mut selected = Vec::with_capacity(grouped.len());
     for ((canonical_name, _ver_str), mut group) in grouped {
-        // Higher faithfulness first; break ties by ecosystem preference (vcpkg < conan < wrapdb < xmake < spack),
+        // Upstream-pinned archives first, then higher faithfulness; break ties by ecosystem preference
         // then deterministic upstream_ref.
         group.sort_by(|a, b| {
-            b.faithfulness
-                .cmp(&a.faithfulness)
+            let unpinned = |candidate: &RawCandidate| {
+                candidate.sha1.is_none() && candidate.sha256.is_none() && candidate.sha512.is_none()
+            };
+            unpinned(a)
+                .cmp(&unpinned(b))
+                .then_with(|| b.faithfulness.cmp(&a.faithfulness))
                 .then_with(|| a.ecosystem.cmp(&b.ecosystem))
                 .then_with(|| a.upstream_ref.cmp(&b.upstream_ref))
         });
@@ -209,10 +304,15 @@ pub fn deduplicate(
                 .map(|p| format!("{} (score {})", p.ecosystem.as_str(), p.faithfulness))
                 .collect();
             format!(
-                "selected {} (score {}, backend {}) over {}",
+                "selected {} (score {}, backend {}, {}) over {}",
                 winner.ecosystem.as_str(),
                 winner.faithfulness,
                 winner.backend.as_str(),
+                if winner.sha1.is_some() || winner.sha256.is_some() || winner.sha512.is_some() {
+                    "upstream pin"
+                } else {
+                    "computed pin"
+                },
                 others.join(", ")
             )
         } else {
@@ -225,6 +325,16 @@ pub fn deduplicate(
         };
 
         let provenance = VersionProvenance {
+            hash_origin: (winner.sha256.is_none() && winner.sha512.is_none()).then(|| {
+                if winner.sha1.is_some() {
+                    "upstream_sha1"
+                } else {
+                    "computed"
+                }
+                .to_owned()
+            }),
+            sidecar_dir: (!winner.patches.is_empty())
+                .then(|| dorn_index::release_dir(&canonical_name, &winner.version)),
             selected_ecosystem: winner.ecosystem,
             selected_ref: winner.upstream_ref.clone(),
             selection_reason,

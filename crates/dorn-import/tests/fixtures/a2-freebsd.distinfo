@@ -1,0 +1,5 @@
+TIMESTAMP = 1777000000
+SHA256 (tiny-1.0.tar.gz) = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SIZE (tiny-1.0.tar.gz) = 123
+SHA256 (local.patch) = cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+SIZE (local.patch) = 7

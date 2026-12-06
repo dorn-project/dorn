@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod cfg;
 
+pub const MAX_EXPANDED_SOURCE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("invalid package name: {0}")]

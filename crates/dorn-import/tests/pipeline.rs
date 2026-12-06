@@ -40,6 +40,24 @@ fn make_tar_gz(dir: &str) -> (Vec<u8>, String, String) {
 }
 
 #[test]
+fn rejects_enabled_source_without_an_adapter() {
+    let config: ImportConfig = toml::from_str(
+        r#"
+        [[sources]]
+        ecosystem = "clib"
+        path = "snapshot"
+        upstream_url = "https://example.org/metadata"
+        upstream_revision = "snapshot-sha256"
+        "#,
+    )
+    .unwrap();
+    assert_eq!(config.sources[0].ecosystem, Ecosystem::Clib);
+    let output = tempfile::tempdir().unwrap();
+    let err = run_import(&config, output.path(), &RunOptions::default()).unwrap_err();
+    assert_eq!(err, "no adapter for ecosystem clib");
+}
+
+#[test]
 fn end_to_end_multi_ecosystem_dedup_quarantine_and_idempotency() {
     let root = tempfile::tempdir().unwrap();
     let (tar_1_0, sha256_1_0, sha512_1_0) = make_tar_gz("zlib-1.3.1");
@@ -316,7 +334,9 @@ patches:
         ],
         canonical_names: BTreeMap::new(),
         wrapdb_licenses,
-        allow_packages: Vec::new(),
+        hunter_licenses: BTreeMap::new(),
+        cget_licenses: BTreeMap::new(),
+        allowed_licenses: ["BSD-3-Clause", "MIT", "Zlib"].map(str::to_owned).into(),
         deny_packages: Vec::new(),
         max_versions_per_package: None,
     };
@@ -329,6 +349,10 @@ patches:
         only_packages: Default::default(),
         cache_path: Some(cache_path.clone()),
         authoring_only: false,
+        repology: None,
+        github_license: None,
+        baseline: None,
+        repology_baseline: None,
     };
 
     let stats = run_import(&cfg, &out, &opts).unwrap();
@@ -365,10 +389,53 @@ patches:
     // Idempotent re-run: preserves existing releases byte-for-byte
     let zlib_shard = out.join(dorn_index::package_index_path(&"zlib".parse().unwrap()));
     let zlib_before = fs::read(&zlib_shard).unwrap();
-    let stats2 = run_import(&cfg, &out, &opts).unwrap();
+    let repology_dir = root.path().join("repology");
+    fs::create_dir(&repology_dir).unwrap();
+    fs::write(
+        repology_dir.join("repology-v1.json"),
+        r#"{"requests":[],"versions":{},"names":{"vcpkg":{"zlib":{"checked_at":1,"value":"renamed-zlib"}}}}"#,
+    )
+    .unwrap();
+    let stats2 = run_import(
+        &cfg,
+        &out,
+        &RunOptions {
+            repology: Some(dorn_import::repology::Options {
+                cache_dir: repology_dir,
+                budget: 0,
+                offline: true,
+            }),
+            cache_path: opts.cache_path.clone(),
+            verify_archives: false,
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
     assert_eq!(stats2.preserved_existing_releases, 6);
     let zlib_after = fs::read(&zlib_shard).unwrap();
     assert_eq!(zlib_before, zlib_after);
+    assert!(!out.join("packages/renamed-zlib").exists());
+
+    let mut advanced = cfg.clone();
+    advanced.sources[0].upstream_revision = "new-revision".into();
+    let mut without_override = cfg.clone();
+    without_override.wrapdb_licenses.clear();
+    let incremental = RunOptions {
+        baseline: Some(cfg),
+        ..opts
+    };
+    let stats3 = run_import(&advanced, &out, &incremental).unwrap();
+    assert!(stats3.raw_candidates_by_ecosystem.is_empty());
+    let old_config = RunOptions {
+        baseline: Some(without_override),
+        ..incremental
+    };
+    let stats4 = run_import(&advanced, &out, &old_config).unwrap();
+    assert_eq!(
+        stats4.raw_candidates_by_ecosystem,
+        BTreeMap::from([("wrapdb".into(), 1)])
+    );
+    assert_eq!(stats4.accepted_releases, 1);
 }
 
 #[test]
@@ -417,7 +484,9 @@ fn quarantines_archive_with_no_root_build_files() {
         }],
         canonical_names: BTreeMap::new(),
         wrapdb_licenses: BTreeMap::new(),
-        allow_packages: Vec::new(),
+        hunter_licenses: BTreeMap::new(),
+        cget_licenses: BTreeMap::new(),
+        allowed_licenses: ["MIT".into()].into(),
         deny_packages: Vec::new(),
         max_versions_per_package: None,
     };
@@ -430,9 +499,323 @@ fn quarantines_archive_with_no_root_build_files() {
         only_packages: Default::default(),
         cache_path: Some(cache_path),
         authoring_only: true,
+        repology: None,
+        github_license: None,
+        baseline: None,
+        repology_baseline: None,
     };
     let stats = run_import(&cfg, &out, &opts).unwrap();
     assert_eq!(stats.published_packages, 0);
     let q_text = fs::read_to_string(out.join("import/reports/quarantine.json")).unwrap();
     assert!(q_text.contains("missing_root_build_file"));
+}
+
+#[test]
+fn license_policy_checks_expressions_and_uses_release_specific_cached_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let wraps = root.path().join("subprojects");
+    fs::create_dir(&wraps).unwrap();
+    for (name, license) in [
+        ("choice", "MIT OR GPL-3.0-only"),
+        ("conjunction", "(MIT OR GPL-3.0-only) AND LGPL-2.1-or-later"),
+        ("all-required", "MIT AND GPL-3.0-only"),
+        ("ambiguous", "BSD"),
+        ("cached", ""),
+        ("wrong-ref", ""),
+    ] {
+        let pin = "a".repeat(64);
+        fs::write(
+            wraps.join(format!("{name}.wrap")),
+            format!("[wrap-file]\ndirectory = {name}-1.0.0\nsource_url = https://github.com/test/{name}/archive/refs/tags/v1.0.0.tar.gz\nsource_hash = {pin}\nlicense = {license}\n"),
+        )
+        .unwrap();
+    }
+    let config: ImportConfig = toml::from_str(&format!(
+        "allowed_licenses = ['MIT', 'LGPL-2.1-or-later']\n[[sources]]\necosystem = 'wrapdb'\npath = {:?}\nupstream_url = 'https://github.com/mesonbuild/wrapdb'\nupstream_revision = 'fixture'\n",
+        root.path().to_str().unwrap()
+    ))
+    .unwrap();
+    let license_cache = root.path().join("licenses.json");
+    fs::write(
+        &license_cache,
+        r#"{
+          "https://api.github.com/repos/test/cached/license?ref=refs%2Ftags%2Fv1.0.0": {"checked_at": 18446744073709551615, "license": "MIT"},
+          "https://api.github.com/repos/test/wrong-ref/license?ref=refs%2Ftags%2Fv2.0.0": {"checked_at": 18446744073709551615, "license": "MIT"}
+        }"#,
+    )
+    .unwrap();
+    let out = root.path().join("registry");
+    let stats = run_import(
+        &config,
+        &out,
+        &RunOptions {
+            verify_archives: false,
+            github_license: Some(dorn_import::github_license::Options {
+                cache_path: license_cache.clone(),
+                budget: 0,
+                offline: true,
+            }),
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(stats.github_license_requests, 0);
+    assert_eq!((stats.accepted_packages, stats.accepted_releases), (3, 3));
+    let quarantine: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(out.join("import/reports/quarantine.json")).unwrap())
+            .unwrap();
+    for (name, category) in [
+        ("all-required", "license_not_allowed"),
+        ("ambiguous", "invalid_license"),
+        ("wrong-ref", "missing_license"),
+        ("cached", "archive_verification_failed"),
+    ] {
+        assert!(
+            quarantine
+                .iter()
+                .any(|q| q["upstream_name"] == name && q["category"] == category),
+            "{name} should be in {category}: {quarantine:?}"
+        );
+    }
+    let stats = run_import(
+        &config,
+        &out,
+        &RunOptions {
+            verify_archives: false,
+            only_packages: ["choice".to_owned()].into(),
+            github_license: Some(dorn_import::github_license::Options {
+                cache_path: license_cache,
+                budget: 0,
+                offline: true,
+            }),
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(stats.accepted_releases, 1);
+    let quarantine = fs::read_to_string(out.join("import/reports/quarantine.json")).unwrap();
+    let quarantine: Vec<serde_json::Value> = serde_json::from_str(&quarantine).unwrap();
+    assert!(
+        quarantine
+            .iter()
+            .any(|q| q["upstream_name"] == "cached" && q["category"] == "missing_license")
+    );
+}
+
+#[test]
+fn repology_baseline_keeps_unchanged_candidates_and_filters_ineligible_lookups() {
+    let root = tempfile::tempdir().unwrap();
+    let baseline = root.path().join("baseline");
+    let current = root.path().join("current");
+    let (_, _, valid) = make_tar_gz("valid");
+    let (bad_archive, _, bad) = make_tar_gz_with_file("bad-root", "README.md", b"no CMake");
+    for (name, version, license, pin) in [
+        ("unchanged", "1.0.0", "MIT", &valid),
+        ("updated", "2.0.0", "MIT", &valid),
+        ("rejected-license", "1.0.0", "GPL-3.0-only", &valid),
+        ("bad-root", "1.0.0", "MIT", &bad),
+    ] {
+        for checkout in [&baseline, &current] {
+            let version = if checkout == &baseline && name == "updated" {
+                "1.0.0"
+            } else {
+                version
+            };
+            let port = checkout.join("ports").join(name);
+            fs::create_dir_all(&port).unwrap();
+            fs::write(
+                port.join("vcpkg.json"),
+                format!(r#"{{"name":"{name}","version":"{version}","license":"{license}"}}"#),
+            )
+            .unwrap();
+            fs::write(port.join("portfile.cmake"), format!(
+                "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO test/{name} REF v{version} SHA512 {pin})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\n"
+            )).unwrap();
+        }
+    }
+    let cache_path = root.path().join("archives.json");
+    let mut archives = ArchiveCache::default();
+    archives.insert(
+        "https://github.com/test/bad-root/archive/v1.0.0.tar.gz",
+        None,
+        Some(&bad),
+        verify_archive_bytes(&bad_archive, None, Some(&bad)).unwrap(),
+    );
+    archives.save(&cache_path).unwrap();
+    let config = |path: &std::path::Path, rev| {
+        format!(
+            "allowed_licenses = ['MIT']\n[[sources]]\necosystem = 'vcpkg'\npath = {:?}\nupstream_url = 'https://example.org/feed'\nupstream_revision = '{rev}'\n",
+            path.to_str().unwrap()
+        )
+    };
+    let old = root.path().join("old.toml");
+    let new = root.path().join("new.toml");
+    fs::write(&old, config(&baseline, "old")).unwrap();
+    fs::write(&new, config(&current, "new")).unwrap();
+    let out = root.path().join("out");
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_dorn-import"))
+        .arg("run")
+        .arg("--config")
+        .arg(new)
+        .arg("--baseline-config")
+        .arg(old)
+        .arg("--full-reconciliation")
+        .arg("--repology-cache")
+        .arg(root.path().join("repology"))
+        .arg("--cache")
+        .arg(cache_path)
+        .arg("--output")
+        .arg(out)
+        .arg("--offline")
+        .output()
+        .unwrap();
+    let log = String::from_utf8(result.stderr).unwrap();
+    assert!(result.status.success(), "{log}");
+    assert!(log.contains("Repology: 2 eligible identities"), "{log}");
+    let updated = log
+        .find("vcpkg/updated (changed=true, ecosystems=1)")
+        .unwrap();
+    let unchanged = log
+        .find("vcpkg/unchanged (changed=false, ecosystems=1)")
+        .unwrap();
+    assert!(updated < unchanged, "{log}");
+}
+
+#[test]
+fn incremental_import_corroborates_from_an_unchanged_source() {
+    let root = tempfile::tempdir().unwrap();
+    let port = root.path().join("vcpkg/ports/demo");
+    let apk = root.path().join("alpine/main/demo");
+    fs::create_dir_all(&port).unwrap();
+    fs::create_dir_all(&apk).unwrap();
+    let (_, _, pin) = make_tar_gz("demo");
+    fs::write(
+        port.join("vcpkg.json"),
+        r#"{"name":"demo","version":"1.0.0","license":"MIT"}"#,
+    )
+    .unwrap();
+    fs::write(port.join("portfile.cmake"), format!(
+        "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO example/demo REF v1.0.0 SHA512 {pin})\nvcpkg_cmake_configure(SOURCE_PATH \"${{SOURCE_PATH}}\")\nvcpkg_cmake_install()\n"
+    )).unwrap();
+    fs::write(apk.join("APKBUILD"), format!(
+        "pkgname=demo-dev\npkgver=2.0.0\nlicense=MIT\nsource=https://github.com/example/demo/archive/v2.0.0.tar.gz\nsha512sums=\"{pin} v2.0.0.tar.gz\"\n"
+    )).unwrap();
+    let cfg: ImportConfig = toml::from_str(&format!(
+        "allowed_licenses = ['MIT']\n[[sources]]\necosystem = 'vcpkg'\npath = {:?}\nupstream_url = 'https://example.org/vcpkg'\nupstream_revision = 'same'\n[[sources]]\necosystem = 'alpine'\npath = {:?}\nupstream_url = 'https://example.org/alpine'\nupstream_revision = 'new'\n",
+        root.path().join("vcpkg").to_str().unwrap(), root.path().join("alpine").to_str().unwrap()
+    )).unwrap();
+    let mut baseline = cfg.clone();
+    baseline.sources.pop();
+    let out = root.path().join("output");
+    let cache_path = root.path().join("archives.json");
+    let (archive, _, pin) = make_tar_gz("demo");
+    let mut cache = ArchiveCache::default();
+    cache.insert(
+        "https://github.com/example/demo/archive/v2.0.0.tar.gz",
+        None,
+        Some(&pin),
+        verify_archive_bytes(&archive, None, Some(&pin)).unwrap(),
+    );
+    cache.save(&cache_path).unwrap();
+    let stats = run_import(
+        &cfg,
+        &out,
+        &RunOptions {
+            verify_archives: false,
+            cache_path: Some(cache_path),
+            baseline: Some(baseline),
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        stats.raw_candidates_by_ecosystem,
+        BTreeMap::from([("alpine".to_owned(), 1)])
+    );
+    assert_eq!(stats.accepted_releases, 1);
+    assert!(out.join("packages/demo/index.json").is_file());
+    assert!(!out.join("packages/demo-dev").exists());
+}
+
+#[test]
+fn cppget_original_archive_requires_a_supported_root_backend() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = root.path().join("packages.manifest");
+    let url = "https://example.org/demo-1.0.tar.gz";
+    fs::write(
+        &manifest,
+        format!(": 1\n:\nname: demo\nversion: 1.0\nlanguage: c++\nlicense: MIT\nsrc-url: {url}\n"),
+    )
+    .unwrap();
+    let cfg: ImportConfig = toml::from_str(&format!(
+        "allowed_licenses = ['MIT']\n[[sources]]\necosystem = 'build2'\npath = {:?}\nupstream_url = 'https://pkg.cppget.org/1/stable'\nupstream_revision = 'fixture'\n",
+        manifest.to_str().unwrap()
+    )).unwrap();
+    let cache_path = root.path().join("archive.json");
+    let opts = RunOptions {
+        verify_archives: false,
+        jobs: 1,
+        limit_packages: None,
+        only_packages: Default::default(),
+        cache_path: Some(cache_path.clone()),
+        authoring_only: true,
+        repology: None,
+        github_license: None,
+        baseline: None,
+        repology_baseline: None,
+    };
+    for (file, expected) in [("README.md", 0), ("meson.build", 1)] {
+        let (bytes, hash, _) = make_tar_gz_with_file("demo", file, b"fixture");
+        let mut cache = ArchiveCache::default();
+        cache.entries.insert(
+            format!("{url}|||computed:1.0.0"),
+            verify_archive_bytes(&bytes, Some(&hash), None).unwrap(),
+        );
+        cache.save(&cache_path).unwrap();
+        let out = root.path().join(file);
+        assert_eq!(
+            run_import(&cfg, &out, &opts).unwrap().published_releases,
+            expected
+        );
+        if expected == 1 {
+            let shard = fs::read_to_string(out.join("packages/demo/index.json")).unwrap();
+            assert!(shard.contains("\"backend\":\"meson\""));
+        } else {
+            let report = fs::read_to_string(out.join("import/reports/quarantine.json")).unwrap();
+            assert!(report.contains("missing_root_build_file"));
+        }
+    }
+    let mut contents = fs::read_to_string(&manifest).unwrap();
+    contents.push_str(&format!(
+        ":\nname: demo\nversion: 2.0\nlanguage: c++\nlicense: MIT\nsrc-url: {url}\n"
+    ));
+    fs::write(&manifest, contents).unwrap();
+    let out = root.path().join("meson.build");
+    let stats = run_import(&cfg, &out, &opts).unwrap();
+    assert_eq!((stats.accepted_releases, stats.published_releases), (2, 1));
+    let provenance = out.join("import/provenance/demo.json");
+    let old: serde_json::Value = serde_json::from_slice(&fs::read(&provenance).unwrap()).unwrap();
+    let (bytes, hash, _) = make_tar_gz_with_file("demo", "meson.build", b"second release");
+    let mut cache = ArchiveCache::load(&cache_path).unwrap();
+    cache.entries.insert(
+        format!("{url}|||computed:2.0.0"),
+        verify_archive_bytes(&bytes, Some(&hash), None).unwrap(),
+    );
+    cache.save(&cache_path).unwrap();
+    let index = out.join("packages/demo/index.json");
+    let before = fs::read(&index).unwrap();
+    let valid = fs::read(&provenance).unwrap();
+    fs::write(&provenance, "{").unwrap();
+    assert!(
+        run_import(&cfg, &out, &opts)
+            .unwrap_err()
+            .contains("parse provenance")
+    );
+    assert_eq!(fs::read(&index).unwrap(), before);
+    fs::write(&provenance, valid).unwrap();
+    assert_eq!(run_import(&cfg, &out, &opts).unwrap().published_releases, 2);
+    let new: serde_json::Value = serde_json::from_slice(&fs::read(provenance).unwrap()).unwrap();
+    assert_eq!(old["versions"]["1.0.0"]["hash_origin"], "computed");
+    assert_eq!(new["versions"]["1.0.0"], old["versions"]["1.0.0"]);
+    assert_eq!(new["versions"]["2.0.0"]["hash_origin"], "computed");
 }

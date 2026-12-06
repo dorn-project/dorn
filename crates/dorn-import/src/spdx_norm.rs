@@ -1,5 +1,25 @@
 //! Deterministic SPDX license normalization. Every output is validated with `spdx::Expression::parse`.
 
+use std::collections::BTreeSet;
+
+pub(crate) fn allowed(expression: &spdx::Expression, policy: &BTreeSet<&str>) -> bool {
+    expression.evaluate(|req| match req.license {
+        spdx::LicenseItem::Spdx { id, or_later } if id.is_gnu() => {
+            let name = id
+                .name
+                .trim_end_matches("-only")
+                .trim_end_matches("-or-later");
+            let suffix = if or_later { "-or-later" } else { "-only" };
+            policy.contains(format!("{name}{suffix}").as_str())
+        }
+        spdx::LicenseItem::Spdx {
+            id,
+            or_later: false,
+        } => policy.contains(id.name),
+        _ => false,
+    })
+}
+
 /// Normalize a raw upstream license string (from Conan, vcpkg, Xmake, Spack, WrapDB)
 /// into a validated SPDX expression, or return `None` if unknown/ambiguous.
 pub fn normalize_license(raw: &str) -> Option<String> {
@@ -84,7 +104,7 @@ fn single_alias(raw: &str) -> Option<&'static str> {
         "bsl-1.0" | "boost" | "boost-1.0" | "boost software license 1.0" => Some("BSL-1.0"),
         "isc" => Some("ISC"),
         "unlicense" | "the unlicense" => Some("Unlicense"),
-        "cc0-1.0" | "cc0" | "public domain" => Some("CC0-1.0"),
+        "cc0-1.0" | "cc0" => Some("CC0-1.0"),
         "wtfpl" => Some("WTFPL"),
         "mpl-2.0" | "mpl 2.0" => Some("MPL-2.0"),
         "mpl-1.1" => Some("MPL-1.1"),
@@ -95,9 +115,9 @@ fn single_alias(raw: &str) -> Option<&'static str> {
         "lgpl-3.0" | "lgpl-3.0-only" => Some("LGPL-3.0-only"),
         "lgpl-3.0+" | "lgpl-3.0-or-later" => Some("LGPL-3.0-or-later"),
         "gpl-2.0" | "gpl-2.0-only" => Some("GPL-2.0-only"),
-        "gpl-2.0+" | "gpl-2.0-or-later" => Some("GPL-2.0-or-later"),
+        "gpl-2+" | "gplv2+" | "gpl-2.0+" | "gpl-2.0-or-later" => Some("GPL-2.0-or-later"),
         "gpl-3.0" | "gpl-3.0-only" => Some("GPL-3.0-only"),
-        "gpl-3.0+" | "gpl-3.0-or-later" => Some("GPL-3.0-or-later"),
+        "gpl-3+" | "gplv3+" | "gpl-3.0+" | "gpl-3.0-or-later" => Some("GPL-3.0-or-later"),
         "agpl-3.0" | "agpl-3.0-only" => Some("AGPL-3.0-only"),
         "agpl-3.0+" | "agpl-3.0-or-later" => Some("AGPL-3.0-or-later"),
         "openssl" => Some("OpenSSL"),

@@ -1,7 +1,7 @@
 //! Extracts verified source archives into private staging trees before publication.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
     fs::{self, File},
     io::{self, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -9,9 +9,14 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
+use bzip2::read::MultiBzDecoder;
 use dorn_cas::LocalCas;
-use dorn_core::{Digest, SourceId};
+use dorn_core::{Digest, MAX_EXPANDED_SOURCE_BYTES as MAX_EXPANDED_BYTES, SourceId};
 use flate2::read::MultiGzDecoder;
+use liblzma::{
+    read::XzDecoder,
+    stream::{CONCATENATED, Stream},
+};
 use zip::ZipArchive;
 
 #[derive(Debug, thiserror::Error)]
@@ -22,12 +27,16 @@ pub enum Error {
     Zip(#[from] zip::result::ZipError),
     #[error(transparent)]
     Cas(#[from] dorn_cas::Error),
-    #[error("expected a gzip-compressed tar or ZIP archive")]
+    #[error("expected a gzip, xz, bzip2 or zstd-compressed tar or ZIP archive")]
     UnsupportedArchive,
+    #[error("source archive exceeds the {0}-byte expanded size limit")]
+    ExpandedSize(u64),
     #[error("staging destination already exists: {0:?}")]
     DestinationExists(PathBuf),
     #[error("invalid, duplicate, or unsupported archive entry: {0:?}")]
     Entry(String),
+    #[error("could not create source symlink {0:?}: {1}")]
+    Symlink(String, #[source] io::Error),
     #[error("ZIP central directory contains duplicate entries")]
     DuplicateZipEntry,
     #[error("strip-components = {0} needs a single directory at each stripped level")]
@@ -49,7 +58,7 @@ pub struct SourceSidecars {
     pub patches: Vec<Vec<u8>>,
 }
 
-/// Stage a verified tar.gz or ZIP. Strip a single enclosing directory, if present.
+/// Stage a verified archive. Strip a single enclosing directory, if present.
 /// The destination's parent must exist and the destination must not exist.
 pub fn stage_source(
     cas: &LocalCas,
@@ -85,7 +94,7 @@ pub fn stage_source_with(
         .into());
     }
     source.rewind()?;
-    let mut magic = [0; 4];
+    let mut magic = [0; 6];
     if let Err(error) = source.read_exact(&mut magic) {
         return if error.kind() == io::ErrorKind::UnexpectedEof {
             Err(Error::UnsupportedArchive)
@@ -100,8 +109,19 @@ pub fn stage_source_with(
         links: Vec::new(),
     };
     match &magic {
-        [0x1f, 0x8b, ..] => extraction.tar(source)?,
-        b"PK\x03\x04" | b"PK\x05\x06" => extraction.zip(source)?,
+        [0x1f, 0x8b, ..] => extraction.tar(MultiGzDecoder::new(source))?,
+        b"\xfd7zXZ\x00" => {
+            let stream = Stream::new_stream_decoder(128 * 1024 * 1024, CONCATENATED)
+                .map_err(io::Error::from)?;
+            extraction.tar(XzDecoder::new_stream(source, stream))?;
+        }
+        [b'B', b'Z', b'h', ..] => extraction.tar(MultiBzDecoder::new(source))?,
+        [0x28, 0xb5, 0x2f, 0xfd, ..] | [0x50..=0x5f, 0x2a, 0x4d, 0x18, ..] => {
+            let mut decoder = zstd::stream::read::Decoder::with_buffer(source)?;
+            decoder.window_log_max(27)?;
+            extraction.tar(decoder)?;
+        }
+        [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] => extraction.zip(source)?,
         _ => return Err(Error::UnsupportedArchive),
     }
     let stripped = match sidecars.map(|sidecars| sidecars.strip_components) {
@@ -235,7 +255,12 @@ struct Link {
 
 impl Extraction {
     fn tar(&mut self, source: impl Read) -> Result<(), Error> {
-        let mut archive = tar::Archive::new(MultiGzDecoder::new(source));
+        self.tar_with_limit(source, MAX_EXPANDED_BYTES)
+    }
+
+    fn tar_with_limit(&mut self, source: impl Read, limit: u64) -> Result<(), Error> {
+        let mut archive = tar::Archive::new(source.take(limit + 1));
+        let mut remaining = limit;
         for entry in archive.entries()? {
             let mut entry = entry?;
             let kind = entry.header().entry_type();
@@ -244,39 +269,43 @@ impl Extraction {
             }
             let path = entry_path(&entry.path_bytes(), kind.is_dir())?;
             self.register(&path, kind.is_dir())?;
-            if kind.is_dir() {
-                fs::create_dir_all(self.tree.join(path))?;
-            } else if kind.is_file() {
+            if kind.is_file() {
                 let header = entry.header();
                 let mode = header.mode()?;
                 let modified = UNIX_EPOCH
                     .checked_add(Duration::from_secs(header.mtime()?))
                     .ok_or_else(|| Error::Entry(path.clone()))?;
-                self.file(&path, &mut entry, mode)?.set_modified(modified)?;
+                self.file(&path, &mut entry, mode, &mut remaining, limit)?
+                    .set_modified(modified)?;
             } else if kind.is_symlink() || kind.is_hard_link() {
                 let bytes = entry
                     .link_name_bytes()
                     .ok_or_else(|| Error::Entry(path.clone()))?;
                 self.link(path, &bytes, kind.is_hard_link())?;
-            } else {
+            } else if !kind.is_dir() {
                 return Err(Error::Entry(path));
             }
         }
-        io::copy(&mut archive.into_inner(), &mut io::sink())?;
+        let mut source = archive.into_inner();
+        io::copy(&mut source, &mut io::sink())?;
+        if source.limit() == 0 {
+            return Err(Error::ExpandedSize(limit));
+        }
         Ok(())
     }
 
     fn zip(&mut self, source: impl Read + Seek) -> Result<(), Error> {
         let mut archive = ZipArchive::new(source)?;
+        let mut remaining = MAX_EXPANDED_BYTES;
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index)?;
             let mode = entry.unix_mode().unwrap_or(0);
             let path = entry_path(entry.name_raw(), entry.is_dir())?;
             self.register(&path, entry.is_dir())?;
             match (mode & 0o170000, entry.is_dir()) {
-                (0 | 0o040000, true) => fs::create_dir_all(self.tree.join(path))?,
+                (0 | 0o040000, true) => {}
                 (0 | 0o100000, false) => {
-                    self.file(&path, &mut entry, mode)?;
+                    self.file(&path, &mut entry, mode, &mut remaining, MAX_EXPANDED_BYTES)?;
                 }
                 (0o120000, false) => {
                     let mut target = Vec::new();
@@ -302,10 +331,15 @@ impl Extraction {
         {
             let folded = prefix.to_lowercase();
             let is_dir = is_parent || directory;
-            let existing = self
-                .paths
-                .entry(folded)
-                .or_insert_with(|| (prefix.into(), is_dir, false));
+            let existing = match self.paths.entry(folded) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    if is_dir && !prefix.is_empty() {
+                        fs::create_dir(self.tree.join(prefix))?;
+                    }
+                    entry.insert((prefix.into(), is_dir, false))
+                }
+            };
             if existing.0 != prefix || existing.1 != is_dir || (!is_parent && existing.2) {
                 return Err(Error::Entry(path.into()));
             }
@@ -314,13 +348,20 @@ impl Extraction {
         Ok(())
     }
 
-    fn file<R: Read>(&self, path: &str, entry: &mut R, mode: u32) -> Result<File, Error> {
+    fn file(
+        &self,
+        path: &str,
+        entry: &mut impl Read,
+        mode: u32,
+        remaining: &mut u64,
+        limit: u64,
+    ) -> Result<File, Error> {
         let destination = self.tree.join(path);
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let mut file = File::create_new(&destination)?;
-        io::copy(entry, &mut file)?;
+        let written = io::copy(&mut entry.take(*remaining + 1), &mut file)?;
+        *remaining = remaining
+            .checked_sub(written)
+            .ok_or(Error::ExpandedSize(limit))?;
         set_executable(&file, mode)?;
         Ok(file)
     }
@@ -357,8 +398,6 @@ impl Extraction {
                     return Err(Error::Entry(link.path.clone()));
                 }
             }
-            let parent = link.path.rsplit_once('/').map_or("", |(parent, _)| parent);
-            fs::create_dir_all(self.tree.join(parent))?;
         }
         for link in self.links.iter().filter(|link| link.hard) {
             let target = self.tree.join(&link.target);
@@ -392,7 +431,8 @@ impl Extraction {
                 relative,
                 &self.tree.join(&link.path),
                 self.tree.join(&link.target).is_dir(),
-            )?;
+            )
+            .map_err(|error| Error::Symlink(link.path.clone(), error))?;
         }
         Ok(())
     }

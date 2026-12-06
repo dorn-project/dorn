@@ -3,14 +3,20 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{Cursor, Read},
+    io::{self, Cursor, Read},
     path::Path,
     time::Duration,
 };
 
+use bzip2::read::MultiBzDecoder;
 use dorn_core::Digest;
 use flate2::read::MultiGzDecoder;
+use liblzma::{
+    read::XzDecoder,
+    stream::{CONCATENATED, Stream},
+};
 use serde::{Deserialize, Serialize};
+use sha1::Sha1;
 use sha2::{Digest as _, Sha256, Sha512};
 use tar::Archive;
 use zip::ZipArchive;
@@ -18,6 +24,9 @@ use zip::ZipArchive;
 /// Verified properties of a remote source archive.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct VerifiedArchive {
+    /// HTTPS location used to verify a source whose metadata listed HTTP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
     pub blake3: Digest,
     pub sha256: Option<String>,
     pub sha512: Option<String>,
@@ -36,6 +45,48 @@ pub struct VerifiedArchive {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ArchiveCache {
     pub entries: BTreeMap<String, VerifiedArchive>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ExpectedHashes<'a> {
+    pub sha1: Option<&'a str>,
+    pub sha256: Option<&'a str>,
+    pub sha512: Option<&'a str>,
+    pub allow_unpinned: bool,
+}
+
+impl ExpectedHashes<'_> {
+    fn is_pinned(self) -> bool {
+        self.sha1.is_some() || self.sha256.is_some() || self.sha512.is_some()
+    }
+    pub fn key(self, url: &str, version: &dorn_core::Version) -> String {
+        let key = ArchiveCache::key(url, self.sha256, self.sha512);
+        if let Some(sha1) = self.sha1 {
+            format!("{key}|sha1:{sha1}")
+        } else if self.allow_unpinned && self.sha256.is_none() && self.sha512.is_none() {
+            format!("{key}|computed:{version}")
+        } else {
+            key
+        }
+    }
+
+    fn check_required(self) -> Result<(), String> {
+        if self.allow_unpinned || self.is_pinned() {
+            Ok(())
+        } else {
+            Err("missing upstream archive hash".into())
+        }
+    }
+}
+
+pub(crate) fn source_metadata(url: &str, expected: ExpectedHashes<'_>) -> Result<String, String> {
+    expected.check_required()?;
+    let original = crate::model::validate_source_url(url)
+        .ok_or_else(|| format!("invalid source URL: {url}"))?;
+    if original.starts_with("http://") && !expected.is_pinned() {
+        return Err("HTTP source metadata requires an upstream hash".into());
+    }
+    Ok(original)
 }
 
 impl ArchiveCache {
@@ -82,21 +133,12 @@ impl ArchiveCache {
     }
 }
 
-/// Download an archive over HTTPS, verify expected SHA-256 and/or SHA-512,
-/// compute BLAKE3 and both SHA digests, validate archive format (gzip tar or ZIP),
-/// and determine `strip_components`.
+/// Download an archive over HTTPS, verify expected hashes, and inspect its layout.
 pub fn fetch_and_verify(
     url: &str,
-    expected_sha256: Option<&str>,
-    expected_sha512: Option<&str>,
+    fallback: Option<&str>,
+    expected: ExpectedHashes<'_>,
 ) -> Result<VerifiedArchive, String> {
-    if expected_sha256.is_none() && expected_sha512.is_none() {
-        return Err("missing upstream SHA-256 or SHA-512 pin".into());
-    }
-    if !url.starts_with("https://") {
-        return Err(format!("non-HTTPS source URL: {url}"));
-    }
-
     let agent = ureq::Agent::config_builder()
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(10)))
@@ -104,9 +146,58 @@ pub fn fetch_and_verify(
         .timeout_global(Some(Duration::from_secs(45)))
         .build()
         .new_agent();
+    verify_with_fallback(url, fallback, expected, |url| download(&agent, url))
+}
 
+fn verify_with_fallback(
+    url: &str,
+    fallback: Option<&str>,
+    expected: ExpectedHashes<'_>,
+    mut download: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<VerifiedArchive, String> {
+    verify_download(url, expected, &mut download).or_else(|primary| {
+        let Some(fallback) = fallback.filter(|_| expected.is_pinned()) else {
+            return Err(primary);
+        };
+        let mut verified = verify_download(fallback, expected, download)
+            .map_err(|secondary| format!("{url}: {primary}; {fallback}: {secondary}"))?;
+        if verified.download_url.is_none() {
+            verified.download_url = Some(fallback.to_owned());
+        }
+        Ok(verified)
+    })
+}
+
+fn verify_download(
+    url: &str,
+    expected: ExpectedHashes<'_>,
+    mut download: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<VerifiedArchive, String> {
+    let original = source_metadata(url, expected)?;
+    if let Some(rest) = original.strip_prefix("http://") {
+        let upgraded = format!("https://{rest}");
+        let mirror = rest
+            .strip_prefix("ftp.gnu.org/gnu/")
+            .map(|path| format!("https://ftpmirror.gnu.org/{path}"));
+        let mut errors = Vec::new();
+        for location in std::iter::once(upgraded).chain(mirror) {
+            match download(&location).and_then(|bytes| verify_hashes(&bytes, expected)) {
+                Ok(mut verified) => {
+                    verified.download_url = Some(location);
+                    return Ok(verified);
+                }
+                Err(error) => errors.push(format!("{location}: {error}")),
+            }
+        }
+        return Err(errors.join("; "));
+    }
+    verify_hashes(&download(&original)?, expected)
+}
+
+fn download(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
     let mut last_err = String::new();
     let mut raw_bytes = None;
+    const MAX_BYTES: u64 = 256 * 1024 * 1024;
     for attempt in 0..2 {
         match agent.get(url).call() {
             Ok(resp) => {
@@ -115,10 +206,15 @@ pub fn fetch_and_verify(
                 match resp
                     .into_body()
                     .into_reader()
-                    .take(256 * 1024 * 1024)
+                    .take(MAX_BYTES + 1)
                     .read_to_end(&mut buf)
                 {
                     Ok(_) => {
+                        if buf.len() as u64 > MAX_BYTES {
+                            return Err(
+                                "source archive exceeds the 256 MiB verification limit".into()
+                            );
+                        }
                         raw_bytes = Some(buf);
                         break;
                     }
@@ -132,8 +228,7 @@ pub fn fetch_and_verify(
         }
     }
 
-    let bytes = raw_bytes.ok_or_else(|| format!("{url}: {last_err}"))?;
-    verify_archive_bytes(&bytes, expected_sha256, expected_sha512)
+    raw_bytes.ok_or(last_err)
 }
 
 /// Verify raw archive bytes in memory (used by both live fetches and offline tests).
@@ -142,21 +237,36 @@ pub fn verify_archive_bytes(
     expected_sha256: Option<&str>,
     expected_sha512: Option<&str>,
 ) -> Result<VerifiedArchive, String> {
-    if expected_sha256.is_none() && expected_sha512.is_none() {
-        return Err("missing upstream SHA-256 or SHA-512 pin".into());
-    }
+    verify_hashes(
+        bytes,
+        ExpectedHashes {
+            sha1: None,
+            sha256: expected_sha256,
+            sha512: expected_sha512,
+            allow_unpinned: false,
+        },
+    )
+}
 
+fn verify_hashes(bytes: &[u8], expected: ExpectedHashes<'_>) -> Result<VerifiedArchive, String> {
+    expected.check_required()?;
+    if let Some(exp) = expected.sha1 {
+        let actual = hex_lower(&Sha1::digest(bytes));
+        if !actual.eq_ignore_ascii_case(exp) {
+            return Err(format!("SHA-1 mismatch: expected {exp}, got {actual}"));
+        }
+    }
     let actual_sha256 = hex_lower(&Sha256::digest(bytes));
     let actual_sha512 = hex_lower(&Sha512::digest(bytes));
 
-    if let Some(exp) = expected_sha256 {
+    if let Some(exp) = expected.sha256 {
         if !actual_sha256.eq_ignore_ascii_case(exp) {
             return Err(format!(
                 "SHA-256 mismatch: expected {exp}, got {actual_sha256}"
             ));
         }
     }
-    if let Some(exp) = expected_sha512 {
+    if let Some(exp) = expected.sha512 {
         if !actual_sha512.eq_ignore_ascii_case(exp) {
             return Err(format!(
                 "SHA-512 mismatch: expected {exp}, got {actual_sha512}"
@@ -168,9 +278,10 @@ pub fn verify_archive_bytes(
     let blake3 = Digest::of(bytes);
 
     Ok(VerifiedArchive {
+        download_url: None,
         blake3,
         sha256: Some(actual_sha256),
-        sha512: expected_sha512.map(|_| actual_sha512),
+        sha512: expected.sha512.map(|_| actual_sha512),
         strip_components,
         size_bytes: bytes.len() as u64,
         root_files,
@@ -178,23 +289,37 @@ pub fn verify_archive_bytes(
     })
 }
 
-/// Inspect gzip tar or ZIP archive magic and entries to verify format and compute `strip_components`.
+/// Inspect archive magic and entries to verify format and compute `strip_components`.
 pub fn detect_strip_components(bytes: &[u8]) -> Result<u32, String> {
     inspect_archive_layout(bytes).map(|(strip, _)| strip)
 }
 
-/// Inspect gzip tar or ZIP archive magic and entries to compute `strip_components`
+/// Inspect archive magic and entries to compute `strip_components`
 /// and collect build-system marker files at the stripped root.
 pub fn inspect_archive_layout(bytes: &[u8]) -> Result<(u32, BTreeSet<String>), String> {
     if bytes.len() < 4 {
         return Err("archive too small".into());
     }
-    let (top_entries, depth1_files) = match &bytes[..4] {
-        [0x1f, 0x8b, ..] => inspect_tar_gz(bytes)?,
-        b"PK\x03\x04" | b"PK\x05\x06" => inspect_zip(bytes)?,
+    let (top_entries, depth1_files) = match bytes {
+        [0x1f, 0x8b, ..] => inspect_tar(MultiGzDecoder::new(bytes))?,
+        [0xfd, b'7', b'z', b'X', b'Z', 0, ..] => {
+            let stream = Stream::new_stream_decoder(128 * 1024 * 1024, CONCATENATED)
+                .map_err(|e| format!("open xz archive: {e}"))?;
+            inspect_tar(XzDecoder::new_stream(bytes, stream))?
+        }
+        [b'B', b'Z', b'h', ..] => inspect_tar(MultiBzDecoder::new(bytes))?,
+        [0x28, 0xb5, 0x2f, 0xfd, ..] | [0x50..=0x5f, 0x2a, 0x4d, 0x18, ..] => {
+            let mut decoder = zstd::stream::read::Decoder::with_buffer(bytes)
+                .map_err(|e| format!("open zstd archive: {e}"))?;
+            decoder
+                .window_log_max(27)
+                .map_err(|e| format!("limit zstd archive: {e}"))?;
+            inspect_tar(decoder)?
+        }
+        [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] => inspect_zip(bytes)?,
         _ => {
             return Err(
-                "unsupported archive format (Dorn stages .tar.gz/.tgz and .zip only)".into(),
+                "unsupported archive format (expected .tar.gz/.tgz, .tar.xz, .tar.bz2, .tar.zst or .zip)".into(),
             );
         }
     };
@@ -223,14 +348,17 @@ fn is_build_marker(name: &str) -> bool {
 
 type ArchiveLayout = (BTreeSet<(String, bool)>, BTreeSet<String>);
 
-fn inspect_tar_gz(bytes: &[u8]) -> Result<ArchiveLayout, String> {
-    let decoder = MultiGzDecoder::new(Cursor::new(bytes));
-    let mut archive = Archive::new(decoder);
+fn inspect_tar(source: impl Read) -> Result<ArchiveLayout, String> {
+    inspect_tar_with_limit(source, dorn_core::MAX_EXPANDED_SOURCE_BYTES)
+}
+
+fn inspect_tar_with_limit(source: impl Read, limit: u64) -> Result<ArchiveLayout, String> {
+    let mut archive = Archive::new(source.take(limit + 1));
     let mut tops = BTreeSet::new();
     let mut depth1 = BTreeSet::new();
     let entries = archive
         .entries()
-        .map_err(|e| format!("invalid tar.gz archive: {e}"))?;
+        .map_err(|e| format!("invalid tar archive: {e}"))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("corrupt tar entry: {e}"))?;
         let path = entry.path().map_err(|e| format!("invalid tar path: {e}"))?;
@@ -254,6 +382,14 @@ fn inspect_tar_gz(bytes: &[u8]) -> Result<ArchiveLayout, String> {
                 depth1.insert(f.to_owned());
             }
         }
+    }
+    let mut source = archive.into_inner();
+    io::copy(&mut source, &mut io::sink())
+        .map_err(|e| format!("invalid compressed tar archive: {e}"))?;
+    if source.limit() == 0 {
+        return Err(format!(
+            "source archive exceeds the {limit}-byte expanded size limit"
+        ));
     }
     Ok((tops, depth1))
 }
@@ -298,14 +434,17 @@ fn hex_lower(bytes: &[u8]) -> String {
 pub fn has_supported_archive_ext(url: &str) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let lower = path.to_ascii_lowercase();
-    lower.ends_with(".tar.gz")
-        || lower.ends_with(".tgz")
-        || lower.ends_with(".zip")
-        // GitHub archive URLs like /archive/refs/tags/v1.0.tar.gz already end in .tar.gz;
-        // SourceForge download URLs end with /download after .tar.gz.
-        || lower.ends_with(".tar.gz/download")
-        || lower.ends_with(".tgz/download")
-        || lower.ends_with(".zip/download")
+    archive_stem(lower.strip_suffix("/download").unwrap_or(&lower)).is_some()
+}
+
+pub(crate) fn archive_stem(filename: &str) -> Option<&str> {
+    [".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar.zst", ".zip"]
+        .into_iter()
+        .find_map(|suffix| {
+            let (stem, ext) =
+                filename.split_at_checked(filename.len().checked_sub(suffix.len())?)?;
+            ext.eq_ignore_ascii_case(suffix).then_some(stem)
+        })
 }
 
 #[cfg(test)]
@@ -346,9 +485,166 @@ mod tests {
         let err = verify_archive_bytes(&nested, Some(&"0".repeat(64)), None).unwrap_err();
         assert!(err.contains("SHA-256 mismatch"));
 
-        let xz_fake = b"\xfd7zXZ\x00dummy";
-        let sha = hex_lower(&Sha256::digest(xz_fake));
-        let err = verify_archive_bytes(xz_fake, Some(&sha), None).unwrap_err();
+        let unsupported = b"archive";
+        let sha = hex_lower(&Sha256::digest(unsupported));
+        let err = verify_archive_bytes(unsupported, Some(&sha), None).unwrap_err();
         assert!(err.contains("unsupported archive format"));
+    }
+
+    #[test]
+    fn verifies_tar_xz_against_the_upstream_archive_hash() {
+        let gzip = make_tar_gz(&[("pkg-1.0/CMakeLists.txt", b"project(pkg)\n")]);
+        let mut xz = liblzma::write::XzEncoder::new(Vec::new(), 1);
+        io::copy(&mut MultiGzDecoder::new(gzip.as_slice()), &mut xz).unwrap();
+        let bytes = xz.finish().unwrap();
+        let sha = hex_lower(&Sha256::digest(&bytes));
+        let verified = verify_archive_bytes(&bytes, Some(&sha), None).unwrap();
+        assert_eq!(verified.strip_components, 1);
+        assert!(verified.root_files.contains("CMakeLists.txt"));
+        assert!(has_supported_archive_ext(
+            "https://example.org/pkg.orig.tar.xz"
+        ));
+        let other_sha = hex_lower(&Sha256::digest(&gzip));
+        let err = verify_archive_bytes(&bytes, Some(&other_sha), None).unwrap_err();
+        assert!(err.contains("SHA-256 mismatch"));
+    }
+
+    #[test]
+    fn checks_legacy_sha1_and_computes_strong_pins() {
+        let bytes = make_tar_gz(&[("pkg/CMakeLists.txt", b"project(pkg)\n")]);
+        let sha1 = hex_lower(&Sha1::digest(&bytes));
+        let expected = ExpectedHashes {
+            sha1: Some(&sha1),
+            sha256: None,
+            sha512: None,
+            allow_unpinned: false,
+        };
+        let pinned = verify_hashes(&bytes, expected).unwrap();
+        assert_eq!(pinned.blake3, Digest::of(&bytes));
+        assert_eq!(pinned.sha256, Some(hex_lower(&Sha256::digest(&bytes))));
+        let mismatch = ExpectedHashes {
+            sha1: Some("wrong"),
+            ..expected
+        };
+        assert!(
+            verify_hashes(&bytes, mismatch)
+                .unwrap_err()
+                .contains("SHA-1 mismatch")
+        );
+        let unpinned = ExpectedHashes {
+            sha1: None,
+            ..expected
+        };
+        assert!(verify_hashes(&bytes, unpinned).is_err());
+        assert_eq!(
+            verify_hashes(
+                &bytes,
+                ExpectedHashes {
+                    allow_unpinned: true,
+                    ..unpinned
+                }
+            )
+            .unwrap(),
+            pinned
+        );
+    }
+
+    #[test]
+    fn bounds_expanded_tar_inspection() {
+        let bytes = make_tar_gz(&[("pkg/CMakeLists.txt", b"project(pkg)\n")]);
+        let reader = || MultiGzDecoder::new(bytes.as_slice());
+        let len = io::copy(&mut reader(), &mut io::sink()).unwrap();
+        assert!(inspect_tar_with_limit(reader(), len).is_ok());
+        assert!(
+            inspect_tar_with_limit(reader(), len - 1)
+                .unwrap_err()
+                .contains("expanded size limit")
+        );
+    }
+
+    #[test]
+    fn verifies_fallback_archive_against_the_same_pin() {
+        let bytes = make_tar_gz(&[("pkg/CMakeLists.txt", b"project(pkg)\n")]);
+        let sha256 = hex_lower(&Sha256::digest(&bytes));
+        let expected = ExpectedHashes {
+            sha1: None,
+            sha256: Some(&sha256),
+            sha512: None,
+            allow_unpinned: false,
+        };
+        let primary = "https://example.org/v1.2.3.tar.gz";
+        let fallback = "https://example.org/1.2.3.tar.gz";
+        let verified = verify_with_fallback(primary, Some(fallback), expected, |url| {
+            Ok(if url == fallback {
+                bytes.clone()
+            } else {
+                Vec::new()
+            })
+        })
+        .unwrap();
+        assert_eq!(verified.download_url.as_deref(), Some(fallback));
+        assert!(
+            verify_with_fallback(primary, Some(fallback), expected, |_| Ok(Vec::new())).is_err()
+        );
+    }
+
+    #[test]
+    fn upgrades_http_only_when_the_original_pin_matches() {
+        let bytes = make_tar_gz(&[("pkg/CMakeLists.txt", b"project(pkg)\n")]);
+        let sha256 = hex_lower(&Sha256::digest(&bytes));
+        let expected = ExpectedHashes {
+            sha1: None,
+            sha256: Some(&sha256),
+            sha512: None,
+            allow_unpinned: false,
+        };
+        let url = "http://ftp.gnu.org/gnu/pkg/pkg.tar.gz";
+        let mut attempts = Vec::new();
+        let archive = verify_download(url, expected, |location| {
+            attempts.push(location.to_owned());
+            Ok(if attempts.len() == 1 {
+                b"not the archive".to_vec()
+            } else {
+                bytes.clone()
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            attempts,
+            [
+                "https://ftp.gnu.org/gnu/pkg/pkg.tar.gz",
+                "https://ftpmirror.gnu.org/pkg/pkg.tar.gz"
+            ]
+        );
+        assert_eq!(archive.download_url.as_deref(), Some(attempts[1].as_str()));
+        assert!(
+            verify_download(
+                url,
+                ExpectedHashes {
+                    sha256: None,
+                    allow_unpinned: true,
+                    ..expected
+                },
+                |_| panic!("unpinned HTTP must not be fetched")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn inspects_bzip2_and_zstd_tar_archives() {
+        let gzip = make_tar_gz(&[("pkg/CMakeLists.txt", b"project(pkg)\n")]);
+        let mut bzip = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+        io::copy(&mut MultiGzDecoder::new(gzip.as_slice()), &mut bzip).unwrap();
+        let zstd = zstd::stream::encode_all(MultiGzDecoder::new(gzip.as_slice()), 1).unwrap();
+        let mut pzstd = vec![0x50, 0x2a, 0x4d, 0x18, 4, 0, 0, 0];
+        pzstd.extend_from_slice(&(zstd.len() as u32).to_le_bytes());
+        pzstd.extend_from_slice(&zstd);
+        for archive in [bzip.finish().unwrap(), zstd, pzstd] {
+            assert_eq!(
+                inspect_archive_layout(&archive).unwrap(),
+                (1, BTreeSet::from(["CMakeLists.txt".to_owned()]))
+            );
+        }
     }
 }

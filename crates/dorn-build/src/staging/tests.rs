@@ -38,6 +38,59 @@ fn zip(paths: &[&str]) -> Vec<u8> {
 }
 
 #[test]
+fn bounds_expanded_tar_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = tar(&[("main.c", EntryType::Regular, b"source")]);
+    let mut extraction = Extraction {
+        tree: dir.path().into(),
+        paths: BTreeMap::new(),
+        links: Vec::new(),
+    };
+    assert!(matches!(
+        extraction.tar_with_limit(MultiGzDecoder::new(bytes.as_slice()), 1536),
+        Err(Error::ExpandedSize(1536))
+    ));
+}
+
+#[test]
+fn stages_xz_with_the_same_tar_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+    let bytes = tar(&[("wrapper/main.c", EntryType::Regular, b"source")]);
+    let mut encoder = liblzma::write::XzEncoder::new(Vec::new(), 1);
+    io::copy(&mut MultiGzDecoder::new(bytes.as_slice()), &mut encoder).unwrap();
+    let bytes = encoder.finish().unwrap();
+    let digest = cas.put_bytes(&bytes).unwrap();
+    let dest = dir.path().join("dest");
+    stage_source(&cas, &digest, &dest).unwrap();
+    assert_eq!(fs::read(dest.join("main.c")).unwrap(), b"source");
+    let truncated = cas.put_bytes(&bytes[..bytes.len() - 2]).unwrap();
+    assert!(stage_source(&cas, &truncated, &dir.path().join("truncated")).is_err());
+}
+
+#[test]
+fn stages_bzip2_and_zstd_tar_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+    let bytes = tar(&[("wrapper/main.c", EntryType::Regular, b"source")]);
+    let mut bzip = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+    io::copy(&mut MultiGzDecoder::new(bytes.as_slice()), &mut bzip).unwrap();
+    let zstd = zstd::stream::encode_all(MultiGzDecoder::new(bytes.as_slice()), 1).unwrap();
+    let mut pzstd = vec![0x50, 0x2a, 0x4d, 0x18, 4, 0, 0, 0];
+    pzstd.extend_from_slice(&(zstd.len() as u32).to_le_bytes());
+    pzstd.extend_from_slice(&zstd);
+    for (name, archive) in [
+        ("bz2", bzip.finish().unwrap()),
+        ("zst", zstd),
+        ("pzstd", pzstd),
+    ] {
+        let dest = dir.path().join(name);
+        stage_source(&cas, &cas.put_bytes(&archive).unwrap(), &dest).unwrap();
+        assert_eq!(fs::read(dest.join("main.c")).unwrap(), b"source");
+    }
+}
+
+#[test]
 fn stages_both_formats_and_strips_only_the_enclosing_directory() {
     let dir = tempfile::tempdir().unwrap();
     let cas = LocalCas::open(dir.path().join("cas")).unwrap();
@@ -127,6 +180,42 @@ fn rejects_unsafe_entries_without_publishing() {
 }
 
 #[test]
+fn rejects_filesystem_aliased_directories_without_publishing() {
+    let dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+    let nfc = "caf\u{e9}";
+    let nfd = "cafe\u{301}";
+    let probe = dir.path().join("probe");
+    fs::create_dir(&probe).unwrap();
+    fs::create_dir(probe.join(nfc)).unwrap();
+    let aliases = match fs::create_dir(probe.join(nfd)) {
+        Ok(()) => false,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => true,
+        Err(error) => panic!("could not test directory normalization: {error}"),
+    };
+    let digest = cas
+        .put_bytes(&tar(&[
+            ("wrapper/caf\u{e9}", EntryType::Directory, b""),
+            ("wrapper/caf\u{e9}/first", EntryType::Regular, b"first"),
+            ("wrapper/cafe\u{301}/second", EntryType::Regular, b"second"),
+            ("wrapper/cafe\u{301}", EntryType::Directory, b""),
+        ]))
+        .unwrap();
+    let dest = dir.path().join("dest");
+    let result = stage_source(&cas, &digest, &dest);
+    if aliases {
+        assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists));
+        assert!(!dest.exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    } else {
+        assert_eq!(result.unwrap(), dest);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 2);
+        assert_eq!(fs::read(dest.join(nfc).join("first")).unwrap(), b"first");
+        assert_eq!(fs::read(dest.join(nfd).join("second")).unwrap(), b"second");
+    }
+}
+
+#[test]
 fn publishing_does_not_replace_an_existing_empty_destination() {
     let dir = tempfile::tempdir().unwrap();
     let staged = dir.path().join("staged");
@@ -141,7 +230,7 @@ fn publishing_does_not_replace_an_existing_empty_destination() {
     assert!(dest.is_dir());
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn keeps_internal_symlinks_after_stripping() {
     let dir = tempfile::tempdir().unwrap();
@@ -152,7 +241,20 @@ fn keeps_internal_symlinks_after_stripping() {
             ("wrapper/bin/link", EntryType::Symlink, b"../lib/source"),
         ]))
         .unwrap();
-    let dest = stage_source(&cas, &digest, &dir.path().join("dest")).unwrap();
+    let dest = dir.path().join("dest");
+    let result = stage_source(&cas, &digest, &dest);
+    #[cfg(windows)]
+    if let Err(Error::Symlink(path, error)) = &result {
+        assert_eq!(path, "wrapper/bin/link");
+        assert!(
+            error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(1314),
+            "{error}"
+        );
+        assert!(!dest.exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        return;
+    }
+    assert_eq!(result.unwrap(), dest);
     assert_eq!(
         fs::read_link(dest.join("bin/link")).unwrap(),
         Path::new("../lib/source")

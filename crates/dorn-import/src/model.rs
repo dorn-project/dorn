@@ -15,6 +15,27 @@ pub enum Ecosystem {
     Wrapdb,
     Xmake,
     Spack,
+    Hunter,
+    Build2,
+    Clib,
+    Buckaroo,
+    Cget,
+    Nixpkgs,
+    Debian,
+    Freebsd,
+    Guix,
+    Gentoo,
+    #[serde(rename = "conda-forge")]
+    CondaForge,
+    Macports,
+    Homebrew,
+    Msys2,
+    Buildroot,
+    Yocto,
+    Pkgsrc,
+    Openwrt,
+    Alpine,
+    Arch,
 }
 
 impl Ecosystem {
@@ -25,27 +46,60 @@ impl Ecosystem {
             Self::Wrapdb => "wrapdb",
             Self::Xmake => "xmake",
             Self::Spack => "spack",
+            Self::Hunter => "hunter",
+            Self::Build2 => "build2",
+            Self::Clib => "clib",
+            Self::Buckaroo => "buckaroo",
+            Self::Cget => "cget",
+            Self::Nixpkgs => "nixpkgs",
+            Self::Debian => "debian",
+            Self::Freebsd => "freebsd",
+            Self::Guix => "guix",
+            Self::Gentoo => "gentoo",
+            Self::CondaForge => "conda-forge",
+            Self::Macports => "macports",
+            Self::Homebrew => "homebrew",
+            Self::Msys2 => "msys2",
+            Self::Buildroot => "buildroot",
+            Self::Yocto => "yocto",
+            Self::Pkgsrc => "pkgsrc",
+            Self::Openwrt => "openwrt",
+            Self::Alpine => "alpine",
+            Self::Arch => "arch",
         }
     }
 }
 
 /// A parsed, completeness-checked candidate release from one upstream ecosystem,
 /// prior to cross-ecosystem deduplication and archive BLAKE3 verification.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RawCandidate {
     pub ecosystem: Ecosystem,
     pub upstream_name: String,
+    /// URL of the ecosystem feed, not the software project's repository.
     pub upstream_url: String,
+    /// Entry path relative to the feed root, or a stable record identifier.
     pub upstream_ref: String,
     pub upstream_revision: String,
     pub version: Version,
     pub license: String,
     pub homepage: Option<String>,
+    /// Source-code repository of the software project, when known from metadata.
+    pub repo_url: Option<String>,
+    /// Exact, verified Repology project name, if known; never guess from a package name.
+    pub repology_project: Option<String>,
     pub language: Option<String>,
     pub source_url: String,
+    pub source_fallback: Option<String>,
     pub sha256: Option<String>,
     pub sha512: Option<String>,
+    /// Legacy upstream download check only; never a published registry pin.
+    pub sha1: Option<String>,
+    /// Opt in only for a version-specific upstream source with no available upstream pin.
+    pub allow_unpinned: bool,
     pub backend: Backend,
+    /// Infer the backend from verified archive root markers; if language is absent, require C/C++ corroboration.
+    pub detect_backend: bool,
     pub options: BTreeMap<String, String>,
     pub patches: Vec<RawPatch>,
     pub dependencies: Vec<RawDependency>,
@@ -54,13 +108,13 @@ pub struct RawCandidate {
     pub faithfulness: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RawPatch {
     pub name: String,
     pub bytes: Vec<u8>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RawDependency {
     pub upstream_name: String,
     pub req: VersionReq,
@@ -129,8 +183,13 @@ pub fn normalize_homepage(raw: &str) -> Option<String> {
 
 /// Validate a strict HTTPS source archive URL (no userinfo, no fragment, no whitespace).
 pub fn validate_https_url(raw: &str) -> Option<String> {
+    validate_source_url(raw).filter(|url| url.starts_with("https://"))
+}
+
+/// Validate source metadata. HTTP URLs may only be used after a pinned HTTPS download.
+pub fn validate_source_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if !trimmed.starts_with("https://")
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://"))
         || trimmed
             .chars()
             .any(|c| c == '\\' || c.is_control() || c.is_whitespace())
@@ -138,7 +197,7 @@ pub fn validate_https_url(raw: &str) -> Option<String> {
         return None;
     }
     let url = Url::parse(trimmed).ok()?;
-    if url.scheme() != "https"
+    if !matches!(url.scheme(), "http" | "https")
         || url.host().is_none()
         || !url.username().is_empty()
         || url.password().is_some()

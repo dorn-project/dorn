@@ -1,16 +1,76 @@
 //! Automated multi-ecosystem importer, validator, deduplicator, and registry publisher
 //! for Dorn Git registry format v1.
+//!
+//! # Source adapters
+//!
+//! In `src/<source>.rs`, expose a `pub fn scan_<source>(root: &Path,
+//! upstream_url: &str, upstream_revision: &str, candidates: &mut Vec<RawCandidate>,
+//! quarantine: &mut Vec<QuarantineEntry>) -> Result<(), String>`.
+//! A `[[sources]]` entry supplies the ecosystem, the local checkout or materialized
+//! snapshot path, the feed URL and an immutable revision. The caller prepares the
+//! pinned input; scanners read it statically without executing upstream recipes.
+//!
+//! Append one candidate per supported C/C++ release, with the original ecosystem
+//! name, normalized version and license, feed provenance, supported build backend
+//! and dependencies using their ecosystem names. Supply the original archive URL
+//! and hex SHA-256/SHA-512 for those exact bytes (including repacked archives),
+//! or a legacy hex SHA-1 (download check only). Scanners need not download it.
+//! The importer verifies the expected hash before emitting SHA-256 and BLAKE3.
+//! If no upstream hash exists, set `allow_unpinned` only for a version-specific
+//! HTTPS upstream archive. Its computed pin is recorded and ranks below an
+//! upstream pin. Once published, the pin is immutable.
+//! If upstream does not specify a license, leave it empty. The pipeline can look
+//! it up at the GitHub archive ref, and checks SPDX expressions against the
+//! configured `allowed_licenses` before selecting releases.
+//!
+//! Staging supports .tar.gz/.tgz, .tar.xz, .tar.bz2, .tar.zst and ZIP. Skip .tar.lz.
+//! For a pinned source listed as HTTP, adapters may retain the original URL. The
+//! pipeline tries the HTTPS form or a known HTTPS mirror and verifies the original
+//! pin; it never fetches or publishes HTTP.
+//!
+//! For cppget only consider original upstream sources with a supported backend,
+//! never build2 repacks. Include the homepage and project repository when known.
+//! Leave the Repology identity unset if unknown; Repology supplies identity and
+//! version signals, not recipes or hashes.
+//! Set `detect_backend` with `Backend::Recipe` as a placeholder when the backend
+//! must be inferred from the verified archive. When language is also unknown,
+//! the importer requires independent C/C++ identity corroboration.
+//!
+//! Append a quarantine entry for each unsupported or invalid C/C++ recipe or
+//! release, then continue. Skip unrelated packages; return `Err` for source-wide
+//! failures (e.g. a missing input root). New adapters import metadata only, not
+//! patches or build scripts.
 
+pub mod alpine;
+pub mod arch;
 pub mod archive;
+pub mod buildroot;
+pub mod cget;
 pub mod conan;
+pub mod conda_forge;
+pub mod cppget;
+pub mod debian;
 pub mod dedup;
+pub mod freebsd;
+pub mod gentoo;
+pub mod github_license;
+pub mod guix;
+pub mod homebrew;
+pub mod hunter;
+pub mod macports;
 pub mod model;
+pub mod msys2;
+pub mod nixpkgs;
+pub mod openwrt;
 pub mod patch;
+pub mod pkgsrc;
+pub mod repology;
 pub mod spack;
 pub mod spdx_norm;
 pub mod vcpkg;
 pub mod wrapdb;
 pub mod xmake;
+pub mod yocto;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,7 +87,7 @@ use dorn_index::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    archive::{ArchiveCache, VerifiedArchive, fetch_and_verify},
+    archive::{ArchiveCache, ExpectedHashes, VerifiedArchive, fetch_and_verify},
     dedup::{Canonicalizer, PackageProvenance, SelectedCandidate, deduplicate},
     model::{Ecosystem, QuarantineEntry, RawCandidate},
 };
@@ -43,7 +103,11 @@ pub struct ImportConfig {
     #[serde(default)]
     pub wrapdb_licenses: BTreeMap<String, String>,
     #[serde(default)]
-    pub allow_packages: Vec<String>,
+    pub hunter_licenses: BTreeMap<String, String>,
+    #[serde(default)]
+    pub cget_licenses: BTreeMap<String, String>,
+    #[serde(default)]
+    pub allowed_licenses: BTreeSet<String>,
     #[serde(default)]
     pub deny_packages: Vec<String>,
     /// Optional cap on how many newest versions per package to publish in a run.
@@ -77,6 +141,13 @@ pub struct ImportStats {
     pub archive_cache_hits: usize,
     pub archive_fetches: usize,
     pub archive_failures: usize,
+    pub accepted_packages: usize,
+    pub accepted_releases: usize,
+    pub github_license_requests: u32,
+    pub repology_eligible_identities: usize,
+    pub repology_requests: u32,
+    pub repology_matched: usize,
+    pub repology_newer_projects: usize,
 }
 
 pub struct RunOptions {
@@ -85,6 +156,10 @@ pub struct RunOptions {
     pub limit_packages: Option<usize>,
     pub only_packages: BTreeSet<String>,
     pub cache_path: Option<PathBuf>,
+    pub repology: Option<repology::Options>,
+    pub github_license: Option<github_license::Options>,
+    pub baseline: Option<ImportConfig>,
+    pub repology_baseline: Option<ImportConfig>,
     /// Emit `packages/<name>/index.json` authoring inputs only (do not write `git-index/v1/packages/`),
     /// letting `dorn-index build` / `scripts/publish.sh` generate and sign `git-index/v1/**`.
     pub authoring_only: bool,
@@ -98,9 +173,187 @@ impl Default for RunOptions {
             limit_packages: None,
             only_packages: BTreeSet::new(),
             cache_path: None,
+            repology: None,
+            github_license: None,
+            baseline: None,
+            repology_baseline: None,
             authoring_only: false,
         }
     }
+}
+
+fn scan_source(
+    src: &SourceConfig,
+    config: &ImportConfig,
+    out: &mut Vec<RawCandidate>,
+    skips: &mut Vec<QuarantineEntry>,
+) -> Result<(), String> {
+    let (path, url, rev) = (
+        &src.path,
+        src.upstream_url.as_str(),
+        src.upstream_revision.as_str(),
+    );
+    match src.ecosystem {
+        Ecosystem::Conan => conan::scan_conan_center(path, url, rev, out, skips),
+        Ecosystem::Vcpkg => vcpkg::scan_vcpkg(path, url, rev, out, skips),
+        Ecosystem::Xmake => xmake::scan_xmake(path, url, rev, out, skips),
+        Ecosystem::Spack => spack::scan_spack(path, url, rev, out, skips),
+        Ecosystem::Wrapdb => {
+            wrapdb::scan_wrapdb(path, url, rev, &config.wrapdb_licenses, out, skips)
+        }
+        Ecosystem::Hunter => {
+            hunter::scan_hunter(path, url, rev, &config.hunter_licenses, out, skips)
+        }
+        Ecosystem::Build2 => cppget::scan_cppget(path, url, rev, out, skips),
+        Ecosystem::Cget => cget::scan_cget(path, url, rev, &config.cget_licenses, out, skips),
+        Ecosystem::Buildroot => buildroot::scan_buildroot(path, url, rev, out, skips),
+        Ecosystem::Yocto => yocto::scan_yocto(path, url, rev, out, skips),
+        Ecosystem::Openwrt => openwrt::scan_openwrt(path, url, rev, out, skips),
+        Ecosystem::Nixpkgs => nixpkgs::scan_nixpkgs(path, url, rev, out, skips),
+        Ecosystem::Guix => guix::scan_guix(path, url, rev, out, skips),
+        Ecosystem::Gentoo => gentoo::scan_gentoo(path, url, rev, out, skips),
+        Ecosystem::Freebsd => freebsd::scan_freebsd(path, url, rev, out, skips),
+        Ecosystem::Pkgsrc => pkgsrc::scan_pkgsrc(path, url, rev, out, skips),
+        Ecosystem::Macports => macports::scan_macports(path, url, rev, out, skips),
+        Ecosystem::Homebrew => homebrew::scan_homebrew(path, url, rev, out, skips),
+        Ecosystem::Debian => debian::scan_debian(path, url, rev, out, skips),
+        Ecosystem::Alpine => alpine::scan_alpine(path, url, rev, out, skips),
+        Ecosystem::Arch => arch::scan_arch(path, url, rev, out, skips),
+        Ecosystem::Msys2 => msys2::scan_msys2(path, url, rev, out, skips),
+        Ecosystem::CondaForge => conda_forge::scan_conda_forge(path, url, rev, out, skips),
+        ecosystem => Err(format!("no adapter for ecosystem {}", ecosystem.as_str())),
+    }
+}
+
+fn expected_hashes(candidate: &RawCandidate) -> ExpectedHashes<'_> {
+    ExpectedHashes {
+        sha1: candidate.sha1.as_deref(),
+        sha256: candidate.sha256.as_deref(),
+        sha512: candidate.sha512.as_deref(),
+        allow_unpinned: candidate.allow_unpinned,
+    }
+}
+
+fn archive_key(candidate: &RawCandidate) -> String {
+    let key = expected_hashes(candidate).key(&candidate.source_url, &candidate.version);
+    match &candidate.source_fallback {
+        Some(fallback) => format!("{key}|fallback:{fallback}"),
+        None => key,
+    }
+}
+
+fn candidate_skip(candidate: &RawCandidate, category: &str, reason: &str) -> QuarantineEntry {
+    QuarantineEntry {
+        ecosystem: candidate.ecosystem,
+        upstream_name: candidate.upstream_name.clone(),
+        version: Some(candidate.version.to_string()),
+        upstream_ref: candidate.upstream_ref.clone(),
+        category: category.into(),
+        reason: reason.into(),
+    }
+}
+
+fn corroborate_candidates(
+    candidates: &mut Vec<RawCandidate>,
+    unchanged: &[RawCandidate],
+    quarantine: &mut Vec<QuarantineEntry>,
+) {
+    let identities = |c: &RawCandidate| {
+        let slug = c
+            .repo_url
+            .as_deref()
+            .and_then(model::github_slug)
+            .or_else(|| model::github_slug(&c.source_url))
+            .or_else(|| c.homepage.as_deref().and_then(model::github_slug));
+        c.repology_project
+            .iter()
+            .map(|project| format!("repology:{project}"))
+            .chain(slug.map(|slug| format!("github:{slug}")))
+            .collect::<Vec<_>>()
+    };
+    let mut known = BTreeMap::<_, BTreeMap<_, BTreeSet<_>>>::new();
+    for c in candidates
+        .iter()
+        .chain(unchanged)
+        .filter(|c| !c.detect_backend)
+    {
+        for identity in identities(c) {
+            known
+                .entry(identity)
+                .or_default()
+                .entry(c.version.clone())
+                .or_default()
+                .extend(spdx_norm::normalize_license(&c.license));
+        }
+    }
+    candidates.retain_mut(|c| {
+        if !c.detect_backend {
+            return true;
+        }
+        let matches: Vec<_> = identities(c)
+            .iter()
+            .filter_map(|id| known.get(id))
+            .collect();
+        if c.language.is_none() && matches.is_empty() {
+            quarantine.push(candidate_skip(
+                c,
+                "unknown_language",
+                "no corroborating C/C++ project identity",
+            ));
+            return false;
+        }
+        if c.license.is_empty() {
+            let licenses: BTreeSet<_> = matches
+                .iter()
+                .filter_map(|versions| versions.get(&c.version))
+                .flatten()
+                .filter(|license| !license.is_empty())
+                .collect();
+            if licenses.len() != 1 {
+                quarantine.push(candidate_skip(
+                    c,
+                    "missing_license",
+                    "no unambiguous license for this upstream version",
+                ));
+                return false;
+            }
+            c.license = (*licenses.first().unwrap()).clone();
+        }
+        true
+    });
+}
+
+fn release_identity(c: &RawCandidate) -> (Ecosystem, String, String, Version) {
+    (
+        c.ecosystem,
+        c.upstream_url.clone(),
+        c.upstream_name.clone(),
+        c.version.clone(),
+    )
+}
+
+const ROOT_BACKENDS: [(&str, dorn_index::Backend); 3] = [
+    ("CMakeLists.txt", dorn_index::Backend::Cmake),
+    ("meson.build", dorn_index::Backend::Meson),
+    ("configure", dorn_index::Backend::Autotools),
+];
+
+fn root_backend(verified: &VerifiedArchive) -> Option<dorn_index::Backend> {
+    ROOT_BACKENDS
+        .into_iter()
+        .find_map(|(marker, backend)| verified.root_files.contains(marker).then_some(backend))
+}
+
+fn required_root_marker(
+    backend: dorn_index::Backend,
+    archive: &VerifiedArchive,
+) -> Option<&'static str> {
+    if !archive.root_files_checked && archive.root_files.is_empty() {
+        return None;
+    }
+    ROOT_BACKENDS.into_iter().find_map(|(marker, expected)| {
+        (expected == backend && !archive.root_files.contains(marker)).then_some(marker)
+    })
 }
 
 /// Run the full multi-ecosystem import, deduplication, archive verification,
@@ -110,51 +363,98 @@ pub fn run_import(
     output_dir: &Path,
     opts: &RunOptions,
 ) -> Result<ImportStats, String> {
+    let policy = config
+        .allowed_licenses
+        .iter()
+        .map(|name| {
+            spdx::license_id(name)
+                .filter(|id| id.name == name && id.is_osi_approved() && !id.is_deprecated())
+                .map(|id| id.name)
+                .ok_or_else(|| {
+                    format!("allowed_licenses requires an OSI-approved SPDX ID, got {name:?}")
+                })
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?;
     let mut raw_candidates: Vec<RawCandidate> = Vec::new();
+    let mut unchanged = Vec::new();
     let mut quarantine: Vec<QuarantineEntry> = Vec::new();
+    let compare = opts.baseline.as_ref().or(opts.repology_baseline.as_ref());
+    let mut changed_releases = BTreeSet::new();
 
     for src in &config.sources {
         if !src.enabled {
             continue;
         }
+        let baseline = compare.and_then(|config| {
+            config
+                .sources
+                .iter()
+                .find(|old| {
+                    old.enabled
+                        && old.ecosystem == src.ecosystem
+                        && old.upstream_url == src.upstream_url
+                })
+                .map(|source| (config, source))
+        });
+        let same_revision =
+            baseline.is_some_and(|(_, old)| old.upstream_revision == src.upstream_revision);
+        let overrides_changed = baseline.is_some_and(|(old, _)| match src.ecosystem {
+            Ecosystem::Wrapdb => old.wrapdb_licenses != config.wrapdb_licenses,
+            Ecosystem::Hunter => old.hunter_licenses != config.hunter_licenses,
+            Ecosystem::Cget => old.cget_licenses != config.cget_licenses,
+            _ => false,
+        });
+        if opts.baseline.is_some() && same_revision && (!overrides_changed || !src.path.exists()) {
+            if src.path.exists() {
+                scan_source(src, config, &mut unchanged, &mut Vec::new())?;
+            }
+            continue;
+        }
         let before = raw_candidates.len();
-        match src.ecosystem {
-            Ecosystem::Conan => conan::scan_conan_center(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
-            Ecosystem::Vcpkg => vcpkg::scan_vcpkg(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
-            Ecosystem::Xmake => xmake::scan_xmake(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
-            Ecosystem::Spack => spack::scan_spack(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
-            Ecosystem::Wrapdb => wrapdb::scan_wrapdb(
-                &src.path,
-                &src.upstream_url,
-                &src.upstream_revision,
-                &config.wrapdb_licenses,
-                &mut raw_candidates,
-                &mut quarantine,
-            )?,
+        if let Some((old_config, old)) = baseline.filter(|(_, old)| {
+            if same_revision {
+                overrides_changed && src.path.exists()
+            } else {
+                !old.path.as_os_str().is_empty()
+            }
+        }) {
+            let mut previous = Vec::new();
+            let mut current = Vec::new();
+            scan_source(
+                if same_revision { src } else { old },
+                old_config,
+                &mut previous,
+                &mut Vec::new(),
+            )?;
+            scan_source(src, config, &mut current, &mut quarantine)?;
+            let mut previous_by_key = BTreeMap::<_, Vec<_>>::new();
+            for candidate in &mut previous {
+                candidate
+                    .upstream_revision
+                    .clone_from(&src.upstream_revision);
+                previous_by_key
+                    .entry((&candidate.upstream_name, &candidate.version))
+                    .or_default()
+                    .push(&*candidate);
+            }
+            for candidate in current {
+                let changed = !previous_by_key
+                    .get(&(&candidate.upstream_name, &candidate.version))
+                    .is_some_and(|matches| matches.contains(&&candidate));
+                if changed {
+                    changed_releases.insert(release_identity(&candidate));
+                }
+                if changed || opts.baseline.is_none() {
+                    raw_candidates.push(candidate);
+                } else {
+                    unchanged.push(candidate);
+                }
+            }
+        } else {
+            scan_source(src, config, &mut raw_candidates, &mut quarantine)?;
+            if compare.is_some() && (baseline.is_none() || opts.baseline.is_some()) {
+                changed_releases.extend(raw_candidates[before..].iter().map(release_identity));
+            }
         }
         let added = raw_candidates.len() - before;
         eprintln!(
@@ -172,16 +472,153 @@ pub fn run_import(
             .or_insert(0) += 1;
     }
 
-    let canonicalizer = Canonicalizer::build(&config.canonical_names, &raw_candidates)?;
-
-    let mut allow: BTreeSet<String> = config.allow_packages.iter().cloned().collect();
-    if !opts.only_packages.is_empty() {
-        allow = opts.only_packages.clone();
+    let mut repology_cache = opts
+        .repology
+        .as_ref()
+        .map(repology::Cache::load)
+        .transpose()?;
+    if let Some(cache) = &repology_cache {
+        cache.apply(&mut raw_candidates);
+        cache.apply(&mut unchanged);
     }
+
+    let published = if raw_candidates.is_empty() {
+        Vec::new()
+    } else {
+        published_indexes(output_dir)?
+    };
+    let canonicalize = |candidates: &[RawCandidate]| {
+        Canonicalizer::build(
+            &config.canonical_names,
+            candidates.iter().chain(&unchanged),
+            &published,
+        )
+    };
+    if let Some(options) = &opts.github_license {
+        if opts.only_packages.is_empty() {
+            stats.github_license_requests = github_license::enrich(&mut raw_candidates, options)?;
+        } else {
+            let names = canonicalize(&raw_candidates)?;
+            stats.github_license_requests = github_license::enrich(
+                raw_candidates.iter_mut().filter(|c| {
+                    opts.only_packages.contains(&c.upstream_name)
+                        || names
+                            .resolve(c.ecosystem, &c.upstream_name)
+                            .is_some_and(|name| opts.only_packages.contains(&name.to_string()))
+                }),
+                options,
+            )?;
+        }
+    }
+
+    corroborate_candidates(&mut raw_candidates, &unchanged, &mut quarantine);
+    raw_candidates.retain_mut(|c| {
+        if c.license.trim().is_empty() {
+            quarantine.push(candidate_skip(
+                c,
+                "missing_license",
+                "no verified SPDX license for this release",
+            ));
+            return false;
+        }
+        let Some(license) = spdx_norm::normalize_license(&c.license) else {
+            quarantine.push(candidate_skip(
+                c,
+                "invalid_license",
+                &format!("unmappable license {:?}", c.license),
+            ));
+            return false;
+        };
+        let expression = spdx::Expression::parse(&license).expect("validated SPDX expression");
+        if !expression
+            .requirements()
+            .any(|req| req.req.license.id().is_some())
+        {
+            quarantine.push(candidate_skip(
+                c,
+                "invalid_license",
+                &format!("no recognized SPDX license in {license:?}"),
+            ));
+            return false;
+        }
+        if !spdx_norm::allowed(&expression, &policy) {
+            quarantine.push(candidate_skip(
+                c,
+                "license_not_allowed",
+                &format!("{license:?} does not satisfy allowed_licenses"),
+            ));
+            return false;
+        }
+        c.license = license;
+        true
+    });
     let deny: BTreeSet<String> = config.deny_packages.iter().cloned().collect();
 
+    let mut cache = match &opts.cache_path {
+        Some(p) => ArchiveCache::load(p)?,
+        None => ArchiveCache::default(),
+    };
+    let mut canonicalizer = canonicalize(&raw_candidates)?;
+    if let (Some(options), Some(repology_cache)) = (&opts.repology, &mut repology_cache) {
+        let names: Vec<_> = raw_candidates
+            .iter()
+            .map(|c| {
+                let name = canonicalizer.resolve(c.ecosystem, &c.upstream_name)?;
+                let canonical = name.to_string();
+                if deny.contains(&canonical)
+                    || deny.contains(&c.upstream_name)
+                    || deny.contains(&format!("{}:{}", c.ecosystem.as_str(), c.upstream_name))
+                    || (!opts.only_packages.is_empty()
+                        && !opts.only_packages.contains(&canonical)
+                        && !opts.only_packages.contains(&c.upstream_name))
+                {
+                    return None;
+                }
+                let expected = expected_hashes(c);
+                archive::source_metadata(&c.source_url, expected).ok()?;
+                let archive = cache.entries.get(&archive_key(c));
+                if c.detect_backend {
+                    let archive = archive?;
+                    if c.backend == Backend::Recipe {
+                        root_backend(archive)?;
+                    } else if !archive.root_files_checked
+                        || required_root_marker(c.backend, archive).is_some()
+                    {
+                        return None;
+                    }
+                } else if archive.is_some_and(|a| required_root_marker(c.backend, a).is_some()) {
+                    return None;
+                }
+                Some(name)
+            })
+            .collect();
+        let mut overlaps = BTreeMap::<_, BTreeSet<_>>::new();
+        for (c, name) in raw_candidates.iter().zip(&names) {
+            if let Some(name) = name {
+                overlaps.entry(name).or_default().insert(c.ecosystem);
+            }
+        }
+        let ranks: Vec<_> = raw_candidates
+            .iter()
+            .zip(&names)
+            .map(|(c, name)| {
+                name.as_ref().map(|name| {
+                    (
+                        changed_releases.contains(&release_identity(c)),
+                        overlaps[name].len(),
+                    )
+                })
+            })
+            .collect();
+        let repology = repology::enrich(&mut raw_candidates, options, repology_cache, &ranks)?;
+        stats.repology_eligible_identities = repology.eligible_identities;
+        stats.repology_requests = repology.requests;
+        stats.repology_matched = repology.matched;
+        stats.repology_newer_projects = repology.newer_projects;
+        canonicalizer = canonicalize(&raw_candidates)?;
+    }
     let (mut selected, _skipped_policy) =
-        deduplicate(raw_candidates, &canonicalizer, &allow, &deny);
+        deduplicate(raw_candidates, &canonicalizer, &opts.only_packages, &deny);
 
     // Group selected candidates by canonical package so we can apply per-package version cap
     // and optional package limit deterministically.
@@ -202,43 +639,31 @@ pub fn run_import(
     }
 
     let mut pkg_list: Vec<(PackageName, Vec<SelectedCandidate>)> = by_pkg.into_iter().collect();
+    stats.accepted_packages = pkg_list.len();
+    stats.accepted_releases = pkg_list.iter().map(|(_, releases)| releases.len()).sum();
     if let Some(limit) = opts.limit_packages {
         pkg_list.truncate(limit);
     }
 
-    // Load archive verification cache.
-    let mut cache = match &opts.cache_path {
-        Some(p) => ArchiveCache::load(p)?,
-        None => ArchiveCache::default(),
-    };
-
     // Flatten tasks for parallel archive verification.
-    let mut verify_targets: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut verify_targets = Vec::new();
     let mut seen_keys: BTreeSet<String> = BTreeSet::new();
     for (_, list) in &pkg_list {
         for sc in list {
-            let key = ArchiveCache::key(
-                &sc.winner.source_url,
-                sc.winner.sha256.as_deref(),
-                sc.winner.sha512.as_deref(),
-            );
+            let key = archive_key(&sc.winner);
             let cache_fresh = cache
                 .entries
                 .get(&key)
                 .is_some_and(|v| !opts.verify_archives || v.root_files_checked);
             if cache_fresh {
                 stats.archive_cache_hits += 1;
-            } else if opts.verify_archives && seen_keys.insert(key) {
-                verify_targets.push((
-                    sc.winner.source_url.clone(),
-                    sc.winner.sha256.clone(),
-                    sc.winner.sha512.clone(),
-                ));
+            } else if opts.verify_archives && seen_keys.insert(key.clone()) {
+                verify_targets.push((key, &sc.winner));
             }
         }
     }
 
-    type FetchedEntry = (String, Option<String>, Option<String>, VerifiedArchive);
+    type FetchedEntry = (String, VerifiedArchive);
     let fetch_errors: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
     let new_cache_entries: Mutex<Vec<FetchedEntry>> = Mutex::new(Vec::new());
 
@@ -257,19 +682,17 @@ pub fn run_import(
         std::thread::scope(|s| {
             for chunk in verify_targets.chunks(chunk_size) {
                 s.spawn(move || {
-                    for (url, sha256, sha512) in chunk {
-                        let key = ArchiveCache::key(url, sha256.as_deref(), sha512.as_deref());
-                        match fetch_and_verify(url, sha256.as_deref(), sha512.as_deref()) {
+                    for (key, candidate) in chunk {
+                        match fetch_and_verify(
+                            &candidate.source_url,
+                            candidate.source_fallback.as_deref(),
+                            expected_hashes(candidate),
+                        ) {
                             Ok(verified) => {
-                                new_cache_ref.lock().unwrap().push((
-                                    url.clone(),
-                                    sha256.clone(),
-                                    sha512.clone(),
-                                    verified,
-                                ));
+                                new_cache_ref.lock().unwrap().push((key.clone(), verified));
                             }
                             Err(err) => {
-                                fetch_errors_ref.lock().unwrap().insert(key, err);
+                                fetch_errors_ref.lock().unwrap().insert(key.clone(), err);
                             }
                         }
                         let mut c = done_counter.lock().unwrap();
@@ -285,9 +708,7 @@ pub fn run_import(
 
     let fetched = new_cache_entries.into_inner().unwrap();
     stats.archive_fetches = fetched.len();
-    for (url, sha256, sha512, verified) in fetched {
-        cache.insert(&url, sha256.as_deref(), sha512.as_deref(), verified);
-    }
+    cache.entries.extend(fetched);
     let errors_map = fetch_errors.into_inner().unwrap();
     stats.archive_failures = errors_map.len();
 
@@ -332,16 +753,12 @@ pub fn run_import(
 
         let mut sidecars_to_write: Vec<(PathBuf, Vec<u8>)> = Vec::new();
 
-        for sc in candidates_for_pkg {
+        for mut sc in candidates_for_pkg {
             let ver_str = sc.winner.version.to_string();
             if versions_by_str.contains_key(&ver_str) {
                 continue;
             }
-            let key = ArchiveCache::key(
-                &sc.winner.source_url,
-                sc.winner.sha256.as_deref(),
-                sc.winner.sha512.as_deref(),
-            );
+            let key = archive_key(&sc.winner);
             let verified = match cache.entries.get(&key) {
                 Some(v) => v.clone(),
                 None => {
@@ -361,30 +778,37 @@ pub fn run_import(
                 }
             };
 
-            // Verify root build-system marker file whenever archive layout was inspected.
-            if verified.root_files_checked || !verified.root_files.is_empty() {
-                let required_marker = match sc.winner.backend {
-                    dorn_index::Backend::Cmake => Some("CMakeLists.txt"),
-                    dorn_index::Backend::Meson => Some("meson.build"),
-                    dorn_index::Backend::Autotools => Some("configure"),
-                    _ => None,
+            if sc.winner.detect_backend && sc.winner.backend == Backend::Recipe {
+                let Some(backend) = root_backend(&verified) else {
+                    quarantine.push(candidate_skip(
+                        &sc.winner,
+                        "missing_root_build_file",
+                        "verified archive lacks a supported root build file",
+                    ));
+                    continue;
                 };
-                if let Some(marker) = required_marker {
-                    if !verified.root_files.contains(marker) {
-                        quarantine.push(QuarantineEntry {
-                            ecosystem: sc.winner.ecosystem,
-                            upstream_name: sc.winner.upstream_name.clone(),
-                            version: Some(ver_str),
-                            upstream_ref: sc.winner.upstream_ref.clone(),
-                            category: "missing_root_build_file".into(),
-                            reason: format!(
-                                "archive root after strip_components={} lacks required {marker}",
-                                verified.strip_components
-                            ),
-                        });
-                        continue;
-                    }
-                }
+                sc.provenance.selection_reason = sc
+                    .provenance
+                    .selection_reason
+                    .replace("backend recipe", &format!("backend {}", backend.as_str()));
+                sc.winner.backend = backend;
+                sc.provenance.candidates[0].backend = backend.as_str().to_owned();
+            }
+
+            // Verify root build-system marker file whenever archive layout was inspected.
+            if let Some(marker) = required_root_marker(sc.winner.backend, &verified) {
+                quarantine.push(QuarantineEntry {
+                    ecosystem: sc.winner.ecosystem,
+                    upstream_name: sc.winner.upstream_name.clone(),
+                    version: Some(ver_str),
+                    upstream_ref: sc.winner.upstream_ref.clone(),
+                    category: "missing_root_build_file".into(),
+                    reason: format!(
+                        "archive root after strip_components={} lacks required {marker}",
+                        verified.strip_components
+                    ),
+                });
+                continue;
             }
 
             // Map dependencies to canonical names and build sorted unique list.
@@ -491,7 +915,9 @@ pub fn run_import(
                     language: sc.winner.language.clone(),
                 },
                 source: SourcePin {
-                    url: sc.winner.source_url.clone(),
+                    url: verified
+                        .download_url
+                        .unwrap_or_else(|| sc.winner.source_url.clone()),
                     blake3: verified.blake3,
                     sha256: verified.sha256,
                     sha512: verified.sha512,
@@ -551,6 +977,37 @@ pub fn run_import(
         PackageIndex::parse(&canonical_bytes)
             .map_err(|e| format!("round-trip validate {pkg_name}: {e}"))?;
 
+        for (p_path, p_bytes) in sidecars_to_write {
+            if let Some(parent) = p_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("create patch dir {}: {e}", parent.display()))?;
+            }
+            fs::write(&p_path, &p_bytes)
+                .map_err(|e| format!("write patch {}: {e}", p_path.display()))?;
+        }
+
+        if !pkg_prov.versions.is_empty() {
+            let prov_path = output_dir.join(format!("import/provenance/{pkg_name}.json"));
+            match fs::read(&prov_path) {
+                Ok(bytes) => {
+                    let mut old: PackageProvenance = serde_json::from_slice(&bytes)
+                        .map_err(|e| format!("parse provenance {}: {e}", prov_path.display()))?;
+                    old.versions.append(&mut pkg_prov.versions);
+                    pkg_prov.versions = old.versions;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("read provenance {}: {e}", prov_path.display())),
+            }
+            if let Some(parent) = prov_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("create provenance dir {}: {e}", parent.display()))?;
+            }
+            let prov_json = serde_json::to_string_pretty(&pkg_prov)
+                .map_err(|e| format!("encode provenance: {e}"))?;
+            fs::write(&prov_path, format!("{prov_json}\n"))
+                .map_err(|e| format!("write provenance {}: {e}", prov_path.display()))?;
+        }
+
         if let Some(parent) = authoring_path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("create authoring dir {}: {e}", parent.display()))?;
@@ -565,27 +1022,6 @@ pub fn run_import(
             }
             fs::write(&shard_path, &canonical_bytes)
                 .map_err(|e| format!("write shard {}: {e}", shard_path.display()))?;
-        }
-
-        for (p_path, p_bytes) in sidecars_to_write {
-            if let Some(parent) = p_path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("create patch dir {}: {e}", parent.display()))?;
-            }
-            fs::write(&p_path, &p_bytes)
-                .map_err(|e| format!("write patch {}: {e}", p_path.display()))?;
-        }
-
-        if !pkg_prov.versions.is_empty() {
-            let prov_path = output_dir.join(format!("import/provenance/{pkg_name}.json"));
-            if let Some(parent) = prov_path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("create provenance dir {}: {e}", parent.display()))?;
-            }
-            let prov_json = serde_json::to_string_pretty(&pkg_prov)
-                .map_err(|e| format!("encode provenance: {e}"))?;
-            fs::write(&prov_path, format!("{prov_json}\n"))
-                .map_err(|e| format!("write provenance {}: {e}", prov_path.display()))?;
         }
 
         stats.published_packages += 1;
@@ -629,6 +1065,10 @@ fn render_summary(stats: &ImportStats, total_quarantined: usize) -> String {
     let mut out = String::new();
     out.push_str("# Package Ecosystem Import Summary\n\n");
     out.push_str(&format!(
+        "- **Accepted before archive verification:** {} packages / {} releases\n- **GitHub license requests:** {}\n",
+        stats.accepted_packages, stats.accepted_releases, stats.github_license_requests,
+    ));
+    out.push_str(&format!(
         "- **Published packages:** {}\n- **Published releases:** {} ({} preserved from existing registry)\n- **Cross-ecosystem deduplicated overlaps:** {}\n- **Quarantined entries:** {}\n- **Archive cache hits / live fetches / failures:** {} / {} / {}\n\n",
         stats.published_packages,
         stats.published_releases,
@@ -639,6 +1079,19 @@ fn render_summary(stats: &ImportStats, total_quarantined: usize) -> String {
         stats.archive_fetches,
         stats.archive_failures,
     ));
+    if stats.repology_eligible_identities != 0
+        || stats.repology_requests != 0
+        || stats.repology_matched != 0
+    {
+        out.push_str(&format!(
+            "- **Repology eligible identities:** {}\n",
+            stats.repology_eligible_identities
+        ));
+        out.push_str(&format!(
+            "- **Repology requests / matched candidates / projects with newer versions:** {} / {} / {}\n\n",
+            stats.repology_requests, stats.repology_matched, stats.repology_newer_projects,
+        ));
+    }
 
     out.push_str("## Raw Candidates by Ecosystem\n\n| Ecosystem | Raw Candidates | Quarantined |\n| --- | ---: | ---: |\n");
     let mut ecos: BTreeSet<&String> = stats.raw_candidates_by_ecosystem.keys().collect();
@@ -720,6 +1173,30 @@ pub fn validate_registry_dir(registry_dir: &Path) -> Result<(usize, usize), Stri
         total_packages += 1;
     }
     Ok((total_packages, total_releases))
+}
+
+fn published_indexes(dir: &Path) -> Result<Vec<PackageIndex>, String> {
+    let mut indexes = BTreeMap::new();
+    for (root, authoring) in [
+        (dir.join(PACKAGE_INDEX_DIR), false),
+        (dir.join("packages"), true),
+    ] {
+        if !root.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_json_files(&root, &mut files)?;
+        for path in files {
+            if authoring && path.file_name().is_none_or(|name| name != "index.json") {
+                continue;
+            }
+            let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            let index = PackageIndex::parse(&bytes)
+                .map_err(|e| format!("invalid package index {}: {e}", path.display()))?;
+            indexes.insert(index.name.clone(), index);
+        }
+    }
+    Ok(indexes.into_values().collect())
 }
 
 fn collect_json_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {

@@ -1,0 +1,21 @@
+{% set version = "1.2.3" %}
+package:
+  name: tiny
+  version: {{ version }}
+
+source:
+  url:
+    - http://example.org/tiny-{{ version }}.tar.gz
+    - https://github.com/example/tiny/archive/v{{ version }}.tar.gz
+  sha256: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+
+requirements:
+  build:
+    - {{ compiler('cxx') }}
+    - cmake
+  host:
+    - zlib >=1.2
+
+about:
+  dev_url: https://github.com/example/tiny
+  license: MIT

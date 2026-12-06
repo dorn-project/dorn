@@ -11,7 +11,6 @@ use crate::{
         Ecosystem, QuarantineEntry, RawCandidate, RawDependency, is_hex, normalize_homepage,
         parse_semver, validate_https_url,
     },
-    spdx_norm::normalize_license,
 };
 
 /// Scan a Spack builtin packages directory (`<root>/var/spack/repos/builtin/packages/` or `<root>/packages/`).
@@ -219,24 +218,7 @@ fn parse_spack_package(
         );
         return;
     }
-    let Some(raw_lic) = raw_license else {
-        push_q(
-            quarantine,
-            None,
-            "missing_license",
-            "package.py missing license() declaration".into(),
-        );
-        return;
-    };
-    let Some(license) = normalize_license(&raw_lic) else {
-        push_q(
-            quarantine,
-            None,
-            "invalid_license",
-            format!("non-SPDX Spack license {raw_lic:?}"),
-        );
-        return;
-    };
+    let license = raw_license.unwrap_or_default();
     let Some(url_tmpl) = url_template else {
         push_q(
             quarantine,
@@ -297,11 +279,17 @@ fn parse_spack_package(
             version,
             license: license.clone(),
             homepage: homepage.clone(),
+            repo_url: None,
+            repology_project: None,
             language: None,
             source_url,
+            source_fallback: None,
             sha256: Some(sha256),
             sha512: None,
+            sha1: None,
+            allow_unpinned: false,
             backend,
+            detect_backend: false,
             options: BTreeMap::new(),
             patches: Vec::new(),
             dependencies: deps.clone(),

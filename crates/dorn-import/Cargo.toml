@@ -18,11 +18,15 @@ dorn-core.workspace = true
 dorn-index.workspace = true
 dorn-recipe.workspace = true
 flate2.workspace = true
+bzip2.workspace = true
+liblzma.workspace = true
+percent-encoding.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
 sha2.workspace = true
+sha1.workspace = true
 spdx.workspace = true
 tar.workspace = true
 thiserror.workspace = true
@@ -30,6 +34,7 @@ toml.workspace = true
 ureq.workspace = true
 url.workspace = true
 zip.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

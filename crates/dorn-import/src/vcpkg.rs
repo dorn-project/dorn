@@ -13,7 +13,6 @@ use crate::{
         normalize_homepage, parse_semver, validate_https_url,
     },
     patch::normalize_unified_patch,
-    spdx_norm::normalize_license,
 };
 
 #[derive(Deserialize)]
@@ -162,20 +161,7 @@ fn convert_port(
         )
     })?;
 
-    let raw_license = meta.license.as_deref().ok_or_else(|| {
-        (
-            Some(raw_version.to_owned()),
-            "missing_license".into(),
-            "missing license in vcpkg.json".into(),
-        )
-    })?;
-    let license = normalize_license(raw_license).ok_or_else(|| {
-        (
-            Some(raw_version.to_owned()),
-            "invalid_license".into(),
-            format!("non-SPDX vcpkg license {raw_license:?}"),
-        )
-    })?;
+    let license = meta.license.clone().unwrap_or_default();
     let homepage = meta.homepage.as_deref().and_then(normalize_homepage);
 
     let cmds = parse_cmake_commands(&portfile_text);
@@ -691,11 +677,17 @@ fn convert_port(
         version,
         license,
         homepage,
+        repo_url: None,
+        repology_project: None,
         language: None,
         source_url,
+        source_fallback: None,
         sha256: None,
         sha512,
+        sha1: None,
+        allow_unpinned: false,
         backend,
+        detect_backend: false,
         options,
         patches,
         dependencies,

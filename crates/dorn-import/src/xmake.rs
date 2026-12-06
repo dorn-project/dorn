@@ -11,7 +11,6 @@ use crate::{
         Ecosystem, QuarantineEntry, RawCandidate, RawDependency, is_hex, normalize_homepage,
         parse_semver, validate_https_url,
     },
-    spdx_norm::normalize_license,
 };
 
 /// Scan an `xmake-io/xmake-repo` checkout (`<root>/packages/<letter>/<name>/xmake.lua`).
@@ -216,24 +215,7 @@ fn parse_xmake_lua(
         );
         return;
     };
-    let Some(raw_lic) = raw_license else {
-        push_q(
-            quarantine,
-            None,
-            "missing_license",
-            "xmake.lua missing set_license()".into(),
-        );
-        return;
-    };
-    let Some(license) = normalize_license(&raw_lic) else {
-        push_q(
-            quarantine,
-            None,
-            "invalid_license",
-            format!("non-SPDX xmake license {raw_lic:?}"),
-        );
-        return;
-    };
+    let license = raw_license.unwrap_or_default();
     if versions.is_empty() || url_templates.is_empty() {
         push_q(
             quarantine,
@@ -268,7 +250,7 @@ fn parse_xmake_lua(
                 quarantine,
                 Some(raw_ver),
                 "unsupported_archive",
-                "could not expand static HTTPS .tar.gz/.tgz/.zip URL".into(),
+                "could not expand a supported static HTTPS source archive URL".into(),
             );
             continue;
         };
@@ -281,11 +263,17 @@ fn parse_xmake_lua(
             version,
             license: license.clone(),
             homepage: homepage.clone(),
+            repo_url: None,
+            repology_project: None,
             language: None,
             source_url,
+            source_fallback: None,
             sha256: Some(sha256),
             sha512: None,
+            sha1: None,
+            allow_unpinned: false,
             backend,
+            detect_backend: false,
             options: options.clone(),
             patches: Vec::new(),
             dependencies: deps.clone(),
