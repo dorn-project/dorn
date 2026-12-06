@@ -68,6 +68,8 @@ pub fn scan_yocto(
     candidates: &mut Vec<RawCandidate>,
     quarantine: &mut Vec<QuarantineEntry>,
 ) -> Result<(), String> {
+    let root = &fs::canonicalize(root)
+        .map_err(|e| format!("resolve Yocto snapshot {}: {e}", root.display()))?;
     let mut files = Vec::new();
     walk_files(root, &mut files)?;
     for path in files {
@@ -234,7 +236,12 @@ fn parse_recipe(root: &Path, path: &Path, pn: &str, pv: Option<&str>) -> Result<
 const OPS: &[&str] = &["??=", "?=", ":=", "+=", "=+", ".=", "=.", "="];
 
 fn load(root: &Path, path: &Path, r: &mut Recipe, depth: u8) -> Result<(), Skip> {
-    let text = fs::read_to_string(path)
+    let resolved = fs::canonicalize(path)
+        .map_err(|e| skip("parse_error", format!("resolve {}: {e}", path.display())))?;
+    if !resolved.starts_with(root) {
+        return Err(skip("parse_error", "Yocto recipe or include escapes snapshot"));
+    }
+    let text = fs::read_to_string(resolved)
         .map_err(|e| skip("parse_error", format!("read {}: {e}", path.display())))?;
     for line in logical_lines(&text) {
         if line.starts_with([' ', '\t', '#']) {
