@@ -30,6 +30,16 @@ fn scan(f: Scan, files: &[(&str, &str)]) -> (Vec<RawCandidate>, Vec<QuarantineEn
 }
 
 #[test]
+fn alpine_quarantines_explicit_unmappable_license() {
+    let recipe = include_str!("fixtures/distro/APKBUILD")
+        .replace("license=\"MIT\"", "license=\"Custom Terms\"");
+    let (candidates, quarantine) = scan(alpine::scan_alpine, &[("main/tiny/APKBUILD", &recipe)]);
+    assert!(candidates.is_empty());
+    assert_eq!(quarantine.len(), 1);
+    assert_eq!(quarantine[0].category, "invalid_license");
+}
+
+#[test]
 fn alpine_uses_named_sha512_and_records_missing_pin() {
     let text = include_str!("fixtures/distro/APKBUILD");
     let (c, q) = scan(

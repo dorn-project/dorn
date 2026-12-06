@@ -145,11 +145,21 @@ impl<'a> Scan<'a> {
             ));
             return;
         };
-        let license = recipe
-            .license
-            .as_deref()
-            .and_then(normalize_license)
-            .unwrap_or_default();
+        let license = if let Some(raw) = recipe.license.as_deref().filter(|s| !s.trim().is_empty())
+        {
+            let Some(license) = normalize_license(raw) else {
+                self.quarantine.push(quarantine(
+                    &recipe.name,
+                    Some(&recipe.version),
+                    "invalid_license",
+                    format!("unmappable license {raw:?}"),
+                ));
+                return;
+            };
+            license
+        } else {
+            String::new()
+        };
         let detect_backend =
             recipe.backend.is_none() || recipe.language.is_none() || license.is_empty();
         let homepage = recipe.homepage.as_deref().and_then(normalize_homepage);
