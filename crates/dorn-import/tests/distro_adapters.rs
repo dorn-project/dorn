@@ -83,6 +83,33 @@ fn buildroot_fixtures() {
 }
 
 #[test]
+#[cfg(unix)]
+fn yocto_quarantines_an_include_outside_the_snapshot() {
+    let snapshot = tempfile::tempdir().unwrap();
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    let recipes = snapshot.path().join("recipes-demo");
+    std::fs::create_dir(&recipes).unwrap();
+    std::fs::write(recipes.join("demo_1.0.bb"), "require values.inc\n").unwrap();
+    std::os::unix::fs::symlink(outside.path(), recipes.join("values.inc")).unwrap();
+    let (mut candidates, mut quarantine) = (Vec::new(), Vec::new());
+    yocto::scan_yocto(
+        snapshot.path(),
+        "https://example.org/tree",
+        "fixture",
+        &mut candidates,
+        &mut quarantine,
+    )
+    .unwrap();
+    assert!(candidates.is_empty());
+    assert_eq!(quarantine.len(), 1);
+    assert_eq!(quarantine[0].category, "parse_error");
+    assert_eq!(
+        quarantine[0].reason,
+        "Yocto recipe or include escapes snapshot"
+    );
+}
+
+#[test]
 fn yocto_fixtures() {
     let (c, q) = scan("yocto", yocto::scan_yocto);
     let bar = &c["libbar"];
