@@ -19,8 +19,8 @@ with the package's existing build system.
 
 ![Production CLI comparison: median resolution, cold build, and binary reuse times for Dorn, Conan, vcpkg, and Spack](bench/charts/overview.svg)
 
-On Linux x86-64, Dorn took **147 ms** to resolve a 64-package lower-only
-graph, **4.168 s** to cold-build zlib, fmt, and LZ4, and **10 ms** to reuse
+On Linux x86-64, Dorn took **0.147 s** to resolve a 64-package lower-only
+graph, **4.168 s** to cold-build zlib, fmt, and LZ4, and **0.010 s** to reuse
 cached binaries. These are medians; build and cache phases differ by tool.
 See the [full benchmark report](docs/benchmarks.md) for workloads, results,
 and reproduction instructions.

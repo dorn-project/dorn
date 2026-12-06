@@ -113,8 +113,8 @@ the other two proof engines in this matrix.
 | 4,000 | 3.213 | 15/15 |
 
 Dorn proved all five synthetic graph families at each size in the five-second
-budget. The separately extracted 1,000-package graphs are not in this scaling
-curve.
+budget. The separately extracted 1,000-package graphs are not in the
+scalability chart.
 
 ## Methodology
 
