@@ -544,6 +544,22 @@ mod tests {
     }
 
     #[test]
+    fn partial_identity_match_merges_candidates_from_the_same_repo() {
+        let mut vcpkg = candidate(Ecosystem::Vcpkg, "first");
+        let mut conan = candidate(Ecosystem::Conan, "second");
+        vcpkg.repo_url = Some("https://github.com/example/demo".into());
+        conan.repo_url.clone_from(&vcpkg.repo_url);
+        conan.repology_project = Some("demo".into());
+        let candidates = vec![vcpkg, conan];
+        let names = Canonicalizer::build(&BTreeMap::new(), &candidates).unwrap();
+        let (selected, _) =
+            crate::dedup::deduplicate(candidates, &names, &BTreeSet::new(), &BTreeSet::new());
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].canonical_name.to_string(), "demo");
+        assert!(selected[0].was_deduplicated);
+    }
+
+    #[test]
     fn upstream_pin_outweighs_the_higher_scoring_computed_candidate() {
         let pinned = candidate(Ecosystem::Spack, "demo");
         let mut computed = candidate(Ecosystem::Vcpkg, "demo");

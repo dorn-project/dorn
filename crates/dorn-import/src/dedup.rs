@@ -59,8 +59,6 @@ impl Canonicalizer {
             explicit.insert(k.clone(), pkg);
         }
 
-        // First pass: collect GitHub slugs from candidates in ecosystem preference order
-        // (Vcpkg -> Conan -> Wrapdb -> Xmake -> Spack) so the most standard name wins each slug.
         let mut sorted_indices: Vec<usize> = (0..candidates.len()).collect();
         sorted_indices.sort_by_key(|&i| (candidates[i].ecosystem, &candidates[i].upstream_name));
 
@@ -77,58 +75,61 @@ impl Canonicalizer {
                 .or_else(|| explicit.get(&candidate.upstream_name))
                 .cloned()
         };
+        let slug_for = |c: &RawCandidate| {
+            c.repo_url
+                .as_deref()
+                .and_then(github_slug)
+                .or_else(|| c.homepage.as_deref().and_then(github_slug))
+                .or_else(|| github_slug(&c.source_url))
+        };
         let mut project_to_name = BTreeMap::new();
         for &i in &sorted_indices {
             let candidate = &candidates[i];
-            if let (Some(project), Some(alias)) =
-                (&candidate.repology_project, alias_for(candidate))
-            {
-                project_to_name.entry(project).or_insert(alias);
+            if let Some(alias) = alias_for(candidate) {
+                if let Some(project) = &candidate.repology_project {
+                    project_to_name
+                        .entry(project)
+                        .or_insert_with(|| alias.clone());
+                }
+                if let Some(slug) = slug_for(candidate) {
+                    slug_to_name.entry(slug).or_insert(alias);
+                }
+            }
+        }
+        let fallback =
+            |name: &str| sanitize_segment(name).and_then(|s| s.parse::<PackageName>().ok());
+
+        // Populate known slug mappings before assigning names to candidates without a match.
+        for &i in &sorted_indices {
+            let c = &candidates[i];
+            let Some(project) = &c.repology_project else {
+                continue;
+            };
+            let name = project_to_name.get(project).cloned().or_else(|| {
+                let name = fallback(&project.replace([':', '/'], "-"))
+                    .or_else(|| fallback(&c.upstream_name))?;
+                project_to_name.insert(project, name.clone());
+                Some(name)
+            });
+            if let (Some(slug), Some(name)) = (slug_for(c), name) {
+                slug_to_name.entry(slug).or_insert(name);
             }
         }
 
         for &i in &sorted_indices {
             let c = &candidates[i];
-            let slug = c
-                .repo_url
-                .as_deref()
-                .and_then(github_slug)
-                .or_else(|| c.homepage.as_deref().and_then(github_slug))
-                .or_else(|| github_slug(&c.source_url));
-
-            let named = alias_for(c).or_else(|| {
-                let project = c.repology_project.as_ref()?;
-                project_to_name.get(project).cloned().or_else(|| {
-                    let name = sanitize_segment(&project.replace([':', '/'], "-"))
-                        .or_else(|| sanitize_segment(&c.upstream_name))?
-                        .parse::<PackageName>()
-                        .ok()?;
-                    project_to_name.insert(project, name.clone());
+            let chosen = alias_for(c)
+                .or_else(|| project_to_name.get(c.repology_project.as_ref()?).cloned())
+                .or_else(|| {
+                    let slug = slug_for(c)?;
+                    if let Some(name) = slug_to_name.get(&slug) {
+                        return Some(name.clone());
+                    }
+                    let name = fallback(&c.upstream_name)?;
+                    slug_to_name.insert(slug, name.clone());
                     Some(name)
                 })
-            });
-            let chosen = if let Some(name) = named {
-                if let Some(ref s) = slug {
-                    slug_to_name
-                        .entry(s.clone())
-                        .or_insert_with(|| name.clone());
-                }
-                Some(name)
-            } else if let Some(ref s) = slug {
-                if let Some(existing) = slug_to_name.get(s) {
-                    Some(existing.clone())
-                } else if let Some(sanitized) =
-                    sanitize_segment(&c.upstream_name).and_then(|s| s.parse::<PackageName>().ok())
-                {
-                    slug_to_name.insert(s.clone(), sanitized.clone());
-                    Some(sanitized)
-                } else {
-                    None
-                }
-            } else {
-                sanitize_segment(&c.upstream_name).and_then(|s| s.parse::<PackageName>().ok())
-            };
-
+                .or_else(|| fallback(&c.upstream_name));
             if let Some(name) = chosen {
                 upstream_to_name
                     .entry((c.ecosystem, c.upstream_name.clone()))
