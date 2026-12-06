@@ -125,7 +125,7 @@ fn msys2_accepts_sha1_for_bzip2_but_does_not_execute_shell() {
     assert_eq!(c[0].sha1, Some("c".repeat(40)));
     assert_eq!(c[0].sha256, None);
     assert!(c[0].source_url.ends_with(".tar.bz2"));
-    assert_eq!(c[0].dependencies[0].upstream_name, "mingw-w64-zlib");
+    assert_eq!(c[0].dependencies[0].upstream_name, "zlib");
     assert_eq!(q.len(), 1);
     assert!(q[0].reason.contains("dynamic"));
 }

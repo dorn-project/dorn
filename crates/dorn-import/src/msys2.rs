@@ -53,6 +53,7 @@ pub(crate) fn parse_msys2(text: &str) -> Result<Recipe, String> {
     let deps = names.words("depends")?;
     let tools = names.words("makedepends")?;
     let upstream_names = |word: &str| word.strip_prefix("mingw-w64-").unwrap_or(word).to_owned();
+    let name = upstream_names(&name);
     let tools: Vec<_> = tools.iter().map(|word| upstream_names(word)).collect();
     reject_other_language(&name, &dependency_names(tools.iter().map(String::as_str)))?;
     let license = names.words("license")?;
@@ -78,6 +79,9 @@ pub(crate) fn parse_msys2(text: &str) -> Result<Recipe, String> {
         )?,
         backend: shell_backend(text, &tools),
         language: None,
-        dependencies: dependency_names(deps.iter().map(String::as_str)),
+        dependencies: dependency_names(deps.iter().map(String::as_str))
+            .iter()
+            .map(|name| upstream_names(name))
+            .collect(),
     })
 }
