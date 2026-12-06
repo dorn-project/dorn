@@ -1,0 +1,11 @@
+PortSystem 1.0
+PortGroup cmake 1.1
+PortGroup github 1.0
+github.setup example tiny 1.0 v
+github.tarball_from archive
+license MIT
+compiler.cxx_standard 2017
+checksums rmd160 dddddddddddddddddddddddddddddddddddddddd \
+    sha256 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    size 123
+depends_lib port:dep

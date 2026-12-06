@@ -1,0 +1,4 @@
+{
+  "packages": {"tiny": {"pname":"tiny","version":"1.0","outputs":{"out":"/nix/store/store-object"}}},
+  "version": 2
+}
