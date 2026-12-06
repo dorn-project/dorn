@@ -1,21 +1,6 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
 PackageIdentifier: dorn-project.dorn
 PackageVersion: 0.1.0
-PackageLocale: en-US
-Publisher: Dorn Project
-PublisherUrl: https://github.com/dorn-project/dorn
-PackageName: Dorn
-PackageUrl: https://github.com/dorn-project/dorn
-License: MIT OR Apache-2.0
-ShortDescription: Deterministic, source- and target-aware package manager for C and C++
-Installers:
-  - Architecture: x64
-    InstallerType: zip
-    NestedInstallerType: portable
-    NestedInstallerFiles:
-      - RelativeFilePath: dorn-0.1.0-x86_64-pc-windows-msvc\dorn.exe
-        PortableCommandAlias: dorn
-    InstallerUrl: https://github.com/dorn-project/dorn/releases/download/v0.1.0/dorn-0.1.0-x86_64-pc-windows-msvc.zip
-    InstallerSha256: REPLACE_WITH_SHA256_X86_64_PC_WINDOWS_MSVC
-ManifestType: singleton
+DefaultLocale: en-US
+ManifestType: version
 ManifestVersion: 1.6.0

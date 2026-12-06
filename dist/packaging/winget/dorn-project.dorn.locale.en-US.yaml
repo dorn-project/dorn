@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: dorn-project.dorn
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: Dorn Project
+PublisherUrl: https://github.com/dorn-project/dorn
+PackageName: Dorn
+PackageUrl: https://github.com/dorn-project/dorn
+License: MIT OR Apache-2.0
+ShortDescription: Deterministic, source- and target-aware package manager for C and C++
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

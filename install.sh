@@ -2,9 +2,6 @@
 set -eu
 
 # Install Dorn on Linux (x86_64, aarch64) or macOS (arm64, x86_64).
-# Usage:
-#   sh install.sh [--version <vX.Y.Z|X.Y.Z>] [--prefix <dir>] [--from-dir <local-dist-dir>]
-#
 # Environment:
 #   DORN_INSTALL_PREFIX  Default install prefix (default: ~/.local)
 #   DORN_REPO            GitHub repository (default: dorn-project/dorn)
@@ -15,6 +12,14 @@ VERSION=""
 FROM_DIR=""
 
 while [ $# -gt 0 ]; do
+    case "$1" in
+        --version|--prefix|--from-dir)
+            if [ -z "${2:-}" ]; then
+                echo "error: $1 requires a value" >&2
+                exit 1
+            fi
+            ;;
+    esac
     case "$1" in
         --version)
             VERSION="$2"
@@ -29,7 +34,7 @@ while [ $# -gt 0 ]; do
             shift 2
             ;;
         -h|--help)
-            sed -n '4,10p' "$0" | sed 's/^# //'
+            echo "Usage: sh install.sh [--version <vX.Y.Z|X.Y.Z>] [--prefix <dir>] [--from-dir <local-dist-dir>]"
             exit 0
             ;;
         *)
@@ -51,6 +56,9 @@ case "$OS" in
         esac
         ;;
     Darwin)
+        if [ "$ARCH" = x86_64 ] && [ "$(sysctl -in sysctl.proc_translated)" = 1 ]; then
+            ARCH=arm64
+        fi
         case "$ARCH" in
             arm64|aarch64) TARGET="aarch64-apple-darwin" ;;
             x86_64) TARGET="x86_64-apple-darwin" ;;
@@ -68,9 +76,8 @@ if [ -z "$VERSION" ]; then
         echo "error: --version is required with --from-dir" >&2
         exit 1
     fi
-    VERSION="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-        | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-        | head -n 1)"
+    release="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest")"
+    VERSION="$(printf '%s\n' "$release" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
     if [ -z "$VERSION" ]; then
         echo "error: could not determine latest release version for $REPO" >&2
         exit 1
@@ -78,6 +85,12 @@ if [ -z "$VERSION" ]; then
 fi
 
 VER_NO_V="${VERSION#v}"
+case "$VER_NO_V" in
+    ''|*[!0-9A-Za-z.+-]*)
+        echo "error: invalid release version: $VERSION" >&2
+        exit 1
+        ;;
+esac
 TAG="v$VER_NO_V"
 PKG="dorn-$VER_NO_V-$TARGET"
 ARCHIVE="$PKG.tar.gz"
@@ -101,13 +114,14 @@ if [ -z "$EXPECTED" ]; then
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
-    ACTUAL="$(sha256sum "$TMP_DIR/$ARCHIVE" | awk '{ print $1 }')"
+    ACTUAL="$(sha256sum < "$TMP_DIR/$ARCHIVE")"
 elif command -v shasum >/dev/null 2>&1; then
-    ACTUAL="$(shasum -a 256 "$TMP_DIR/$ARCHIVE" | awk '{ print $1 }')"
+    ACTUAL="$(shasum -a 256 < "$TMP_DIR/$ARCHIVE")"
 else
     echo "error: sha256sum or shasum is required to verify the download" >&2
     exit 1
 fi
+ACTUAL="${ACTUAL%% *}"
 
 if [ "$EXPECTED" != "$ACTUAL" ]; then
     echo "error: checksum mismatch for $ARCHIVE (expected $EXPECTED, got $ACTUAL)" >&2

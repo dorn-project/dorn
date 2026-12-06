@@ -6,8 +6,13 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/dorn-project/dorn/releases/download/v0.1.0/dorn-0.1.0-x86_64-pc-windows-msvc.zip",
-      "hash": "REPLACE_WITH_SHA256_X86_64_PC_WINDOWS_MSVC",
+      "hash": "REPLACE_WITH_SHA256",
       "extract_dir": "dorn-0.1.0-x86_64-pc-windows-msvc"
+    },
+    "arm64": {
+      "url": "https://github.com/dorn-project/dorn/releases/download/v0.1.0/dorn-0.1.0-aarch64-pc-windows-msvc.zip",
+      "hash": "REPLACE_WITH_SHA256",
+      "extract_dir": "dorn-0.1.0-aarch64-pc-windows-msvc"
     }
   },
   "bin": "dorn.exe",
@@ -19,6 +24,10 @@
       "64bit": {
         "url": "https://github.com/dorn-project/dorn/releases/download/v$version/dorn-$version-x86_64-pc-windows-msvc.zip",
         "extract_dir": "dorn-$version-x86_64-pc-windows-msvc"
+      },
+      "arm64": {
+        "url": "https://github.com/dorn-project/dorn/releases/download/v$version/dorn-$version-aarch64-pc-windows-msvc.zip",
+        "extract_dir": "dorn-$version-aarch64-pc-windows-msvc"
       }
     },
     "hash": {

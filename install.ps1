@@ -9,21 +9,28 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if (-not [Environment]::Is64BitOperatingSystem) {
-    throw "Unsupported architecture: Dorn Windows binaries require x64."
+$arch = if (${env:ProgramFiles(Arm)}) { "ARM64" } else { $env:PROCESSOR_ARCHITEW6432 }
+if (-not $arch) {
+    $arch = $env:PROCESSOR_ARCHITECTURE
 }
-
-$target = "x86_64-pc-windows-msvc"
+switch ($arch) {
+    "AMD64" { $target = "x86_64-pc-windows-msvc" }
+    "ARM64" { $target = "aarch64-pc-windows-msvc" }
+    default { throw "Unsupported Windows architecture: '$arch'. Dorn requires x64 or ARM64." }
+}
 
 if (-not $Version) {
     if ($FromDir) {
         throw "-Version is required when using -FromDir."
     }
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest"
+    $release = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest"
     $Version = $release.tag_name
 }
 
-$verNoV = $Version.TrimStart("v")
+if ($Version -cnotmatch '^v?(?<number>[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)$') {
+    throw "Invalid release version: '$Version'."
+}
+$verNoV = $Matches.number
 $tag = "v$verNoV"
 $pkg = "dorn-$verNoV-$target"
 $archive = "$pkg.zip"
@@ -36,12 +43,12 @@ try {
     $sumsPath = Join-Path $tmpDir "SHA256SUMS.txt"
 
     if ($FromDir) {
-        Copy-Item (Join-Path $FromDir $archive) $archivePath
-        Copy-Item (Join-Path $FromDir "SHA256SUMS.txt") $sumsPath
+        Copy-Item -LiteralPath (Join-Path $FromDir $archive) $archivePath
+        Copy-Item -LiteralPath (Join-Path $FromDir "SHA256SUMS.txt") $sumsPath
     } else {
         $baseUrl = "https://github.com/$Repo/releases/download/$tag"
-        Invoke-WebRequest -Uri "$baseUrl/$archive" -OutFile $archivePath
-        Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS.txt" -OutFile $sumsPath
+        Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/$archive" -OutFile $archivePath
+        Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/SHA256SUMS.txt" -OutFile $sumsPath
     }
 
     $expected = $null
