@@ -12,16 +12,25 @@
 //!
 //! Append one candidate per supported C/C++ release, with the original ecosystem
 //! name, normalized version and license, feed provenance, supported build backend
-//! and dependencies using their ecosystem names. Supply a strict HTTPS source URL
-//! for a .tar.gz/.tgz, .tar.xz, or ZIP. Provide hex SHA-256/SHA-512 for those exact
-//! bytes, or a legacy hex SHA-1 (download check only). The importer downloads and
-//! verifies the archive against the expected hash; scanners need not download it.
+//! and dependencies using their ecosystem names. Supply the original archive URL
+//! and hex SHA-256/SHA-512 for those exact bytes (including repacked archives),
+//! or a legacy hex SHA-1 (download check only). Scanners need not download it.
+//! The importer verifies the expected hash before emitting SHA-256 and BLAKE3.
 //! If no upstream hash exists, set `allow_unpinned` only for a version-specific
-//! upstream archive. Its computed pin is recorded and ranks below an upstream pin.
+//! HTTPS upstream archive. Its computed pin is recorded and ranks below an
+//! upstream pin. Once published, the pin is immutable.
+//!
+//! Staging supports .tar.gz/.tgz, .tar.xz and ZIP. The extended adapter contract
+//! also permits .tar.bz2 and .tar.zst once staging support lands; skip .tar.lz
+//! until it has a supported decoder. For a pinned source listed as HTTP, adapters
+//! may retain the original URL; the planned HTTPS upgrade must use the HTTPS form
+//! or a known HTTPS mirror and verify the original pin, never fetch or publish HTTP.
+//! Until upgrade support lands, supply a known HTTPS URL or skip with a reason.
+//!
 //! For cppget only consider original upstream sources with a supported backend,
-//! never build2 repacks. Include the
-//! homepage and project repository when known. Leave Repology identity unset if
-//! unknown; Repology supplies identity and version signals, not recipes or hashes.
+//! never build2 repacks. Include the homepage and project repository when known.
+//! Leave the Repology identity unset if unknown; Repology supplies identity and
+//! version signals, not recipes or hashes.
 //!
 //! Append a quarantine entry for each unsupported or invalid C/C++ recipe or
 //! release, then continue. Skip unrelated packages; return `Err` for source-wide
