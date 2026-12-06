@@ -1,6 +1,6 @@
-# Dorn
+<h1 align="center"><img src="assets/dorn-wordmark.svg" alt="Dorn" width="280"></h1>
 
-A fast, deterministic package manager for C and C++.
+<p align="center">A fast, deterministic package manager for C and C++.</p>
 
 [![CI](https://github.com/dorn-project/dorn/actions/workflows/ci.yml/badge.svg)](https://github.com/dorn-project/dorn/actions/workflows/ci.yml)
 [![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
