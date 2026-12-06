@@ -61,8 +61,17 @@ def _make_subset_commit(mirror, base_commit, keep_count, must_keep=()):
         ["git", "-C", str(mirror), "hash-object", "-w", "--stdin"],
         input=manifest_bytes,
     ).decode().strip()
+    pkg_entries = subprocess.check_output(
+        ["git", "-C", str(mirror), "ls-tree", f"{base_commit}:git-index/v1/packages"],
+        text=True,
+    ).splitlines()
+    kept_entries = [
+        line for line in pkg_entries
+        if line.split("\t", 1)[1].removesuffix(".json") in kept
+    ]
     pkgs_tree = subprocess.check_output(
-        ["git", "-C", str(mirror), "rev-parse", f"{base_commit}:git-index/v1/packages"],
+        ["git", "-C", str(mirror), "mktree"],
+        input="\n".join(kept_entries) + "\n",
         text=True,
     ).strip()
     v1_tree = subprocess.check_output(

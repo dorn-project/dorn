@@ -114,10 +114,10 @@ Measured against local bare mirrors of the unsigned `dorn-project/registry` snap
 
 | Workload | Wall (s) | Peak RSS (MiB) | Locked pkgs | Cache (MiB) |
 | --- | ---: | ---: | ---: | ---: |
-| `cold-clone-1pkg (834-pkg index)` | **0.243** [0.219, 0.250] | **10.13** | 3 | **0.34** |
-| `cold-clone-20pkg (834-pkg index)` | **0.871** [0.691, 1.318] | **10.75** | 29 | **0.38** |
-| `incremental-sync-20pkg (651->834 pkgs)` | **0.400** [0.341, 0.504] | **10.63** | 29 | **0.42** |
-| `offline-lock-20pkg (834-pkg index)` | **0.283** [0.259, 0.986] | **10.63** | 29 | **0.38** |
+| `cold-clone-1pkg (834-pkg index)` | **0.197** [0.178, 0.224] | **10.25** | 3 | **0.34** |
+| `cold-clone-20pkg (834-pkg index)` | **0.714** [0.669, 0.919] | **10.38** | 29 | **0.38** |
+| `incremental-sync-20pkg (651->834 pkgs)` | **0.332** [0.304, 0.346] | **10.75** | 29 | **0.44** |
+| `offline-lock-20pkg (834-pkg index)` | **0.221** [0.199, 0.267] | **10.63** | 29 | **0.38** |
 
 ## Measured Hot-Path Optimizations
 
