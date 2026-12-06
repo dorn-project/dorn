@@ -3,6 +3,8 @@
 
 import random
 
+from bench.compare import check
+
 
 def variant_cost(variant):
     profiles = variant["cached_abis"]
