@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 228" role="img" aria-labelledby="title desc">
+<title id="title">Cache and installation storage</title>
+<desc id="desc">zlib, fmt, LZ4 · Linux x86-64 · three trials</desc>
+<style>
+  svg { font-family: system-ui, sans-serif; }
+  text { fill: #222a34; font-size: 17px; }
+  .title { font-size: 23px; font-weight: 700; }
+  .note, .tick { fill: #505e70; font-size: 15px; }
+  .head { font-weight: 650; }
+  .axis { stroke: #84909e; stroke-opacity: .45; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e8edf2; }
+    .note, .tick { fill: #b4bfcb; }
+    .axis { stroke: #a7b3bf; }
+  }
+</style>
+<text x="16" y="30" class="title" text-anchor="start">Cache and installation storage</text>
+<text x="16" y="54" class="note" text-anchor="start">zlib, fmt, LZ4 · Linux x86-64 · three trials</text>
+<line class="axis" x1="140" y1="73" x2="140" y2="181"/>
+<text x="140" y="197" class="tick" text-anchor="middle">0</text>
+<line class="axis" x1="224" y1="73" x2="224" y2="181"/>
+<text x="224" y="197" class="tick" text-anchor="middle">20</text>
+<line class="axis" x1="308" y1="73" x2="308" y2="181"/>
+<text x="308" y="197" class="tick" text-anchor="middle">40</text>
+<line class="axis" x1="391" y1="73" x2="391" y2="181"/>
+<text x="391" y="197" class="tick" text-anchor="middle">60</text>
+<line class="axis" x1="475" y1="73" x2="475" y2="181"/>
+<text x="475" y="197" class="tick" text-anchor="middle">80</text>
+<text x="16" y="90" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="78" width="76.23" height="14" fill="#078b83" opacity="1"/>
+<rect x="216.23" y="78" width="5.19" height="14" fill="#078b83" opacity="0.48"/>
+<text x="628" y="90" class="" text-anchor="end">18.204 + 1.239</text>
+<text x="16" y="117" class="" text-anchor="start">Conan</text>
+<rect x="140" y="105" width="108.97" height="14" fill="#657a91" opacity="1"/>
+<rect x="248.97" y="105" width="5.81" height="14" fill="#657a91" opacity="0.48"/>
+<text x="628" y="117" class="" text-anchor="end">26.023 + 1.388</text>
+<text x="16" y="144" class="" text-anchor="start">vcpkg</text>
+<rect x="140" y="132" width="146.01" height="14" fill="#81838f" opacity="1"/>
+<rect x="286.01" y="132" width="19.74" height="14" fill="#81838f" opacity="0.48"/>
+<text x="628" y="144" class="" text-anchor="end">34.867 + 4.715</text>
+<text x="16" y="171" class="" text-anchor="start">Spack</text>
+<rect x="140" y="159" width="261.69" height="14" fill="#626873" opacity="1"/>
+<rect x="401.69" y="159" width="8.16" height="14" fill="#626873" opacity="0.48"/>
+<text x="628" y="171" class="" text-anchor="end">62.492 + 1.948</text>
+<text x="336" y="215" class="note" text-anchor="middle">Median MiB · cache + prefix</text>
+</svg>

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 228" role="img" aria-labelledby="title desc">
+<title id="title">Installation / deployment</title>
+<desc id="desc">zlib, fmt, LZ4 · Linux x86-64 · three trials</desc>
+<style>
+  svg { font-family: system-ui, sans-serif; }
+  text { fill: #222a34; font-size: 17px; }
+  .title { font-size: 23px; font-weight: 700; }
+  .note, .tick { fill: #505e70; font-size: 15px; }
+  .head { font-weight: 650; }
+  .axis { stroke: #84909e; stroke-opacity: .45; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e8edf2; }
+    .note, .tick { fill: #b4bfcb; }
+    .axis { stroke: #a7b3bf; }
+  }
+</style>
+<text x="16" y="30" class="title" text-anchor="start">Installation / deployment</text>
+<text x="16" y="54" class="note" text-anchor="start">zlib, fmt, LZ4 · Linux x86-64 · three trials</text>
+<line class="axis" x1="140" y1="73" x2="140" y2="181"/>
+<text x="140" y="197" class="tick" text-anchor="middle">0.001</text>
+<line class="axis" x1="218" y1="73" x2="218" y2="181"/>
+<text x="218" y="197" class="tick" text-anchor="middle">0.01</text>
+<line class="axis" x1="297" y1="73" x2="297" y2="181"/>
+<text x="297" y="197" class="tick" text-anchor="middle">0.1</text>
+<line class="axis" x1="375" y1="73" x2="375" y2="181"/>
+<text x="375" y="197" class="tick" text-anchor="middle">1</text>
+<line class="axis" x1="454" y1="73" x2="454" y2="181"/>
+<text x="454" y="197" class="tick" text-anchor="middle">10</text>
+<line class="axis" x1="532" y1="73" x2="532" y2="181"/>
+<text x="532" y="197" class="tick" text-anchor="middle">100</text>
+<text x="16" y="90" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="78" width="88.94" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="90" class="" text-anchor="end">0.014</text>
+<text x="16" y="117" class="" text-anchor="start">Conan</text>
+<rect x="140" y="105" width="197.56" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="117" class="" text-anchor="end">0.331</text>
+<text x="16" y="144" class="" text-anchor="start">vcpkg</text>
+<text x="146" y="144" class="note" text-anchor="start">Not measured</text>
+<text x="16" y="171" class="" text-anchor="start">Spack</text>
+<rect x="140" y="159" width="242.49" height="14" fill="#626873" opacity="1"/>
+<text x="628" y="171" class="" text-anchor="end">1.239</text>
+<text x="336" y="215" class="note" text-anchor="middle">Median seconds · logarithmic scale</text>
+</svg>

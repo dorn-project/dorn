@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 172" role="img" aria-labelledby="title desc">
+<title id="title">Offline Git resolution</title>
+<desc id="desc">Local Git transport · Linux x86-64 · five trials</desc>
+<style>
+  svg { font-family: system-ui, sans-serif; }
+  text { fill: #222a34; font-size: 17px; }
+  .title { font-size: 23px; font-weight: 700; }
+  .note, .tick { fill: #505e70; font-size: 15px; }
+  .head { font-weight: 650; }
+  .axis { stroke: #84909e; stroke-opacity: .45; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e8edf2; }
+    .note, .tick { fill: #b4bfcb; }
+    .axis { stroke: #a7b3bf; }
+  }
+</style>
+<text x="16" y="30" class="title" text-anchor="start">Offline Git resolution</text>
+<text x="16" y="54" class="note" text-anchor="start">Local Git transport · Linux x86-64 · five trials</text>
+<text x="16" y="87" class="head" text-anchor="start">offline-lock-20pkg (834-pkg index)</text>
+<line class="axis" x1="140" y1="98" x2="140" y2="125"/>
+<text x="140" y="141" class="tick" text-anchor="middle">0</text>
+<line class="axis" x1="218" y1="98" x2="218" y2="125"/>
+<text x="218" y="141" class="tick" text-anchor="middle">150</text>
+<line class="axis" x1="297" y1="98" x2="297" y2="125"/>
+<text x="297" y="141" class="tick" text-anchor="middle">300</text>
+<line class="axis" x1="375" y1="98" x2="375" y2="125"/>
+<text x="375" y="141" class="tick" text-anchor="middle">450</text>
+<line class="axis" x1="454" y1="98" x2="454" y2="125"/>
+<text x="454" y="141" class="tick" text-anchor="middle">600</text>
+<line class="axis" x1="532" y1="98" x2="532" y2="125"/>
+<text x="532" y="141" class="tick" text-anchor="middle">750</text>
+<text x="16" y="115" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="103" width="106.59" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="115" class="" text-anchor="end">203.941</text>
+<text x="336" y="159" class="note" text-anchor="middle">Median milliseconds</text>
+</svg>
