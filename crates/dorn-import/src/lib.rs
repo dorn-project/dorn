@@ -112,6 +112,7 @@ pub struct RunOptions {
     pub only_packages: BTreeSet<String>,
     pub cache_path: Option<PathBuf>,
     pub repology: Option<repology::Options>,
+    pub baseline: Option<ImportConfig>,
     /// Emit `packages/<name>/index.json` authoring inputs only (do not write `git-index/v1/packages/`),
     /// letting `dorn-index build` / `scripts/publish.sh` generate and sign `git-index/v1/**`.
     pub authoring_only: bool,
@@ -126,6 +127,7 @@ impl Default for RunOptions {
             only_packages: BTreeSet::new(),
             cache_path: None,
             repology: None,
+            baseline: None,
             authoring_only: false,
         }
     }
@@ -168,8 +170,44 @@ pub fn run_import(
         if !src.enabled {
             continue;
         }
+        let baseline = opts.baseline.as_ref().and_then(|config| {
+            config
+                .sources
+                .iter()
+                .find(|old| {
+                    old.enabled
+                        && old.ecosystem == src.ecosystem
+                        && old.upstream_url == src.upstream_url
+                })
+                .map(|source| (config, source))
+        });
+        if baseline.is_some_and(|(_, old)| old.upstream_revision == src.upstream_revision) {
+            continue;
+        }
         let before = raw_candidates.len();
-        scan_source(src, config, &mut raw_candidates, &mut quarantine)?;
+        if let Some((old_config, old)) = baseline {
+            let mut previous = Vec::new();
+            let mut current = Vec::new();
+            scan_source(old, old_config, &mut previous, &mut Vec::new())?;
+            scan_source(src, config, &mut current, &mut quarantine)?;
+            let mut previous_by_key = BTreeMap::<_, Vec<_>>::new();
+            for candidate in &mut previous {
+                candidate
+                    .upstream_revision
+                    .clone_from(&src.upstream_revision);
+                previous_by_key
+                    .entry((&candidate.upstream_name, &candidate.version))
+                    .or_default()
+                    .push(&*candidate);
+            }
+            raw_candidates.extend(current.into_iter().filter(|candidate| {
+                !previous_by_key
+                    .get(&(&candidate.upstream_name, &candidate.version))
+                    .is_some_and(|matches| matches.contains(&candidate))
+            }));
+        } else {
+            scan_source(src, config, &mut raw_candidates, &mut quarantine)?;
+        }
         let added = raw_candidates.len() - before;
         eprintln!(
             "[dorn-import] scanned {}: {} raw candidates",

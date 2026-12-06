@@ -348,6 +348,7 @@ patches:
         cache_path: Some(cache_path.clone()),
         authoring_only: false,
         repology: None,
+        baseline: None,
     };
 
     let stats = run_import(&cfg, &out, &opts).unwrap();
@@ -388,6 +389,15 @@ patches:
     assert_eq!(stats2.preserved_existing_releases, 6);
     let zlib_after = fs::read(&zlib_shard).unwrap();
     assert_eq!(zlib_before, zlib_after);
+
+    let mut advanced = cfg.clone();
+    advanced.sources[0].upstream_revision = "new-revision".into();
+    let incremental = RunOptions {
+        baseline: Some(cfg),
+        ..opts
+    };
+    let stats3 = run_import(&advanced, &out, &incremental).unwrap();
+    assert!(stats3.raw_candidates_by_ecosystem.is_empty());
 }
 
 #[test]
@@ -450,6 +460,7 @@ fn quarantines_archive_with_no_root_build_files() {
         cache_path: Some(cache_path),
         authoring_only: true,
         repology: None,
+        baseline: None,
     };
     let stats = run_import(&cfg, &out, &opts).unwrap();
     assert_eq!(stats.published_packages, 0);
