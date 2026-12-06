@@ -1,10 +1,84 @@
 //! Static reader for Debian Sources and debian/watch metadata.
 
-use std::{collections::BTreeMap, fmt::Write as _};
+use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
 use dorn_index::Backend;
 
-use crate::arch::{Recipe, Source, dependency_names, tool_backend};
+use crate::{
+    arch::{
+        Recipe, Scan, Source, archive_source, dependency_names, read_recipe, reject_other_language,
+        tool_backend,
+    },
+    model::{Ecosystem, QuarantineEntry, RawCandidate},
+};
+
+/// Scan a pinned, decompressed Debian `Sources` index at the snapshot root.
+/// Materialize each package's `debian/watch` and optionally `copyright` and `rules`
+/// under `metadata/<Package>/<Version>/debian/`, using the exact index version (including epoch).
+pub fn scan_debian(
+    root: &Path,
+    upstream_url: &str,
+    upstream_revision: &str,
+    candidates: &mut Vec<RawCandidate>,
+    quarantine: &mut Vec<QuarantineEntry>,
+) -> Result<(), String> {
+    let root = fs::canonicalize(root).map_err(|e| format!("resolve {}: {e}", root.display()))?;
+    let sources = read_recipe(&root.join("Sources"))?.replace("\r\n", "\n");
+    let mut scan = Scan::new(
+        &root,
+        Ecosystem::Debian,
+        upstream_url,
+        upstream_revision,
+        candidates,
+        quarantine,
+    );
+    for (i, stanza) in sources
+        .split("\n\n")
+        .filter(|s| !s.trim().is_empty())
+        .enumerate()
+    {
+        let reference = format!("Sources#{}", i + 1);
+        let fields = control(stanza);
+        let get = |key| fields.as_ref().ok()?.get(key).map(String::as_str);
+        let name = get("Package")
+            .or_else(|| get("Source"))
+            .unwrap_or("<unknown>");
+        let version = get("Version");
+        let recipe = (|| {
+            fields.as_ref().map_err(Clone::clone)?;
+            let version = version.ok_or("missing Debian source version")?;
+            let component = |s: &str| {
+                s.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b":.+-~".contains(&b))
+            };
+            if !component(name) || !component(version) {
+                return Err("invalid Debian package or version path component".into());
+            }
+            let metadata = root
+                .join("metadata")
+                .join(name)
+                .join(version)
+                .join("debian");
+            let metadata = fs::canonicalize(&metadata)
+                .map_err(|e| format!("resolve Debian metadata {}: {e}", metadata.display()))?;
+            if !metadata.starts_with(&root) {
+                return Err("Debian metadata escapes snapshot root".into());
+            }
+            let watch = read_recipe(&metadata.join("watch"))?;
+            let optional = |file| {
+                let path = metadata.join(file);
+                match path.symlink_metadata() {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+                    _ => read_recipe(&path),
+                }
+            };
+            parse_debian(stanza, &watch, &optional("copyright")?, &optional("rules")?)
+        })();
+        scan.push(&reference, name, version, recipe);
+    }
+    Ok(())
+}
 
 pub(crate) fn parse_debian(
     stanza: &str,
@@ -19,12 +93,21 @@ pub(crate) fn parse_debian(
         .ok_or("missing Debian source name")?;
     let version = get("Version").ok_or("missing Debian source version")?;
     let version = version.split_once(':').map_or(version, |(_, v)| v);
-    let (version, _) = version
+    let (debian_version, _) = version
         .rsplit_once('-')
         .ok_or("Debian native source has no upstream orig archive")?;
-    let archive_prefix = format!("{name}_{version}.orig.tar.");
+    let version = debian_version
+        .split_once("+really")
+        .map_or(debian_version, |(_, version)| version);
+    let version = ["+dfsg", ".dfsg", "~dfsg", "+ds", ".ds", "~ds", "+repack"]
+        .iter()
+        .fold(version, |version, marker| {
+            version.split_once(marker).map_or(version, |(v, _)| v)
+        });
+    let repacked = version != debian_version;
+    let archive_prefix = format!("{name}_{debian_version}.orig.tar.");
     let mut orig = None;
-    let component_prefix = format!("{name}_{version}.orig-");
+    let component_prefix = format!("{name}_{debian_version}.orig-");
     for line in get("Checksums-Sha256")
         .unwrap_or("")
         .lines()
@@ -52,6 +135,7 @@ pub(crate) fn parse_debian(
                 (!dep.contains(['|', '[', '<'])).then_some(dep.split(':').next()?)
             }),
     );
+    reject_other_language(name, &deps)?;
     let backend = rules
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
@@ -75,7 +159,7 @@ pub(crate) fn parse_debian(
         version: version.into(),
         license,
         homepage: get("Homepage").map(str::to_owned),
-        source: Source::new(&url, Some(pin), None)?,
+        source: Source::new(&url, [None, (!repacked).then_some(pin), None], repacked)?,
         backend,
         language: None,
         dependencies: deps
@@ -114,12 +198,22 @@ fn watch_url(watch: &str, version: &str) -> Result<String, String> {
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
         .flat_map(str::split_whitespace)
-        .filter(|word| word.starts_with("https://"));
-    let url = urls.next().ok_or("no HTTPS URL in Debian watch")?;
+        .filter(|word| word.starts_with("https://") || word.starts_with("http://"));
+    let url = urls.next().ok_or("no HTTP(S) URL in Debian watch")?;
     if urls.next().is_some() {
-        return Err("multiple HTTPS URLs in Debian watch".into());
+        return Err("multiple HTTP(S) URLs in Debian watch".into());
     }
-    if crate::archive::has_supported_archive_ext(url) && url.contains(version) {
+    if archive_source(url)
+        && url::Url::parse(url).is_ok_and(|parsed| {
+            let path = parsed
+                .path()
+                .strip_suffix("/download")
+                .unwrap_or(parsed.path());
+            path.rsplit('/')
+                .next()
+                .is_some_and(|filename| filename.contains(version))
+        })
+    {
         return Ok(url.into());
     }
     if let Some(repo) = url
