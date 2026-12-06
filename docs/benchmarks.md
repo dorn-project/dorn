@@ -110,7 +110,7 @@ Per-package Dorn cold compile times (sequential sum `81.107 s`) are recorded in 
 
 ### Native Git Registry Benchmarks (`dorn-project/registry`, 5 repeats)
 
-Measured against local bare mirrors of real signed `dorn-project/registry` commits (`85a6d22` sequence 1 with 651 packages -> `99757f1` sequence 2 with 834 packages), using release `dorn lock` / `dorn --offline lock`.
+Measured against local bare mirrors of real `dorn-project/registry` commits (`85a6d22` sequence 1 with 651 packages -> `99757f1` sequence 2 with 834 packages), using release `dorn lock` / `dorn --offline lock`.
 
 | Workload | Wall (s) | Peak RSS (MiB) | Locked pkgs | Cache (MiB) |
 | --- | ---: | ---: | ---: | ---: |
