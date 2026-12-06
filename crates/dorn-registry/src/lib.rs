@@ -1,5 +1,6 @@
 //! Provides package metadata and imports source blobs into CAS. Does not resolve versions or unpack sources.
 
+mod archive_response;
 pub mod foreign;
 mod git;
 mod local;
@@ -29,6 +30,8 @@ pub enum Error {
     Relock(Box<PackageId>),
     #[error("source checksum mismatch: expected {expected}, got {actual}")]
     Checksum { expected: Digest, actual: Digest },
+    #[error("expected an archive, got {received} from {url}")]
+    UnexpectedArchiveResponse { url: String, received: String },
     #[error(transparent)]
     Cas(#[from] dorn_cas::Error),
     #[error("registry request for {url}: {message}")]

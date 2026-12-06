@@ -291,6 +291,23 @@ fn empty_local_build_exports_an_empty_database() {
 }
 
 #[test]
+fn install_with_no_lock_hides_solver_status_unless_verbose() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let host = dorn_core::Target::host();
+    fs::write(
+        dir.join("dorn.toml"),
+        format!("[package]\nname = 'empty'\nversion = '1.0.0'\ntargets = ['{host}']\n"),
+    )
+    .unwrap();
+    let output = success(dorn(dir, &["--offline", "install"]));
+    assert!(!output.contains("solver:"), "{output}");
+    fs::remove_file(dir.join("dorn.lock")).unwrap();
+    let output = success(dorn(dir, &["--offline", "-v", "install"]));
+    assert!(output.contains("solver:"), "{output}");
+}
+
+#[test]
 #[ignore = "requires a native toolchain supported by Dorn"]
 fn adaptive_lock_prefers_a_cached_compatible_version() {
     let temp = tempfile::tempdir().unwrap();
@@ -462,7 +479,7 @@ fn relock_does_not_replace_a_buildable_lock_with_a_cycle() {
         )
         .unwrap();
     }
-    let output = success(dorn(dir, &["--offline", "lock"]));
+    let output = success(dorn(dir, &["--offline", "-v", "lock"]));
     assert!(output.contains("pubgrub fallback"), "{output}");
     assert_eq!(fs::read(lock_path).unwrap(), baseline);
 }
@@ -491,7 +508,7 @@ fn lock_resolves_default_targets_without_a_toolchain() {
             Command::new(env!("CARGO_BIN_EXE_dorn"))
                 .env_clear()
                 .current_dir(dir)
-                .args(["--cache-dir", ".dorn/cache", "--offline", "lock"])
+                .args(["--cache-dir", ".dorn/cache", "--offline", "-v", "lock"])
                 .output()
                 .unwrap(),
         );
@@ -524,7 +541,7 @@ fn lock_resolves_without_a_target_toolchain() {
             .env_clear()
             .env("CC", dir.join("missing-compiler"))
             .current_dir(dir)
-            .args(["--cache-dir", ".dorn/cache", "--offline", "lock"])
+            .args(["--cache-dir", ".dorn/cache", "--offline", "-v", "lock"])
             .output()
             .unwrap(),
     );
@@ -555,7 +572,7 @@ fn relock_does_not_replace_a_locked_release_with_an_unsupported_backend() {
         first + &release("2.0.0", "unsupported-test-backend"),
     )
     .unwrap();
-    let output = success(dorn(dir, &["--offline", "lock"]));
+    let output = success(dorn(dir, &["--offline", "-v", "lock"]));
     assert!(output.contains("pubgrub fallback"), "{output}");
     assert_eq!(fs::read(lock).unwrap(), baseline);
 }
@@ -706,7 +723,7 @@ fn adaptive_lock_rejects_autotools_on_windows_targets() {
             ),
         )
         .unwrap();
-        let output = success(dorn(dir, &["--offline", "lock"]));
+        let output = success(dorn(dir, &["--offline", "-v", "lock"]));
         if target == "x86_64-windows-msvc" {
             assert!(
                 output.contains("solver: resolvo fallback (unsupported build backend autotools"),
@@ -748,7 +765,7 @@ fn lock_accepts_a_pinned_prerelease() {
         ),
     )
     .unwrap();
-    let output = success(dorn(dir, &["--offline", "lock"]));
+    let output = success(dorn(dir, &["--offline", "-v", "lock"]));
     assert!(output.contains("solver: exact (auto:"), "{output}");
     assert!(
         fs::read_to_string(dir.join("dorn.lock"))
@@ -793,7 +810,7 @@ fn lock_ignores_out_of_range_releases() {
             }
         }
         fs::write(registry.join("index/a.toml"), index).unwrap();
-        let output = success(dorn(dir, &["--offline", "lock"]));
+        let output = success(dorn(dir, &["--offline", "-v", "lock"]));
         assert!(output.contains("solver: exact (auto:"), "{output}");
         fs::remove_file(dir.join("dorn.lock")).unwrap();
     }
@@ -829,7 +846,8 @@ fn offline_lock_is_deterministic_and_fallback_is_explicit() {
     .unwrap();
     let path = dir.join("dorn.lock");
     fs::remove_file(&path).unwrap();
-    success(dorn(dir, &["--offline", "lock"]));
+    let output = success(dorn(dir, &["--offline", "lock"]));
+    assert!(!output.contains("solver:"), "{output}");
     let default = fs::read(&path).unwrap();
     for _ in 0..2 {
         fs::remove_file(&path).unwrap();
@@ -839,7 +857,8 @@ fn offline_lock_is_deterministic_and_fallback_is_explicit() {
         assert!(output.contains("solver: exact ("), "{output}");
         assert_eq!(fs::read(&path).unwrap(), default);
     }
-    success(dorn(dir, &["--offline", "lock", "--locked"]));
+    let output = success(dorn(dir, &["--offline", "lock", "--locked"]));
+    assert!(!output.contains("solver:"), "{output}");
     assert_eq!(fs::read(&path).unwrap(), default);
     let index = registry.join("index/test/lib.toml");
     let mut data = fs::read_to_string(&index).unwrap();
@@ -851,7 +870,7 @@ fn offline_lock_is_deterministic_and_fallback_is_explicit() {
         "version = '^1', features = ['f'], registry",
     );
     fs::write(path, data).unwrap();
-    let output = success(dorn(dir, &["--offline", "lock"]));
+    let output = success(dorn(dir, &["--offline", "-v", "lock"]));
     assert!(output.contains("solver: pubgrub fallback"), "{output}");
     assert!(
         output.contains("preserving prior lock selections"),
@@ -877,7 +896,7 @@ fn fast_fallback_rejects_a_seed_with_an_unsupported_backend() {
         format!("[[version]]\nversion = '1.0.0'\nchecksum = '{digest}'\narchive = 'a.tar'\nbuild = {{ backend = 'unsupported-test-backend' }}\n"),
     )
     .unwrap();
-    let output = success(dorn(dir, &["--offline", "lock"]));
+    let output = success(dorn(dir, &["--offline", "-v", "lock"]));
     assert!(output.contains("solver: pubgrub fallback"), "{output}");
 }
 
@@ -903,7 +922,7 @@ fn lock_rejects_msbuild_candidates_on_unsupported_platforms() {
             format!("[package]\nname = 'consumer'\nversion = '1.0.0'\ntargets = ['{target}']\n[dependencies]\na = {{ version = '*', registry = 'local' }}\n[registries.local]\nurl = 'registry'\n"),
         )
         .unwrap();
-        let output = success(dorn(dir, &["--offline", "lock"]));
+        let output = success(dorn(dir, &["--offline", "-v", "lock"]));
         assert!(
             output.contains("fallback (unsupported build backend msbuild"),
             "{target}: {output}"
@@ -970,7 +989,7 @@ fn offline_adaptive_lock_reports_deterministic_solver_decisions() {
         if path.exists() {
             fs::remove_file(&path).unwrap();
         }
-        let output = success(dorn(dir, &["--offline", "lock"]));
+        let output = success(dorn(dir, &["--offline", "-v", "lock"]));
         let decision = output
             .lines()
             .find(|line| {

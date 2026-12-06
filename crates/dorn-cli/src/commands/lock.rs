@@ -189,7 +189,9 @@ fn lock_with(
         eprintln!("baseline {:.6}s", phase.elapsed().as_secs_f64());
     }
     let lock = if request.locked.is_some() {
-        println!("solver: pubgrub fallback (preserving prior lock selections)");
+        if verbose {
+            println!("solver: pubgrub fallback (preserving prior lock selections)");
+        }
         lock
     } else {
         optimize_or_fallback(
@@ -299,8 +301,8 @@ fn optimize_or_fallback(
     };
     match result {
         Ok((lock, mode, reason)) => {
-            println!("solver: {mode} ({reason})");
             if verbose {
+                println!("solver: {mode} ({reason})");
                 eprintln!("dorn lock: solver {mode}; {reason}");
             }
             lock
@@ -316,7 +318,9 @@ fn optimize_or_fallback(
                 reason
             };
             if let Some(lock) = checkpoint {
-                println!("solver: hybrid (retained blocker incumbent; {reason})");
+                if verbose {
+                    println!("solver: hybrid (retained blocker incumbent; {reason})");
+                }
                 return lock;
             }
             let mode = if baseline.resolvo {
@@ -324,8 +328,8 @@ fn optimize_or_fallback(
             } else {
                 "pubgrub"
             };
-            println!("solver: {mode} fallback ({reason})");
             if verbose {
+                println!("solver: {mode} fallback ({reason})");
                 eprintln!("dorn lock: using baseline lock; {reason}");
             }
             baseline.lock

@@ -22,7 +22,7 @@ use dorn_index::{
 use fs2::FileExt;
 use sha2::{Digest as _, Sha256, Sha512};
 
-use crate::{Error, Registry};
+use crate::{Error, Registry, archive_response};
 
 const MAX_METADATA_BYTES: u64 = 64 << 20;
 
@@ -638,7 +638,7 @@ impl GitRegistry {
         if response.status() != 200 {
             return Err(http(format!("HTTP {}", response.status())));
         }
-        io::copy(&mut response.into_body().into_reader(), sink)?;
+        io::copy(&mut archive_response::reader(response, url)?, sink)?;
         Ok(())
     }
 }

@@ -18,7 +18,7 @@ use ureq::Agent;
 use url::Url;
 
 use crate::{
-    Error, LocalRegistry, Registry, SparseHttpRegistry,
+    Error, LocalRegistry, Registry, SparseHttpRegistry, archive_response,
     local::inside,
     sparse::{http_error, is_http_url},
 };
@@ -290,7 +290,7 @@ impl ForeignRegistry {
         fs::create_dir_all(&self.archives)?;
         let mut temp = tempfile::NamedTempFile::new_in(&self.archives)?;
         let digest = pinned_copy(
-            response.into_body().into_reader(),
+            archive_response::reader(response, url.as_str())?,
             temp.as_file_mut(),
             &release.pin,
         )
