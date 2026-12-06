@@ -334,6 +334,8 @@ patches:
         ],
         canonical_names: BTreeMap::new(),
         wrapdb_licenses,
+        hunter_licenses: BTreeMap::new(),
+        cget_licenses: BTreeMap::new(),
         allow_packages: Vec::new(),
         deny_packages: Vec::new(),
         max_versions_per_package: None,
@@ -446,6 +448,8 @@ fn quarantines_archive_with_no_root_build_files() {
         }],
         canonical_names: BTreeMap::new(),
         wrapdb_licenses: BTreeMap::new(),
+        hunter_licenses: BTreeMap::new(),
+        cget_licenses: BTreeMap::new(),
         allow_packages: Vec::new(),
         deny_packages: Vec::new(),
         max_versions_per_package: None,
@@ -466,4 +470,52 @@ fn quarantines_archive_with_no_root_build_files() {
     assert_eq!(stats.published_packages, 0);
     let q_text = fs::read_to_string(out.join("import/reports/quarantine.json")).unwrap();
     assert!(q_text.contains("missing_root_build_file"));
+}
+
+#[test]
+fn cppget_original_archive_requires_a_supported_root_backend() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = root.path().join("packages.manifest");
+    let url = "https://example.org/demo-1.0.tar.gz";
+    fs::write(
+        &manifest,
+        format!(": 1\n:\nname: demo\nversion: 1.0\nlanguage: c++\nlicense: MIT\nsrc-url: {url}\n"),
+    )
+    .unwrap();
+    let cfg: ImportConfig = toml::from_str(&format!(
+        "[[sources]]\necosystem = 'build2'\npath = {:?}\nupstream_url = 'https://pkg.cppget.org/1/stable'\nupstream_revision = 'fixture'\n",
+        manifest.to_str().unwrap()
+    )).unwrap();
+    let cache_path = root.path().join("archive.json");
+    let opts = RunOptions {
+        verify_archives: false,
+        jobs: 1,
+        limit_packages: None,
+        only_packages: Default::default(),
+        cache_path: Some(cache_path.clone()),
+        authoring_only: true,
+        repology: None,
+        baseline: None,
+    };
+    for (file, expected) in [("README.md", 0), ("meson.build", 1)] {
+        let (bytes, hash, _) = make_tar_gz_with_file("demo", file, b"fixture");
+        let mut cache = ArchiveCache::default();
+        cache.entries.insert(
+            format!("{url}|||computed"),
+            verify_archive_bytes(&bytes, Some(&hash), None).unwrap(),
+        );
+        cache.save(&cache_path).unwrap();
+        let out = root.path().join(file);
+        assert_eq!(
+            run_import(&cfg, &out, &opts).unwrap().published_releases,
+            expected
+        );
+        if expected == 1 {
+            let shard = fs::read_to_string(out.join("packages/demo/index.json")).unwrap();
+            assert!(shard.contains("\"backend\":\"meson\""));
+        } else {
+            let report = fs::read_to_string(out.join("import/reports/quarantine.json")).unwrap();
+            assert!(report.contains("missing_root_build_file"));
+        }
+    }
 }

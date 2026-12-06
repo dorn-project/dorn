@@ -306,6 +306,7 @@ fn parse_spack_package(
             sha1: None,
             allow_unpinned: false,
             backend,
+            detect_backend: false,
             options: BTreeMap::new(),
             patches: Vec::new(),
             dependencies: deps.clone(),

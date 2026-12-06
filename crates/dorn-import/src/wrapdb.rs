@@ -198,6 +198,7 @@ pub fn scan_wrapdb(
             sha1: None,
             allow_unpinned: false,
             backend: Backend::Meson,
+            detect_backend: false,
             options: BTreeMap::new(),
             patches: Vec::new(),
             dependencies: Vec::new(),

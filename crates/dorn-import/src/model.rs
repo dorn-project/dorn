@@ -97,6 +97,8 @@ pub struct RawCandidate {
     /// Opt in only for a version-specific upstream source with no available upstream pin.
     pub allow_unpinned: bool,
     pub backend: Backend,
+    /// Infer the backend from verified archive root markers; if language is absent, require C/C++ corroboration.
+    pub detect_backend: bool,
     pub options: BTreeMap<String, String>,
     pub patches: Vec<RawPatch>,
     pub dependencies: Vec<RawDependency>,

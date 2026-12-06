@@ -1,0 +1,8 @@
+[
+  {"name":"tiny","desc":"A C++ library","license":"MIT","homepage":"https://example.org",
+    "versions":{"stable":"1.0"},"urls":{"stable":{"url":"https://example.org/tiny-1.0.tar.gz","checksum":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+    "build_dependencies":["cmake"],"dependencies":["dep"]},
+  {"name":"bottle-only","versions":{"stable":"1.0"},
+    "urls":{"stable":{"url":"https://example.org/bottle-only-1.0.tar.gz","checksum":null}},
+    "bottle":{"stable":{"files":{"arm64":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}
+]

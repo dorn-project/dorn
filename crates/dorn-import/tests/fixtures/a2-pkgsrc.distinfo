@@ -1,0 +1,4 @@
+BLAKE2s (tiny-1.0.tar.gz) = cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+SHA512 (tiny-1.0.tar.gz) = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+Size (tiny-1.0.tar.gz) = 123
+SHA1 (patch-CMakeLists.txt) = dddddddddddddddddddddddddddddddddddddddd

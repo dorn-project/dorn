@@ -264,6 +264,7 @@ pub fn scan_conan_center(
                 sha1: None,
                 allow_unpinned: false,
                 backend: folder_data.backend,
+                detect_backend: false,
                 options: folder_data.options.clone(),
                 patches,
                 dependencies: folder_data.dependencies.clone(),
