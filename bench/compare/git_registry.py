@@ -99,6 +99,7 @@ def git_registry_suite(session_cls, failed, dorn_cmd, scratch, registry_repo, re
                 print(f"git-registry: {label} {i + 1}/{repeat}", flush=True)
                 slug = f"{mode}-{len(roots)}-{i + 1}"
                 session = session_cls("dorn", dorn_cmd, scratch / slug)
+                session.env["DORN_OFFLINE"] = "0"
                 work = session.work
                 cache = work / "dorn-cache"
                 mirror = work / "registry.git"
