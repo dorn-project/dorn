@@ -239,7 +239,10 @@ fn load(root: &Path, path: &Path, r: &mut Recipe, depth: u8) -> Result<(), Skip>
     let resolved = fs::canonicalize(path)
         .map_err(|e| skip("parse_error", format!("resolve {}: {e}", path.display())))?;
     if !resolved.starts_with(root) {
-        return Err(skip("parse_error", "Yocto recipe or include escapes snapshot"));
+        return Err(skip(
+            "parse_error",
+            "Yocto recipe or include escapes snapshot",
+        ));
     }
     let text = fs::read_to_string(resolved)
         .map_err(|e| skip("parse_error", format!("read {}: {e}", path.display())))?;
