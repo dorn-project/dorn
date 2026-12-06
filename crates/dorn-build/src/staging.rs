@@ -9,6 +9,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
+use bzip2::read::MultiBzDecoder;
 use dorn_cas::LocalCas;
 use dorn_core::{Digest, SourceId};
 use flate2::read::MultiGzDecoder;
@@ -26,7 +27,7 @@ pub enum Error {
     Zip(#[from] zip::result::ZipError),
     #[error(transparent)]
     Cas(#[from] dorn_cas::Error),
-    #[error("expected a gzip- or xz-compressed tar or ZIP archive")]
+    #[error("expected a gzip, xz, bzip2 or zstd-compressed tar or ZIP archive")]
     UnsupportedArchive,
     #[error("staging destination already exists: {0:?}")]
     DestinationExists(PathBuf),
@@ -53,7 +54,7 @@ pub struct SourceSidecars {
     pub patches: Vec<Vec<u8>>,
 }
 
-/// Stage a verified tar.gz, tar.xz or ZIP. Strip a single enclosing directory, if present.
+/// Stage a verified archive. Strip a single enclosing directory, if present.
 /// The destination's parent must exist and the destination must not exist.
 pub fn stage_source(
     cas: &LocalCas,
@@ -109,6 +110,12 @@ pub fn stage_source_with(
             let stream = Stream::new_stream_decoder(128 * 1024 * 1024, CONCATENATED)
                 .map_err(io::Error::from)?;
             extraction.tar(XzDecoder::new_stream(source, stream))?;
+        }
+        [b'B', b'Z', b'h', ..] => extraction.tar(MultiBzDecoder::new(source))?,
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => {
+            let mut decoder = zstd::stream::read::Decoder::with_buffer(source)?;
+            decoder.window_log_max(27)?;
+            extraction.tar(decoder)?;
         }
         [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] => extraction.zip(source)?,
         _ => return Err(Error::UnsupportedArchive),

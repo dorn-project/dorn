@@ -54,6 +54,21 @@ fn stages_xz_with_the_same_tar_checks() {
 }
 
 #[test]
+fn stages_bzip2_and_zstd_tar_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    let cas = LocalCas::open(dir.path().join("cas")).unwrap();
+    let bytes = tar(&[("wrapper/main.c", EntryType::Regular, b"source")]);
+    let mut bzip = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+    io::copy(&mut MultiGzDecoder::new(bytes.as_slice()), &mut bzip).unwrap();
+    let zstd = zstd::stream::encode_all(MultiGzDecoder::new(bytes.as_slice()), 1).unwrap();
+    for (name, archive) in [("bz2", bzip.finish().unwrap()), ("zst", zstd)] {
+        let dest = dir.path().join(name);
+        stage_source(&cas, &cas.put_bytes(&archive).unwrap(), &dest).unwrap();
+        assert_eq!(fs::read(dest.join("main.c")).unwrap(), b"source");
+    }
+}
+
+#[test]
 fn stages_both_formats_and_strips_only_the_enclosing_directory() {
     let dir = tempfile::tempdir().unwrap();
     let cas = LocalCas::open(dir.path().join("cas")).unwrap();

@@ -180,8 +180,13 @@ pub fn normalize_homepage(raw: &str) -> Option<String> {
 
 /// Validate a strict HTTPS source archive URL (no userinfo, no fragment, no whitespace).
 pub fn validate_https_url(raw: &str) -> Option<String> {
+    validate_source_url(raw).filter(|url| url.starts_with("https://"))
+}
+
+/// Validate source metadata. HTTP URLs may only be used after a pinned HTTPS download.
+pub fn validate_source_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if !trimmed.starts_with("https://")
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://"))
         || trimmed
             .chars()
             .any(|c| c == '\\' || c.is_control() || c.is_whitespace())
@@ -189,7 +194,7 @@ pub fn validate_https_url(raw: &str) -> Option<String> {
         return None;
     }
     let url = Url::parse(trimmed).ok()?;
-    if url.scheme() != "https"
+    if !matches!(url.scheme(), "http" | "https")
         || url.host().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
