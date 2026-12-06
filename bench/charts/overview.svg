@@ -1,95 +1,76 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 587" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 622" role="img" aria-labelledby="title desc">
 <title id="title">Package manager performance</title>
 <desc id="desc">Linux x86-64 · production CLIs · median wall time</desc>
-<style>
-  svg { font-family: system-ui, sans-serif; }
-  text { fill: #222a34; font-size: 17px; }
-  .title { font-size: 23px; font-weight: 700; }
-  .note, .tick { fill: #505e70; font-size: 15px; }
-  .head { font-weight: 650; }
-  .axis { stroke: #84909e; stroke-opacity: .45; }
-  @media (prefers-color-scheme: dark) {
-    text { fill: #e8edf2; }
-    .note, .tick { fill: #b4bfcb; }
-    .axis { stroke: #a7b3bf; }
-  }
-</style>
-<text x="16" y="30" class="title" text-anchor="start">Package manager performance</text>
-<text x="16" y="54" class="note" text-anchor="start">Linux x86-64 · production CLIs · median wall time</text>
-<text x="16" y="87" class="head" text-anchor="start">Resolve · 64 packages, lower-only</text>
-<line class="axis" x1="140" y1="98" x2="140" y2="206"/>
-<text x="140" y="222" class="tick" text-anchor="middle">0.001</text>
-<line class="axis" x1="218" y1="98" x2="218" y2="206"/>
-<text x="218" y="222" class="tick" text-anchor="middle">0.01</text>
-<line class="axis" x1="297" y1="98" x2="297" y2="206"/>
-<text x="297" y="222" class="tick" text-anchor="middle">0.1</text>
-<line class="axis" x1="375" y1="98" x2="375" y2="206"/>
-<text x="375" y="222" class="tick" text-anchor="middle">1</text>
-<line class="axis" x1="454" y1="98" x2="454" y2="206"/>
-<text x="454" y="222" class="tick" text-anchor="middle">10</text>
-<line class="axis" x1="532" y1="98" x2="532" y2="206"/>
-<text x="532" y="222" class="tick" text-anchor="middle">100</text>
-<text x="16" y="115" class="" text-anchor="start">Dorn</text>
-<rect x="140" y="103" width="169.94" height="14" fill="#078b83" opacity="1"/>
-<text x="628" y="115" class="" text-anchor="end">0.147</text>
-<text x="16" y="142" class="" text-anchor="start">Conan</text>
-<rect x="140" y="130" width="237.60" height="14" fill="#657a91" opacity="1"/>
-<text x="628" y="142" class="" text-anchor="end">1.073</text>
-<text x="16" y="169" class="" text-anchor="start">vcpkg</text>
-<rect x="140" y="157" width="314.41" height="14" fill="#81838f" opacity="1"/>
-<text x="628" y="169" class="" text-anchor="end">10.239</text>
-<text x="16" y="196" class="" text-anchor="start">Spack</text>
-<rect x="140" y="184" width="332.71" height="14" fill="#626873" opacity="1"/>
-<text x="628" y="196" class="" text-anchor="end">17.527</text>
-<text x="16" y="254" class="head" text-anchor="start">Cold build · zlib, fmt, LZ4</text>
-<line class="axis" x1="140" y1="265" x2="140" y2="373"/>
-<text x="140" y="389" class="tick" text-anchor="middle">0.001</text>
-<line class="axis" x1="218" y1="265" x2="218" y2="373"/>
-<text x="218" y="389" class="tick" text-anchor="middle">0.01</text>
-<line class="axis" x1="297" y1="265" x2="297" y2="373"/>
-<text x="297" y="389" class="tick" text-anchor="middle">0.1</text>
-<line class="axis" x1="375" y1="265" x2="375" y2="373"/>
-<text x="375" y="389" class="tick" text-anchor="middle">1</text>
-<line class="axis" x1="454" y1="265" x2="454" y2="373"/>
-<text x="454" y="389" class="tick" text-anchor="middle">10</text>
-<line class="axis" x1="532" y1="265" x2="532" y2="373"/>
-<text x="532" y="389" class="tick" text-anchor="middle">100</text>
-<text x="16" y="282" class="" text-anchor="start">Dorn</text>
-<rect x="140" y="270" width="283.80" height="14" fill="#078b83" opacity="1"/>
-<text x="628" y="282" class="" text-anchor="end">4.168</text>
-<text x="16" y="309" class="" text-anchor="start">Conan</text>
-<rect x="140" y="297" width="317.38" height="14" fill="#657a91" opacity="1"/>
-<text x="628" y="309" class="" text-anchor="end">11.174</text>
-<text x="16" y="336" class="" text-anchor="start">vcpkg</text>
-<rect x="140" y="324" width="323.84" height="14" fill="#81838f" opacity="1"/>
-<text x="628" y="336" class="" text-anchor="end">13.508</text>
-<text x="16" y="363" class="" text-anchor="start">Spack</text>
-<rect x="140" y="351" width="347.64" height="14" fill="#626873" opacity="1"/>
-<text x="628" y="363" class="" text-anchor="end">27.174</text>
-<text x="16" y="421" class="head" text-anchor="start">Binary cache reuse · same libraries</text>
-<line class="axis" x1="140" y1="432" x2="140" y2="540"/>
-<text x="140" y="556" class="tick" text-anchor="middle">0.001</text>
-<line class="axis" x1="218" y1="432" x2="218" y2="540"/>
-<text x="218" y="556" class="tick" text-anchor="middle">0.01</text>
-<line class="axis" x1="297" y1="432" x2="297" y2="540"/>
-<text x="297" y="556" class="tick" text-anchor="middle">0.1</text>
-<line class="axis" x1="375" y1="432" x2="375" y2="540"/>
-<text x="375" y="556" class="tick" text-anchor="middle">1</text>
-<line class="axis" x1="454" y1="432" x2="454" y2="540"/>
-<text x="454" y="556" class="tick" text-anchor="middle">10</text>
-<line class="axis" x1="532" y1="432" x2="532" y2="540"/>
-<text x="532" y="556" class="tick" text-anchor="middle">100</text>
-<text x="16" y="449" class="" text-anchor="start">Dorn</text>
-<rect x="140" y="437" width="77.25" height="14" fill="#078b83" opacity="1"/>
-<text x="628" y="449" class="" text-anchor="end">0.01</text>
-<text x="16" y="476" class="" text-anchor="start">Conan</text>
-<rect x="140" y="464" width="197.76" height="14" fill="#657a91" opacity="1"/>
-<text x="628" y="476" class="" text-anchor="end">0.333</text>
-<text x="16" y="503" class="" text-anchor="start">vcpkg</text>
-<rect x="140" y="491" width="255.02" height="14" fill="#81838f" opacity="1"/>
-<text x="628" y="503" class="" text-anchor="end">1.79</text>
-<text x="16" y="530" class="" text-anchor="start">Spack</text>
-<rect x="140" y="518" width="257.43" height="14" fill="#626873" opacity="1"/>
-<text x="628" y="530" class="" text-anchor="end">1.921</text>
-<text x="336" y="574" class="note" text-anchor="middle">Seconds · logarithmic scale</text>
+<style>@font-face{font-family:'Inter';font-style:normal;font-weight:500;src:url(data:font/woff2;base64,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) format('woff2');}svg{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-weight:500;font-variant-numeric:tabular-nums lining-nums;font-feature-settings:'tnum' 1,'lnum' 1,'zero' 0;}text{fill:#18212b;}.title{font-size:19px;}.subtitle{fill:#57606a;font-size:12.5px;}.group{font-size:13px;}.label{font-size:13px;}.value{font-size:12.5px;}.status{fill:#57606a;font-size:12.5px;}.tick,.unit,.note{fill:#57606a;font-size:11.5px;}.grid{stroke:#d0d7de;stroke-opacity:.55;stroke-width:1;}.baseline{stroke:#8c959f;stroke-opacity:.8;stroke-width:1;}.bar-0{fill:#0b8a82;}.bar-1{fill:#6e7f91;}.bar-2{fill:#828e9b;}.bar-3{fill:#96a0ab;}.bar-4{fill:#a8b0b9;}.bar-secondary{opacity:.42;}@media(prefers-color-scheme:dark){text{fill:#f0f3f6;}.subtitle,.status,.tick,.unit,.note{fill:#9eaab8;}.grid{stroke:#3b444f;stroke-opacity:.55;}.baseline{stroke:#7d8997;stroke-opacity:.85;}.bar-0{fill:#1eb5aa;}.bar-1{fill:#7c8fa3;}.bar-2{fill:#6b7a8a;}.bar-3{fill:#5d6a78;}.bar-4{fill:#515c69;}}</style>
+<text x="24" y="32" class="title">Package manager performance</text>
+<text x="24" y="52" class="subtitle">Linux x86-64 · production CLIs · median wall time</text>
+<text x="24" y="89" class="group">Resolve · 64 packages, lower-only</text>
+<line class="baseline" x1="136.0" y1="98" x2="136.0" y2="210"/>
+<text x="136.0" y="226" class="tick" text-anchor="middle">0</text>
+<line class="grid" x1="246.0" y1="98" x2="246.0" y2="210"/>
+<text x="246.0" y="226" class="tick" text-anchor="middle">5</text>
+<line class="grid" x1="356.0" y1="98" x2="356.0" y2="210"/>
+<text x="356.0" y="226" class="tick" text-anchor="middle">10</text>
+<line class="grid" x1="466.0" y1="98" x2="466.0" y2="210"/>
+<text x="466.0" y="226" class="tick" text-anchor="middle">15</text>
+<line class="grid" x1="576.0" y1="98" x2="576.0" y2="210"/>
+<text x="576.0" y="226" class="tick" text-anchor="middle">20</text>
+<text x="24" y="116.5" class="label">Dorn</text>
+<rect x="136.00" y="105" width="3.24" height="14" class="bar-0"/>
+<text x="147.24" y="116.5" class="value">0.147 s</text>
+<text x="24" y="144.5" class="label">Conan</text>
+<rect x="136.00" y="133" width="23.61" height="14" class="bar-1"/>
+<text x="167.61" y="144.5" class="value">1.073 s</text>
+<text x="24" y="172.5" class="label">vcpkg</text>
+<rect x="136.00" y="161" width="225.27" height="14" class="bar-2"/>
+<text x="369.27" y="172.5" class="value">10.239 s</text>
+<text x="24" y="200.5" class="label">Spack</text>
+<rect x="136.00" y="189" width="385.60" height="14" class="bar-3"/>
+<text x="529.6" y="200.5" class="value">17.527 s</text>
+<text x="24" y="259" class="group">Cold build · zlib, fmt, LZ4</text>
+<line class="baseline" x1="136.0" y1="268" x2="136.0" y2="380"/>
+<text x="136.0" y="396" class="tick" text-anchor="middle">0</text>
+<line class="grid" x1="282.67" y1="268" x2="282.67" y2="380"/>
+<text x="282.67" y="396" class="tick" text-anchor="middle">10</text>
+<line class="grid" x1="429.33" y1="268" x2="429.33" y2="380"/>
+<text x="429.33" y="396" class="tick" text-anchor="middle">20</text>
+<line class="grid" x1="576.0" y1="268" x2="576.0" y2="380"/>
+<text x="576.0" y="396" class="tick" text-anchor="middle">30</text>
+<text x="24" y="286.5" class="label">Dorn</text>
+<rect x="136.00" y="275" width="61.13" height="14" class="bar-0"/>
+<text x="205.13" y="286.5" class="value">4.168 s</text>
+<text x="24" y="314.5" class="label">Conan</text>
+<rect x="136.00" y="303" width="163.88" height="14" class="bar-1"/>
+<text x="307.88" y="314.5" class="value">11.174 s</text>
+<text x="24" y="342.5" class="label">vcpkg</text>
+<rect x="136.00" y="331" width="198.12" height="14" class="bar-2"/>
+<text x="342.12" y="342.5" class="value">13.508 s</text>
+<text x="24" y="370.5" class="label">Spack</text>
+<rect x="136.00" y="359" width="398.55" height="14" class="bar-3"/>
+<text x="542.55" y="370.5" class="value">27.174 s</text>
+<text x="24" y="429" class="group">Binary cache reuse · same libraries</text>
+<line class="baseline" x1="136.0" y1="438" x2="136.0" y2="550"/>
+<text x="136.0" y="566" class="tick" text-anchor="middle">0</text>
+<line class="grid" x1="246.0" y1="438" x2="246.0" y2="550"/>
+<text x="246.0" y="566" class="tick" text-anchor="middle">0.5</text>
+<line class="grid" x1="356.0" y1="438" x2="356.0" y2="550"/>
+<text x="356.0" y="566" class="tick" text-anchor="middle">1.0</text>
+<line class="grid" x1="466.0" y1="438" x2="466.0" y2="550"/>
+<text x="466.0" y="566" class="tick" text-anchor="middle">1.5</text>
+<line class="grid" x1="576.0" y1="438" x2="576.0" y2="550"/>
+<text x="576.0" y="566" class="tick" text-anchor="middle">2.0</text>
+<text x="24" y="456.5" class="label">Dorn</text>
+<rect x="136.00" y="445" width="2.13" height="14" class="bar-0"/>
+<text x="146.13" y="456.5" class="value">0.010 s</text>
+<text x="24" y="484.5" class="label">Conan</text>
+<rect x="136.00" y="473" width="73.26" height="14" class="bar-1"/>
+<text x="217.26" y="484.5" class="value">0.333 s</text>
+<text x="24" y="512.5" class="label">vcpkg</text>
+<rect x="136.00" y="501" width="393.74" height="14" class="bar-2"/>
+<text x="537.74" y="512.5" class="value">1.790 s</text>
+<text x="24" y="540.5" class="label">Spack</text>
+<rect x="136.00" y="529" width="422.66" height="14" class="bar-3"/>
+<text x="566.66" y="540.5" class="value">1.921 s</text>
+<text x="356" y="584" class="unit" text-anchor="middle">Median wall time (s)</text>
+<text x="24" y="604" class="note">Lower is faster · linear zero-based scale per panel</text>
 </svg>
