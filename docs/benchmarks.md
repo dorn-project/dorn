@@ -110,14 +110,14 @@ Per-package Dorn cold compile times (sequential sum `81.107 s`) are recorded in 
 
 ### Native Git Registry Benchmarks (`dorn-project/registry`, 5 repeats)
 
-Measured against local bare mirrors of real `dorn-project/registry` commits (`85a6d22` sequence 1 with 651 packages -> `99757f1` sequence 2 with 834 packages) with `uploadpack.allowFilter=true` (true blobless partial clone), using release `dorn lock` / `dorn --offline lock`.
+Measured 2026-12-06 after PR #72 against local bare mirrors of real unsigned `dorn-project/registry` snapshots (`7f6d2e6` with 834 packages -> `c51c21a` with 836 packages) with `uploadpack.allowFilter=true` (true blobless partial clone), using release `dorn lock` / `dorn --offline lock`. The 20 roots resolve to 28 locked packages.
 
 | Workload | Wall (s) | Peak RSS (MiB) | Locked pkgs | Cache (MiB) |
 | --- | ---: | ---: | ---: | ---: |
-| `cold-clone-1pkg (834-pkg index)` | **0.167** [0.165, 0.175] | **10.50** | 3 | **0.34** |
-| `cold-clone-20pkg (834-pkg index)` | **0.672** [0.656, 0.741] | **10.75** | 29 | **0.39** |
-| `incremental-sync-20pkg (651->834 pkgs)` | **0.312** [0.282, 0.324] | **10.75** | 29 | **0.53** |
-| `offline-lock-20pkg (834-pkg index)` | **0.204** [0.192, 0.237] | **10.75** | 29 | **0.39** |
+| `cold-clone-1pkg (836-pkg index)` | **0.114** [0.112, 0.120] | **10.38** | 4 | **0.34** |
+| `cold-clone-20pkg (836-pkg index)` | **0.134** [0.131, 0.148] | **10.75** | 28 | **0.35** |
+| `incremental-sync-20pkg (834->836 pkgs)` | **0.078** [0.076, 0.083] | **10.75** | 28 | **0.49** |
+| `offline-lock-20pkg (836-pkg index)` | **0.034** [0.033, 0.040] | **11.00** | 28 | **0.35** |
 
 ## Measured Hot-Path Optimizations
 
@@ -132,3 +132,8 @@ Measured against local bare mirrors of real `dorn-project/registry` commits (`85
    - `dorn` cold build (`zlib` + `fmt` + `lz4`): `9.279 s` → `3.594–4.168 s` (~2.2–2.6× faster).
 3. **Dynamic wave-worker concurrency to prevent large-package starvation** (PR #66, `bench/compare/run.py --suite build-large`):
    - `dorn` 20-package cold build: `78.399 s` → `54.740 s` (-30.2%).
+4. **Batched Git registry reads and per-wave shard prefetch** (PR #72, `bench/compare/run.py --suite git-registry`, same snapshots as above):
+   - `cold-clone-20pkg`: `0.597 s` → `0.134 s` (-77.6%)
+   - `incremental-sync-20pkg`: `0.229 s` → `0.078 s` (-65.9%)
+   - `offline-lock-20pkg`: `0.138 s` → `0.034 s` (-75.4%)
+   - `cold-clone-1pkg`: `0.163 s` → `0.114 s` (-30.1%)
