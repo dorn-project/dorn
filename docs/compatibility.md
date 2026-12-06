@@ -28,7 +28,7 @@ every build variant.
 | `libuv` | libuv 1.51.0 | CMake; static | Local Dorn v1 | Pass | Pass | Pass |
 | `yaml_cpp` | yaml-cpp 0.8.0 | CMake; static | Local Dorn v1 | Pass | Pass (CMake policy minimum 3.5) | Pass (CMake policy minimum 3.5) |
 | `inih` | inih r58 | Meson; static C library only | Local Dorn v1 | Pass | Pass (`libinih.a`) | Pass |
-| `libogg` | libogg 1.3.5 | Autotools; static | Local Dorn v1 | Pass | Not applicable (Autotools backend) | Pass |
+| `libogg` | libogg 1.3.5 | Autotools (Unix), MSVC recipe (Windows); static | Local Dorn v1 | Pass | Untested | Pass |
 | `zstd` | zstd 1.5.7 | CMake; static, upstream CMake subdirectory | Local Dorn v1 | Pass | Pass | Pass |
 | `openssl` | OpenSSL 3.5.1 | Unix: Configure/Make; Windows: Configure `VC-WIN64A`/NMake; static, no apps or modules | Local Dorn v1 | Pass | Pass | Pass |
 | `libjpeg_turbo` | libjpeg-turbo 3.1.1 | CMake; static, no SIMD | Local Dorn v1 | Pass | Pass | Pass |

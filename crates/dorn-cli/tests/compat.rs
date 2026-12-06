@@ -669,7 +669,7 @@ fn vcpkg_json() {
 
 macro_rules! package {
     ($name:ident, $id:literal, $version:literal, $url:expr, $sha256:literal,
-        $backend:literal, $options:expr, $recipe:expr, $deps:expr) => {
+        $backend:expr, $options:expr, $recipe:expr, $deps:expr) => {
         const $name: Release = Release {
             name: $id,
             version: $version,
@@ -1180,20 +1180,36 @@ int main(void) {
 "#
 );
 
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, target_env = "msvc")))]
 package!(
     LIBOGG,
     "xiph/ogg",
     "1.3.5",
     "https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz",
     "0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664",
-    "autotools",
+    if cfg!(windows) { "recipe" } else { "autotools" },
     "",
-    "",
+    if cfg!(windows) {
+        r#"
+[[library]]
+name = "ogg"
+kind = "static"
+sources = ["src/bitwise.c", "src/framing.c"]
+include-dirs = ["include"]
+[[install]]
+from = "include/ogg/ogg.h"
+to = "include/ogg/ogg.h"
+[[install]]
+from = "include/ogg/os_types.h"
+to = "include/ogg/os_types.h"
+"#
+    } else {
+        ""
+    },
     &[]
 );
 consumer!(
-    #[cfg(unix)]
+    #[cfg(any(unix, all(windows, target_env = "msvc")))]
     libogg,
     LIBOGG,
     "C",
