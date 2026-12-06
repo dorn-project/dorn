@@ -290,7 +290,7 @@ impl ArtifactManifest {
         }
         let root = dir.canonicalize()?;
         let tree = CapturedTree::read(&root)?;
-        tree.validate()?;
+        let text_metadata = tree.tree()?.text_metadata();
         let absolute = std::path::absolute(dir)?;
         let mut prefixes = Vec::new();
         for path in [&root, &absolute] {
@@ -310,18 +310,17 @@ impl ArtifactManifest {
         }
         let mut files = Vec::new();
         let mut includes_prefix = false;
-        for (relative, metadata) in tree.files {
-            let path = root.join(&relative);
+        for (relative, metadata) in &tree.files {
+            let path = root.join(relative);
             let digest = cas.put_reader(File::open(&path)?)?;
             cas.verify(&digest)?;
-            let extension = extension(&path);
-            let has_prefix = matches!(extension.as_deref(), Some("pc" | "cmake"))
+            let has_prefix = text_metadata.contains(relative.as_str())
                 && contains_prefix(&cas.path(&digest), &prefixes)?;
             includes_prefix |= has_prefix;
             files.push(ArtifactFile {
-                path: relative,
+                path: relative.clone(),
                 digest,
-                executable: executable(&path, &metadata),
+                executable: executable(&path, metadata),
                 needs_relocation: has_prefix || binary(&cas.path(&digest))?,
             });
         }
@@ -384,6 +383,7 @@ pub fn validate_path(path: &str) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(not(unix))]
 fn extension(path: &Path) -> Option<String> {
     path.extension()?.to_str().map(str::to_ascii_lowercase)
 }

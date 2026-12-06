@@ -325,7 +325,15 @@ fn install_with_link_copies(
             } else {
                 &[LinkStrategy::Copy]
             };
-            let (temp, mut entry) = stage(cas, manifest, file, &prefix, parent, strategies)?;
+            let (temp, mut entry) = stage(
+                cas,
+                manifest,
+                file,
+                &prefix,
+                parent,
+                strategies,
+                layout.text_metadata.contains(file.path.as_str()),
+            )?;
             entry.path = name;
             staged.push((path, (temp, entry)));
         }
@@ -370,6 +378,7 @@ fn stage(
     prefix: &Path,
     parent: &Path,
     strategies: &[LinkStrategy],
+    text_metadata: bool,
 ) -> Result<(tempfile::TempPath, InstalledFile), Error> {
     let source = cas.path(&file.digest);
     let mut digest = file.digest;
@@ -452,7 +461,7 @@ fn stage(
         }
         .into());
     }
-    if file.needs_relocation && payload_is_text(&file.path) {
+    if file.needs_relocation && text_metadata {
         let mut text = String::new();
         copy.rewind()?;
         io::Read::read_to_string(&mut copy, &mut text)?;
@@ -539,12 +548,6 @@ fn macos_clone(
         tempfile::NamedTempFile::from_parts(file, copy.into_temp_path()),
         LinkStrategy::Reflink,
     ))
-}
-
-fn payload_is_text(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("pc") || ext.eq_ignore_ascii_case("cmake"))
 }
 
 fn can_hardlink(metadata: &Metadata, executable: bool) -> bool {
@@ -766,6 +769,37 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn relocates_metadata_backing_files_in_both_link_modes() {
+        use std::os::unix::fs::symlink;
+
+        let (temp, cas, mut req) = setup();
+        let stage = temp.path().join("stage");
+        fs::create_dir(&stage).unwrap();
+        let contents = format!("prefix={}\n", stage.canonicalize().unwrap().display());
+        fs::write(stage.join("metadata"), &contents).unwrap();
+        fs::write(stage.join("other.cmake"), &contents).unwrap();
+        symlink("metadata", stage.join("chain")).unwrap();
+        symlink("chain", stage.join("demo.pc")).unwrap();
+        symlink("other.cmake", stage.join("other")).unwrap();
+        let manifest = ArtifactManifest::capture(&cas, &stage).unwrap();
+        assert!(manifest.files.iter().all(|file| file.needs_relocation));
+        req.packages.push((package("links"), manifest));
+        for copy_links in [false, true] {
+            req.prefix = temp.path().join(if copy_links { "copy" } else { "link" });
+            install_with_link_copies(&cas, &req, copy_links).unwrap();
+            let expected = format!("prefix={}\n", req.prefix.canonicalize().unwrap().display());
+            for name in ["metadata", "chain", "demo.pc", "other.cmake", "other"] {
+                assert_eq!(fs::read_to_string(req.prefix.join(name)).unwrap(), expected);
+            }
+        }
+        assert_eq!(
+            cas.read(&Digest::of(contents.as_bytes())).unwrap(),
+            contents.as_bytes()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn reinstall_replaces_owned_files_and_symlinks_in_both_directions() {
         use dorn_cache::ArtifactSymlink;
 
@@ -827,7 +861,7 @@ mod tests {
         let file = file(&cas, "lib/demo.a", b"original", false);
         let dir = temp.path();
         let manifest = ArtifactManifest::default();
-        let (path, installed) = stage(&cas, &manifest, &file, dir, dir, &[]).unwrap();
+        let (path, installed) = stage(&cas, &manifest, &file, dir, dir, &[], false).unwrap();
         let input = File::open(cas.path(&file.digest)).unwrap();
         #[cfg(any(target_os = "linux", windows))]
         let cloned = tempfile::NamedTempFile::new_in(dir).unwrap();
@@ -873,7 +907,7 @@ mod tests {
         fs::write(candidate, b"bad").unwrap();
         let count = fs::read_dir(dir).unwrap().count();
         assert!(matches!(
-            stage(&cas, &manifest, &corrupt, dir, dir, &[]),
+            stage(&cas, &manifest, &corrupt, dir, dir, &[], false),
             Err(Error::Cas(dorn_cas::Error::Corrupt { .. }))
         ));
         assert_eq!(fs::read_dir(dir).unwrap().count(), count);

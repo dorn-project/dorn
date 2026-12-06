@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs::{self, Metadata},
     path::{Path, PathBuf},
 };
@@ -74,12 +74,16 @@ impl CapturedTree {
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
+        self.tree()?;
+        Ok(())
+    }
+
+    pub(crate) fn tree(&self) -> Result<Tree<'_>, Error> {
         Tree::new(
             self.files.iter().map(|(path, _)| path.as_str()),
             &self.symlinks,
             &self.directories,
-        )?;
-        Ok(())
+        )
     }
 }
 
@@ -98,9 +102,15 @@ enum Node<'a> {
     Link(&'a str),
 }
 
-struct Tree<'a> {
+pub(crate) struct Tree<'a> {
     nodes: BTreeMap<&'a str, Node<'a>>,
     targets: BTreeMap<&'a str, String>,
+}
+
+fn is_text_metadata(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pc") || ext.eq_ignore_ascii_case("cmake"))
 }
 
 fn link_error(path: &str, reason: &'static str) -> Error {
@@ -176,6 +186,22 @@ impl<'a> Tree<'a> {
             tree.check_directory_cycles()?;
         }
         Ok(tree)
+    }
+
+    pub(crate) fn text_metadata(&self) -> BTreeSet<&'a str> {
+        self.nodes
+            .iter()
+            .filter_map(|(&path, node)| {
+                if *node == Node::File && is_text_metadata(path) {
+                    Some(path)
+                } else if matches!(node, Node::Link(_)) && is_text_metadata(path) {
+                    let (target, node) = self.nodes.get_key_value(self.targets[path].as_str())?;
+                    (*node == Node::File).then_some(*target)
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     fn resolve(&self, link: &ArtifactSymlink) -> Result<String, Error> {
@@ -283,6 +309,7 @@ pub struct ArtifactLayout<'a> {
     pub symlinks: &'a [ArtifactSymlink],
     pub directories: Vec<String>,
     pub link_targets: BTreeMap<&'a str, String>,
+    pub text_metadata: BTreeSet<&'a str>,
 }
 
 impl ArtifactManifest {
@@ -312,6 +339,7 @@ impl ArtifactManifest {
             symlinks: &self.symlinks,
             directories: self.directories.clone(),
             link_targets: BTreeMap::new(),
+            text_metadata: tree.text_metadata(),
         };
         if !copy_links {
             layout.link_targets = tree.targets;
