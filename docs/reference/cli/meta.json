@@ -1,0 +1,19 @@
+{
+  "pages": [
+    "index",
+    "init",
+    "lock",
+    "fetch",
+    "build",
+    "install",
+    "uninstall",
+    "publish",
+    "migrate",
+    "sbom",
+    "toolchain",
+    "cache",
+    "abi",
+    "config",
+    "completions"
+  ]
+}

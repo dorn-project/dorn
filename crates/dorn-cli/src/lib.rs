@@ -23,8 +23,6 @@ mod reference;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{0} is not implemented yet")]
-    Unimplemented(&'static str),
     #[error("could not {action} {path:?}: {source}")]
     Io {
         action: &'static str,
@@ -88,8 +86,7 @@ Examples:
 
 Exit codes:
   0  Success
-  1  Error (invalid arguments, I/O, resolution, build, or verification failure)
-  2  Unimplemented command";
+  1  Error (invalid arguments, I/O, resolution, build, or verification failure)";
 
 #[derive(Parser)]
 #[command(
@@ -108,7 +105,7 @@ struct Cli {
     /// Use cached registry metadata and fetched sources; do not request HTTP resources.
     #[arg(long, global = true)]
     offline: bool,
-    /// Allow recipe steps without a sandbox when bubblewrap is unavailable.
+    /// Allow recipe steps without a sandbox when no sandbox is available.
     #[arg(long, global = true)]
     allow_unsandboxed: bool,
     /// Increase logging verbosity (repeat for more detail).
@@ -128,6 +125,7 @@ struct Cli {
 enum Command {
     /// Create a project manifest.
     Init {
+        /// Directory in which to create dorn.toml.
         #[arg(default_value = ".")]
         path: PathBuf,
     },
@@ -141,25 +139,33 @@ enum Command {
     Fetch,
     /// Export the selected locked dependency graph.
     Sbom {
+        /// SBOM output format.
         #[arg(long, value_enum, default_value_t = SbomFormat::CyclonedxJson)]
         format: SbomFormat,
+        /// Include a timestamp in the output.
         #[arg(long)]
         timestamp: bool,
     },
     /// Pack and publish the project to a local registry.
     Publish {
+        /// Path to an initialized local registry.
         #[arg(long)]
         registry: PathBuf,
     },
     /// Import a Conan or vcpkg project, recipe, or directory of recipes without executing them.
     Migrate {
+        /// Source ecosystem.
         #[arg(value_enum)]
         ecosystem: MigrationEcosystem,
+        /// Path to a project manifest, recipe, or directory of recipes.
         path: PathBuf,
+        /// Output directory.
         #[arg(long, default_value = ".")]
         out: PathBuf,
+        /// Registry alias for imported dependencies (defaults to the ecosystem name).
         #[arg(long)]
         registry: Option<String>,
+        /// TOML file with custom package name mappings.
         #[arg(long)]
         map: Option<PathBuf>,
         /// Download recipe sources and verify their pinned checksums.
@@ -168,6 +174,7 @@ enum Command {
     },
     /// Build the project's locked dependencies.
     Build {
+        /// Build profile.
         #[arg(long, value_enum, default_value_t = Profile::Release)]
         profile: Profile,
         /// Export compiler commands, consumer flags and CMake presets under .dorn/targets/<target>.
@@ -179,6 +186,7 @@ enum Command {
         /// Absolute destination (default: .dorn/prefix for host, .dorn/targets/<target>/prefix otherwise).
         #[arg(long)]
         prefix: Option<PathBuf>,
+        /// Build profile.
         #[arg(long, value_enum, default_value_t = Profile::Release)]
         profile: Profile,
         /// Verify installed files against their receipts without building.
@@ -187,6 +195,7 @@ enum Command {
     },
     /// Remove unmodified files owned by a package's receipts.
     Uninstall {
+        /// Name of the installed package.
         package: dorn_core::PackageName,
         /// Absolute destination (default: .dorn/prefix for host, .dorn/targets/<target>/prefix otherwise).
         #[arg(long)]
@@ -197,7 +206,7 @@ enum Command {
         #[command(subcommand)]
         action: commands::toolchain::Action,
     },
-    /// Inspect the binary cache.
+    /// Inspect and maintain local caches, or publish an entry to a remote binary cache.
     Cache {
         #[command(subcommand)]
         action: commands::cache::Action,
@@ -282,7 +291,7 @@ pub fn run() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprint!("{}", diagnostics::render_error(&error, false));
-                diagnostics::exit_code(&error)
+                ExitCode::FAILURE
             }
         };
     }
@@ -296,7 +305,7 @@ pub fn run() -> ExitCode {
         Ok(cfg) => cfg,
         Err(error) => {
             eprint!("{}", diagnostics::render_error(&error, fallback_color));
-            return diagnostics::exit_code(&error);
+            return ExitCode::FAILURE;
         }
     };
     let color_resolved = config::resolve_color(cli.color, &loaded_config.values, env);
@@ -305,7 +314,7 @@ pub fn run() -> ExitCode {
         Ok(resolved) => resolved,
         Err(error) => {
             eprint!("{}", diagnostics::render_error(&error, use_color));
-            return diagnostics::exit_code(&error);
+            return ExitCode::FAILURE;
         }
     };
     let offline = offline_resolved.0;
@@ -456,7 +465,7 @@ pub fn run() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprint!("{}", diagnostics::render_error(&error, use_color));
-            diagnostics::exit_code(&error)
+            ExitCode::FAILURE
         }
     }
 }

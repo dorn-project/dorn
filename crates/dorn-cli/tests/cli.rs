@@ -40,6 +40,20 @@ fn init_writes_a_valid_manifest_and_does_not_overwrite() {
         .success();
     let manifest = dorn_manifest::Manifest::from_path(&manifest_path).unwrap();
     assert_eq!(manifest.package.name.to_string(), "example-project");
+    assert_eq!(
+        manifest.registries["default"],
+        "registry+dorn+https://github.com/dorn-project/registry"
+            .parse()
+            .unwrap()
+    );
+    assert_eq!(
+        manifest.registry_indexes["default"],
+        "https://github.com/dorn-project/registry.git"
+    );
+    assert_eq!(
+        manifest.registry_git["default"].reference,
+        "refs/heads/main"
+    );
     let original = std::fs::read(&manifest_path).unwrap();
 
     Command::new(assert_cmd::cargo::cargo_bin!("dorn"))
@@ -425,6 +439,30 @@ lib = {{ version = "1", features = ["{feature}"], registry = "fixture" }}
         write_members(invalid);
         run("lock").assert().failure();
     }
+}
+
+#[test]
+fn cache_stats_counts_unique_cas_objects_and_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let run = || {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("dorn"));
+        command
+            .arg("--cache-dir")
+            .arg(root)
+            .args(["cache", "stats"]);
+        command
+    };
+    run().assert().success().stdout("0 CAS objects (0 bytes)\n");
+
+    let cas = dorn_cas::LocalCas::open(root.join("cas")).unwrap();
+    for bytes in [b"first".as_slice(), b"second", b"first"] {
+        cas.put_bytes(bytes).unwrap();
+    }
+    run()
+        .assert()
+        .success()
+        .stdout("2 CAS objects (11 bytes)\n");
 }
 
 #[cfg(unix)]

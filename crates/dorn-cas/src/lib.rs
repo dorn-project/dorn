@@ -54,6 +54,14 @@ impl LocalCas {
         Ok(objects.len())
     }
 
+    pub fn stats(&self) -> Result<(usize, u64), Error> {
+        let objects = self.objects()?;
+        Ok((
+            objects.len(),
+            objects.iter().map(|(_, metadata)| metadata.len()).sum(),
+        ))
+    }
+
     /// Sweep with the exclusive cache lock held by the caller.
     pub fn sweep(&self, marked: &BTreeSet<Digest>, dry_run: bool) -> Result<(usize, u64), Error> {
         let now = SystemTime::now();

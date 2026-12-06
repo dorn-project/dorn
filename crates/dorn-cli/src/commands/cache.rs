@@ -15,9 +15,11 @@ use crate::{Error, paths::CachePaths};
 
 #[derive(Subcommand)]
 pub(crate) enum Action {
+    /// Count unique local CAS objects and their total bytes.
     Stats,
-    /// Remove unreferenced CAS objects older than one hour.
+    /// Remove unreferenced CAS objects and cached foreign archives at least one hour old.
     Gc {
+        /// Report what would be removed without deleting it.
         #[arg(long)]
         dry_run: bool,
     },
@@ -25,7 +27,9 @@ pub(crate) enum Action {
     Verify,
     /// Publish an exact local build key to the configured remote.
     Push {
+        /// Exact local build key (64 hexadecimal characters).
         key: BuildKey,
+        /// Explicitly authorize writing to the remote.
         #[arg(long, required = true)]
         allow_write: bool,
         /// File containing the 32-byte Ed25519 seed for a configured pin.
@@ -111,7 +115,13 @@ pub(crate) fn run(
     offline: bool,
 ) -> Result<(), Error> {
     match action {
-        Action::Stats => return Err(Error::Unimplemented("cache stats")),
+        Action::Stats => {
+            let paths = paths.ok_or(Error::MissingCache)?;
+            let cas = LocalCas::open(&paths.cas)?;
+            let _lock = cas.lock(false)?;
+            let (objects, bytes) = cas.stats()?;
+            println!("{objects} CAS objects ({bytes} bytes)");
+        }
         Action::Push {
             key,
             allow_write,

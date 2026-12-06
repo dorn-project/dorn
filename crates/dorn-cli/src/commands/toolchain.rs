@@ -6,6 +6,7 @@ use crate::Error;
 
 #[derive(Subcommand)]
 pub(crate) enum Action {
+    /// List detected C and C++ toolchains.
     List,
 }
 
