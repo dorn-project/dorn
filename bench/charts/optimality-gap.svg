@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1056" role="img" aria-labelledby="title desc">
+<title id="title">Optimality gap at 4,000 packages</title>
+<desc id="desc">Median compile-miss gap · 5 s budget · feasible results only</desc>
+<style>
+  svg { font-family: system-ui, sans-serif; }
+  text { fill: #222a34; font-size: 17px; }
+  .title { font-size: 23px; font-weight: 700; }
+  .note, .tick { fill: #505e70; font-size: 15px; }
+  .head { font-weight: 650; }
+  .axis { stroke: #84909e; stroke-opacity: .45; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e8edf2; }
+    .note, .tick { fill: #b4bfcb; }
+    .axis { stroke: #a7b3bf; }
+  }
+</style>
+<text x="16" y="30" class="title" text-anchor="start">Optimality gap at 4,000 packages</text>
+<text x="16" y="54" class="note" text-anchor="start">Median compile-miss gap · 5 s budget · feasible results only</text>
+<text x="16" y="87" class="head" text-anchor="start">chain-4000</text>
+<line class="axis" x1="140" y1="98" x2="140" y2="233"/>
+<text x="140" y="249" class="tick" text-anchor="middle">0</text>
+<line class="axis" x1="238" y1="98" x2="238" y2="233"/>
+<text x="238" y="249" class="tick" text-anchor="middle">40,000</text>
+<line class="axis" x1="336" y1="98" x2="336" y2="233"/>
+<text x="336" y="249" class="tick" text-anchor="middle">80,000</text>
+<line class="axis" x1="434" y1="98" x2="434" y2="233"/>
+<text x="434" y="249" class="tick" text-anchor="middle">120,000</text>
+<line class="axis" x1="532" y1="98" x2="532" y2="233"/>
+<text x="532" y="249" class="tick" text-anchor="middle">160,000</text>
+<text x="16" y="115" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="103" width="0.00" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="115" class="" text-anchor="end">0</text>
+<text x="16" y="142" class="" text-anchor="start">PubGrub</text>
+<rect x="140" y="130" width="337.60" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="142" class="" text-anchor="end">137,795</text>
+<text x="16" y="169" class="" text-anchor="start">Resolvo</text>
+<rect x="140" y="157" width="212.91" height="14" fill="#81838f" opacity="1"/>
+<text x="628" y="169" class="" text-anchor="end">86,902</text>
+<text x="16" y="196" class="" text-anchor="start">Clingo</text>
+<text x="146" y="196" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="16" y="223" class="" text-anchor="start">RC2</text>
+<text x="146" y="223" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="16" y="281" class="head" text-anchor="start">diamonds-4000</text>
+<line class="axis" x1="140" y1="292" x2="140" y2="427"/>
+<text x="140" y="443" class="tick" text-anchor="middle">0</text>
+<line class="axis" x1="238" y1="292" x2="238" y2="427"/>
+<text x="238" y="443" class="tick" text-anchor="middle">40,000</text>
+<line class="axis" x1="336" y1="292" x2="336" y2="427"/>
+<text x="336" y="443" class="tick" text-anchor="middle">80,000</text>
+<line class="axis" x1="434" y1="292" x2="434" y2="427"/>
+<text x="434" y="443" class="tick" text-anchor="middle">120,000</text>
+<line class="axis" x1="532" y1="292" x2="532" y2="427"/>
+<text x="532" y="443" class="tick" text-anchor="middle">160,000</text>
+<text x="16" y="309" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="297" width="0.00" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="309" class="" text-anchor="end">0</text>
+<text x="16" y="336" class="" text-anchor="start">PubGrub</text>
+<rect x="140" y="324" width="342.96" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="336" class="" text-anchor="end">139,982</text>
+<text x="16" y="363" class="" text-anchor="start">Resolvo</text>
+<rect x="140" y="351" width="216.21" height="14" fill="#81838f" opacity="1"/>
+<text x="628" y="363" class="" text-anchor="end">88,248</text>
+<text x="16" y="390" class="" text-anchor="start">Clingo</text>
+<text x="146" y="390" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="16" y="417" class="" text-anchor="start">RC2</text>
+<text x="146" y="417" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="16" y="475" class="head" text-anchor="start">hubs-4000</text>
+<line class="axis" x1="140" y1="486" x2="140" y2="621"/>
+<text x="140" y="637" class="tick" text-anchor="middle">0</text>
+<line class="axis" x1="238" y1="486" x2="238" y2="621"/>
+<text x="238" y="637" class="tick" text-anchor="middle">40,000</text>
+<line class="axis" x1="336" y1="486" x2="336" y2="621"/>
+<text x="336" y="637" class="tick" text-anchor="middle">80,000</text>
+<line class="axis" x1="434" y1="486" x2="434" y2="621"/>
+<text x="434" y="637" class="tick" text-anchor="middle">120,000</text>
+<line class="axis" x1="532" y1="486" x2="532" y2="621"/>
+<text x="532" y="637" class="tick" text-anchor="middle">160,000</text>
+<text x="16" y="503" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="491" width="0.00" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="503" class="" text-anchor="end">0</text>
+<text x="16" y="530" class="" text-anchor="start">PubGrub</text>
+<rect x="140" y="518" width="322.35" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="530" class="" text-anchor="end">131,571</text>
+<text x="16" y="557" class="" text-anchor="start">Resolvo</text>
+<rect x="140" y="545" width="224.25" height="14" fill="#81838f" opacity="1"/>
+<text x="628" y="557" class="" text-anchor="end">91,530</text>
+<text x="16" y="584" class="" text-anchor="start">Clingo</text>
+<text x="146" y="584" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="16" y="611" class="" text-anchor="start">RC2</text>
+<text x="146" y="611" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="16" y="669" class="head" text-anchor="start">modular-4000</text>
+<line class="axis" x1="140" y1="680" x2="140" y2="815"/>
+<text x="140" y="831" class="tick" text-anchor="middle">0</text>
+<line class="axis" x1="238" y1="680" x2="238" y2="815"/>
+<text x="238" y="831" class="tick" text-anchor="middle">40,000</text>
+<line class="axis" x1="336" y1="680" x2="336" y2="815"/>
+<text x="336" y="831" class="tick" text-anchor="middle">80,000</text>
+<line class="axis" x1="434" y1="680" x2="434" y2="815"/>
+<text x="434" y="831" class="tick" text-anchor="middle">120,000</text>
+<line class="axis" x1="532" y1="680" x2="532" y2="815"/>
+<text x="532" y="831" class="tick" text-anchor="middle">160,000</text>
+<text x="16" y="697" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="685" width="0.00" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="697" class="" text-anchor="end">0</text>
+<text x="16" y="724" class="" text-anchor="start">PubGrub</text>
+<rect x="140" y="712" width="331.65" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="724" class="" text-anchor="end">135,367</text>
+<text x="16" y="751" class="" text-anchor="start">Resolvo</text>
+<rect x="140" y="739" width="195.96" height="14" fill="#81838f" opacity="1"/>
+<text x="628" y="751" class="" text-anchor="end">79,982</text>
+<text x="16" y="778" class="" text-anchor="start">Clingo</text>
+<text x="146" y="778" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="16" y="805" class="" text-anchor="start">RC2</text>
+<text x="146" y="805" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="16" y="863" class="head" text-anchor="start">conflicts-4000</text>
+<line class="axis" x1="140" y1="874" x2="140" y2="1009"/>
+<text x="140" y="1025" class="tick" text-anchor="middle">0</text>
+<line class="axis" x1="238" y1="874" x2="238" y2="1009"/>
+<text x="238" y="1025" class="tick" text-anchor="middle">40,000</text>
+<line class="axis" x1="336" y1="874" x2="336" y2="1009"/>
+<text x="336" y="1025" class="tick" text-anchor="middle">80,000</text>
+<line class="axis" x1="434" y1="874" x2="434" y2="1009"/>
+<text x="434" y="1025" class="tick" text-anchor="middle">120,000</text>
+<line class="axis" x1="532" y1="874" x2="532" y2="1009"/>
+<text x="532" y="1025" class="tick" text-anchor="middle">160,000</text>
+<text x="16" y="891" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="879" width="0.00" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="891" class="" text-anchor="end">0</text>
+<text x="16" y="918" class="" text-anchor="start">PubGrub</text>
+<rect x="140" y="906" width="182.40" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="918" class="" text-anchor="end">74,450</text>
+<text x="16" y="945" class="" text-anchor="start">Resolvo</text>
+<rect x="140" y="933" width="0.00" height="14" fill="#81838f" opacity="1"/>
+<text x="628" y="945" class="" text-anchor="end">0</text>
+<text x="16" y="972" class="" text-anchor="start">Clingo</text>
+<text x="146" y="972" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="16" y="999" class="" text-anchor="start">RC2</text>
+<text x="146" y="999" class="note" text-anchor="start">Timeout · no measured gap</text>
+<text x="336" y="1043" class="note" text-anchor="middle">Compile-miss cost above proven optimum</text>
+</svg>

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 587" role="img" aria-labelledby="title desc">
+<title id="title">Package manager performance</title>
+<desc id="desc">Linux x86-64 · production CLIs · median wall time</desc>
+<style>
+  svg { font-family: system-ui, sans-serif; }
+  text { fill: #222a34; font-size: 17px; }
+  .title { font-size: 23px; font-weight: 700; }
+  .note, .tick { fill: #505e70; font-size: 15px; }
+  .head { font-weight: 650; }
+  .axis { stroke: #84909e; stroke-opacity: .45; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e8edf2; }
+    .note, .tick { fill: #b4bfcb; }
+    .axis { stroke: #a7b3bf; }
+  }
+</style>
+<text x="16" y="30" class="title" text-anchor="start">Package manager performance</text>
+<text x="16" y="54" class="note" text-anchor="start">Linux x86-64 · production CLIs · median wall time</text>
+<text x="16" y="87" class="head" text-anchor="start">Resolve · 64 packages, lower-only</text>
+<line class="axis" x1="140" y1="98" x2="140" y2="206"/>
+<text x="140" y="222" class="tick" text-anchor="middle">0.001</text>
+<line class="axis" x1="218" y1="98" x2="218" y2="206"/>
+<text x="218" y="222" class="tick" text-anchor="middle">0.01</text>
+<line class="axis" x1="297" y1="98" x2="297" y2="206"/>
+<text x="297" y="222" class="tick" text-anchor="middle">0.1</text>
+<line class="axis" x1="375" y1="98" x2="375" y2="206"/>
+<text x="375" y="222" class="tick" text-anchor="middle">1</text>
+<line class="axis" x1="454" y1="98" x2="454" y2="206"/>
+<text x="454" y="222" class="tick" text-anchor="middle">10</text>
+<line class="axis" x1="532" y1="98" x2="532" y2="206"/>
+<text x="532" y="222" class="tick" text-anchor="middle">100</text>
+<text x="16" y="115" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="103" width="169.94" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="115" class="" text-anchor="end">0.147</text>
+<text x="16" y="142" class="" text-anchor="start">Conan</text>
+<rect x="140" y="130" width="237.60" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="142" class="" text-anchor="end">1.073</text>
+<text x="16" y="169" class="" text-anchor="start">vcpkg</text>
+<rect x="140" y="157" width="314.41" height="14" fill="#81838f" opacity="1"/>
+<text x="628" y="169" class="" text-anchor="end">10.239</text>
+<text x="16" y="196" class="" text-anchor="start">Spack</text>
+<rect x="140" y="184" width="332.71" height="14" fill="#626873" opacity="1"/>
+<text x="628" y="196" class="" text-anchor="end">17.527</text>
+<text x="16" y="254" class="head" text-anchor="start">Cold build · zlib, fmt, LZ4</text>
+<line class="axis" x1="140" y1="265" x2="140" y2="373"/>
+<text x="140" y="389" class="tick" text-anchor="middle">0.001</text>
+<line class="axis" x1="218" y1="265" x2="218" y2="373"/>
+<text x="218" y="389" class="tick" text-anchor="middle">0.01</text>
+<line class="axis" x1="297" y1="265" x2="297" y2="373"/>
+<text x="297" y="389" class="tick" text-anchor="middle">0.1</text>
+<line class="axis" x1="375" y1="265" x2="375" y2="373"/>
+<text x="375" y="389" class="tick" text-anchor="middle">1</text>
+<line class="axis" x1="454" y1="265" x2="454" y2="373"/>
+<text x="454" y="389" class="tick" text-anchor="middle">10</text>
+<line class="axis" x1="532" y1="265" x2="532" y2="373"/>
+<text x="532" y="389" class="tick" text-anchor="middle">100</text>
+<text x="16" y="282" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="270" width="283.80" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="282" class="" text-anchor="end">4.168</text>
+<text x="16" y="309" class="" text-anchor="start">Conan</text>
+<rect x="140" y="297" width="317.38" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="309" class="" text-anchor="end">11.174</text>
+<text x="16" y="336" class="" text-anchor="start">vcpkg</text>
+<rect x="140" y="324" width="323.84" height="14" fill="#81838f" opacity="1"/>
+<text x="628" y="336" class="" text-anchor="end">13.508</text>
+<text x="16" y="363" class="" text-anchor="start">Spack</text>
+<rect x="140" y="351" width="347.64" height="14" fill="#626873" opacity="1"/>
+<text x="628" y="363" class="" text-anchor="end">27.174</text>
+<text x="16" y="421" class="head" text-anchor="start">Binary cache reuse · same libraries</text>
+<line class="axis" x1="140" y1="432" x2="140" y2="540"/>
+<text x="140" y="556" class="tick" text-anchor="middle">0.001</text>
+<line class="axis" x1="218" y1="432" x2="218" y2="540"/>
+<text x="218" y="556" class="tick" text-anchor="middle">0.01</text>
+<line class="axis" x1="297" y1="432" x2="297" y2="540"/>
+<text x="297" y="556" class="tick" text-anchor="middle">0.1</text>
+<line class="axis" x1="375" y1="432" x2="375" y2="540"/>
+<text x="375" y="556" class="tick" text-anchor="middle">1</text>
+<line class="axis" x1="454" y1="432" x2="454" y2="540"/>
+<text x="454" y="556" class="tick" text-anchor="middle">10</text>
+<line class="axis" x1="532" y1="432" x2="532" y2="540"/>
+<text x="532" y="556" class="tick" text-anchor="middle">100</text>
+<text x="16" y="449" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="437" width="77.25" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="449" class="" text-anchor="end">0.01</text>
+<text x="16" y="476" class="" text-anchor="start">Conan</text>
+<rect x="140" y="464" width="197.76" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="476" class="" text-anchor="end">0.333</text>
+<text x="16" y="503" class="" text-anchor="start">vcpkg</text>
+<rect x="140" y="491" width="255.02" height="14" fill="#81838f" opacity="1"/>
+<text x="628" y="503" class="" text-anchor="end">1.79</text>
+<text x="16" y="530" class="" text-anchor="start">Spack</text>
+<rect x="140" y="518" width="257.43" height="14" fill="#626873" opacity="1"/>
+<text x="628" y="530" class="" text-anchor="end">1.921</text>
+<text x="336" y="574" class="note" text-anchor="middle">Seconds · logarithmic scale</text>
+</svg>

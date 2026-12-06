@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 279" role="img" aria-labelledby="title desc">
+<title id="title">Solver peak memory</title>
+<desc id="desc">17 graphs · 3 trials per graph · 5 s budget · includes timeouts</desc>
+<style>
+  svg { font-family: system-ui, sans-serif; }
+  text { fill: #222a34; font-size: 17px; }
+  .title { font-size: 23px; font-weight: 700; }
+  .note, .tick { fill: #505e70; font-size: 15px; }
+  .head { font-weight: 650; }
+  .axis { stroke: #84909e; stroke-opacity: .45; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e8edf2; }
+    .note, .tick { fill: #b4bfcb; }
+    .axis { stroke: #a7b3bf; }
+  }
+</style>
+<text x="16" y="30" class="title" text-anchor="start">Solver peak memory</text>
+<text x="16" y="54" class="note" text-anchor="start">17 graphs · 3 trials per graph · 5 s budget · includes timeouts</text>
+<line class="axis" x1="140" y1="73" x2="140" y2="208"/>
+<text x="140" y="224" class="tick" text-anchor="middle">1</text>
+<line class="axis" x1="238" y1="73" x2="238" y2="208"/>
+<text x="238" y="224" class="tick" text-anchor="middle">10</text>
+<line class="axis" x1="336" y1="73" x2="336" y2="208"/>
+<text x="336" y="224" class="tick" text-anchor="middle">100</text>
+<line class="axis" x1="434" y1="73" x2="434" y2="208"/>
+<text x="434" y="224" class="tick" text-anchor="middle">1,000</text>
+<line class="axis" x1="532" y1="73" x2="532" y2="208"/>
+<text x="532" y="224" class="tick" text-anchor="middle">10,000</text>
+<text x="16" y="90" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="78" width="158.08" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="90" class="" text-anchor="end">41.023</text>
+<text x="16" y="117" class="" text-anchor="start">PubGrub</text>
+<rect x="140" y="105" width="148.38" height="14" fill="#657a91" opacity="1"/>
+<text x="628" y="117" class="" text-anchor="end">32.668</text>
+<text x="16" y="144" class="" text-anchor="start">Resolvo</text>
+<rect x="140" y="132" width="144.97" height="14" fill="#81838f" opacity="1"/>
+<text x="628" y="144" class="" text-anchor="end">30.148</text>
+<text x="16" y="171" class="" text-anchor="start">Clingo</text>
+<rect x="140" y="159" width="213.55" height="14" fill="#626873" opacity="1"/>
+<text x="628" y="171" class="" text-anchor="end">151.035</text>
+<text x="16" y="198" class="" text-anchor="start">RC2</text>
+<rect x="140" y="186" width="179.59" height="14" fill="#8c8c8c" opacity="1"/>
+<text x="628" y="198" class="" text-anchor="end">68.004</text>
+<text x="336" y="242" class="note" text-anchor="middle">Median MiB · logarithmic scale</text>
+<text x="16" y="266" class="note" text-anchor="start">Timeouts · Clingo: 18; RC2: 21</text>
+</svg>

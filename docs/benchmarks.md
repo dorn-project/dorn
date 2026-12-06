@@ -1,139 +1,193 @@
-# Dorn Benchmarks
+# Package Manager Performance
 
-This document describes Dorn's reproducible Linux benchmark suite, comparative results against Conan 2, vcpkg, and Spack, Criterion microbenchmarks, and measured runtime optimizations.
+## Overview
 
-Solver and performance benchmarks are published on **Linux x86-64 only**. Windows and macOS are used for correctness validation, not comparative performance numbers.
+These Linux x86-64 measurements use the production Dorn, Conan, vcpkg, and
+Spack CLIs. Read the [full raw samples](../bench/results/compare/2026-12-05-linux-x86_64.json)
+or the [generated report](../bench/results/compare/2026-12-05-linux-x86_64.md)
+for ranges, fixture provenance, and tool versions. The separate
+[solver report](solver.md) compares optimization engines on a normalized
+objective, not package-manager commands.
 
-## Methodology
+## Dependency Resolution
 
-- **Pinned tool versions:** Comparator versions and commits are pinned in `bench/compare/versions.toml` (Conan `2.17.1`, vcpkg `ce613c41372b`, Spack `2bfcc69fa870`, Conan Center Index `81d301e3de9c`, `clingo 5.7.1`, `blake3 1.0.8`).
-- **Production release binary:** Dorn runs the final release CLI (`cargo build --release --locked -p dorn-cli`) with its built-in automatic adaptive solver and internal five-second budget (no user-facing solver flags).
-- **Controlled environment:** Each run records host CPU, RAM, OS, kernel, and tool versions in raw JSON (`bench/results/compare/2026-12-05-linux-x86_64.json`). Network fetches are eliminated from timed phases by pre-staging local registries and verified source archives. Peak resident memory is measured with `/usr/bin/time -v`.
-- **Repeated runs:** Resolution uses 5 repeats; real-package builds use 3 repeats. Tables report `median [min, max]`.
-- **Fairness notes:** Where tool phases differ (for example, vcpkg has no dependency upper bounds and merges install into build, while Conan 2 rejects bounded diamond graphs that require backtracking), the table marks the status explicitly instead of dropping the workload. See `bench/compare/README.md` for full details.
+![Median resolution time across lower-only graph sizes](../bench/charts/resolution.svg)
 
-## Reproducing the Benchmarks
+Median wall time in seconds, five trials per fixture. A conflict is a rejected
+satisfiable graph, not a successful timing. “Unsupported” means the constraint
+could not be expressed.
 
-```bash
-# 1. Build the release dorn CLI
+| Fixture | Dorn | Conan | vcpkg | Spack |
+| --- | ---: | ---: | ---: | ---: |
+| 8 packages, lower-only | 0.004 | 0.331 | 2.155 | 16.864 |
+| 24 packages, lower-only | 0.011 | 0.388 | 4.556 | 16.276 |
+| 64 packages, lower-only | 0.147 | 1.073 | 10.239 | 17.527 |
+| 8 packages, bounded | 0.004 | Conflict | Unsupported | 16.056 |
+| 24 packages, bounded | 0.011 | Conflict | Unsupported | 15.420 |
+| 64 packages, bounded | 0.059 | Conflict | Unsupported | 19.026 |
+| 40 packages, vcpkg projection | 0.007 | 0.435 | 7.072 | 15.990 |
+| 40 packages, ConanCenter projection | 0.012 | Conflict | Unsupported | 20.886 |
+
+Dorn had the lowest median wall time among successful tools in these fixtures.
+
+## Memory Consumption
+
+![Peak RSS on the 64-package lower-only and bounded fixtures](../bench/charts/resolution-memory.svg)
+
+Median process peak RSS in MiB; cold-build columns show different workloads.
+
+| Tool | Resolve: 64 lower-only | Resolve: 64 bounded | Cold build: 3 libraries | Cold build: 20 requested (one run) |
+| --- | ---: | ---: | ---: | ---: |
+| Dorn | 14.00 | 14.00 | 205.61 | 397.59 |
+| Conan | 58.07 | Conflict | 205.66 | 403.44 |
+| vcpkg | 21.32 | Unsupported | 205.82 | 427.51 |
+| Spack | 850.41 | 874.86 | 760.98 | 922.60 |
+
+Dorn used the least peak process memory on the charted resolution fixtures;
+three tools were near 206 MiB during the three-library cold build.
+
+## Cold Build
+
+![Cold build wall time for zlib, fmt, and LZ4](../bench/charts/cold-build.svg)
+
+Wall seconds, excluding the separate consumer compile. The larger fixture
+requests 20 libraries; it is a single run per tool and resolves different
+numbers of build units.
+
+| Tool | 3 libraries (median of 3) | 20 requested (one run) | Builds in large run |
+| --- | ---: | ---: | ---: |
+| Dorn | 4.168 | 54.740 | 20 |
+| Conan | 11.174 | 133.581 | 23 |
+| vcpkg | 13.508 | 141.037 | 23 |
+| Spack | 27.174 | 309.346 | 30 |
+
+Dorn finished first in these workflows, but the numbers are not timings of
+identical compiler invocations.
+
+## Binary Cache Reuse
+
+![Wall time to reuse cached binaries for zlib, fmt, and LZ4](../bench/charts/binary-reuse.svg)
+
+| Tool | 3 libraries (median seconds) | 20 requested (one run, seconds) |
+| --- | ---: | ---: |
+| Dorn | 0.010 | 0.063 |
+| Conan | 0.333 | 0.468 |
+| vcpkg | 1.790 | 2.770 |
+| Spack | 1.921 | 4.348 |
+
+Cache hits took less time than cold builds for every tool. Dorn and Conan
+reuse local artifacts; vcpkg and Spack restore into fresh stores.
+
+## Installation
+
+![Separate installation or deployment time for zlib, fmt, and LZ4](../bench/charts/installation.svg)
+
+| Tool | 3 libraries (median seconds) | 20 requested (one run, seconds) |
+| --- | ---: | ---: |
+| Dorn | 0.014 | 0.143 |
+| Conan | 0.331 | 0.556 |
+| vcpkg | Not measured separately | Not measured separately |
+| Spack | 1.239 | 8.827 |
+
+vcpkg populates its prefix during binary restore; it has no standalone
+installation timing in this comparison.
+
+## Storage Efficiency
+
+![Stacked logical cache and installation bytes for zlib, fmt, and LZ4](../bench/charts/storage.svg)
+
+Each cell is cache/work/store plus installed-prefix size in MiB.
+
+| Tool | 3 libraries (median) | 20 requested (one run) |
+| --- | ---: | ---: |
+| Dorn | 18.20 + 1.24 | 255.66 + 28.67 |
+| Conan | 26.02 + 1.39 | 312.97 + 26.81 |
+| vcpkg | 34.87 + 4.71 | 76.97 + 133.79 |
+| Spack | 62.49 + 1.95 | 345.02 + 68.04 |
+
+Dorn had the smallest combined logical size on the three-library fixture;
+vcpkg had the smallest combined size on the single larger run.
+
+## Solution Quality
+
+![Dependency resolution success rate by constraint class](../bench/charts/resolution-success.svg)
+
+Distance is the sum of ordinal steps from the newest candidate across locked
+packages; lower means newer, not a better build plan. Implicit packages are
+excluded. The final two columns count distinct fixtures with valid solutions.
+
+| Tool | Lower-only distance (8 / 24 / 64 / 40 packages) | Bounded distance (8 / 24 / 64 / 40 packages) | Lower-only solved | Bounded solved |
+| --- | --- | --- | ---: | ---: |
+| Dorn | 0 / 0 / 0 / 0 | 3 / 4 / 6 / 5 | 4/4 | 4/4 |
+| Conan | 0 / 0 / 0 / 0 | Version conflicts | 4/4 | 0/4 |
+| vcpkg | 16 / 96 / 448 / 0 | Unsupported | 4/4 | Unsupported |
+| Spack | 0 / 0 / 0 / 0 | 3 / 4 / 6 / 5 | 4/4 | 4/4 |
+
+Dorn and Spack chose equally fresh solutions on these fixtures. vcpkg
+selected older releases on the three generated lower-only graphs.
+
+## Registry Performance
+
+![Cold synchronization via local Git transport](../bench/charts/registry-cold.svg)
+![Incremental synchronization from the older registry revision](../bench/charts/registry-incremental.svg)
+![Offline resolution using locally cached registry metadata](../bench/charts/registry-offline.svg)
+
+Dorn only, five trials on December 6, 2026, against local bare mirrors of
+[`dorn-project/registry`](https://github.com/dorn-project/registry). The
+unsigned snapshots were `7f6d2e6` (834 entries) and `c51c21a` (836 entries).
+The mirrors enabled filtering for blobless partial clones. There is no
+WAN or comparator measurement. Counts include transitive dependencies.
+
+| Workload | Median wall s [min, max] | Peak RSS MiB | Locked packages | Cache MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Cold clone, 1 requested | 0.114 [0.112, 0.120] | 10.38 | 4 | 0.34 |
+| Cold clone, 20 requested | 0.134 [0.131, 0.148] | 10.75 | 28 | 0.35 |
+| Incremental sync, 834 → 836 registry entries | 0.078 [0.076, 0.083] | 10.75 | 28 | 0.49 |
+| Offline lock, 20 requested | 0.034 [0.033, 0.040] | 11.00 | 28 | 0.35 |
+
+The cached 20-root resolution took 34 ms offline, versus 134 ms when
+starting with an empty cache on the same fixture.
+
+## Methodology and Limitations
+
+- The harness pins Conan 2.17.1, vcpkg 2025.04.09 (tool `b8b513b`), and
+  Spack 0.23.1; see the [pins](../bench/compare/versions.toml) and the raw
+  report for the actual tool versions. Dorn 0.1.0 runs its production adaptive
+  resolver, not the solver research harness.
+- Resolution starts a new process after setup and initialization. It times
+  startup and output as well as resolution. The 40-package workloads are
+  projections into each tool's format, not live ecosystem measurements.
+- Cold builds request zlib 1.3.1, fmt 11.0.2, and LZ4 1.10.0. Tools use their
+  own recipes. Dorn stages verified archives before timing; comparators can
+  include downloads, tool setup, or extra dependency builds. The larger
+  workload uses the same requested packages, but vcpkg uses its pinned
+  baseline versions. The three-library consumer is built and run as a
+  correctness check; its separate compile timing is in the raw report.
+- Peak RSS is GNU `time -v` maximum process RSS, not combined parallel
+  resident memory. Storage is logical bytes with hard links deduplicated
+  within each reported directory, not allocated disk bytes.
+- Results are Linux x86-64 only. See the [comparison methodology](../bench/compare/README.md)
+  for phase boundaries and [compatibility](compatibility.md) for platform checks.
+
+## Reproduction Instructions
+
+Use the [pinned comparator setup](../bench/compare/README.md), then run from
+the repository root. Use a separate results directory to keep new runs from
+overwriting the published samples.
+
+```sh
 cargo build --release --locked -p dorn-cli
-
-# 2. Run the comparative resolution suite (5 repeats, all 4 tools, small/medium/large)
-PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
-  bench/compare/run.py --suite resolve --repeat 5 \
-  --tools-dir /path/to/tools --results bench/results/compare
-
-# 2b. Run the real-ecosystem solution-quality suite (5 repeats, vcpkg + ConanCenter 40-pkg graphs)
-PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
-  bench/compare/run.py --suite ecosystem --repeat 5 \
-  --tools-dir /path/to/tools --results bench/results/compare
-
-# 3. Run the comparative real-package build suite (3 repeats, all 4 tools)
-PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
-  bench/compare/run.py --suite build --repeat 3 \
-  --tools-dir /path/to/tools --results bench/results/compare
-
-# 3b. Run the scaled 20-package deep-graph build suite (all 4 tools)
-PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
-  bench/compare/run.py --suite build-large --repeat 1 \
-  --tools-dir /path/to/tools --results bench/results/compare
-
-# 3c. Run the Git-registry suite against a local checkout of dorn-project/registry (5 repeats)
-PYTHONDONTWRITEBYTECODE=1 /path/to/tools/venv/bin/python \
-  bench/compare/run.py --suite git-registry --tools dorn --repeat 5 \
-  --registry-repo /path/to/registry --tools-dir /path/to/tools --results bench/results/compare
-
-# 4. Run Criterion microbenchmarks for CAS, cache, install, and staging hot paths
-cargo bench --locked --bench cas --bench graph --bench cache --bench install \
-  -- --warm-up-time 2 --measurement-time 5 --sample-size 50
+out="$HOME/dorn-comparison-results"
+python -B -m bench.compare.run --suite resolve --repeat 5 --results "$out"
+python -B -m bench.compare.run --suite ecosystem --repeat 5 --results "$out"
+python -B -m bench.compare.run --suite build --repeat 3 --results "$out"
+python -B -m bench.compare.run --suite build-large --repeat 1 --results "$out"
+python -B -m bench.compare.run --suite git-registry --repeat 5 --registry-repo ../registry --results "$out"
 ```
 
-## Comparative Results (Linux x86-64, 2026-12-05)
+Regenerate the published SVGs from their committed JSON and check their bytes:
 
-Host: Ubuntu Linux x86-64, 8-core Intel Xeon, 31 GiB RAM. Raw JSON: [`bench/results/compare/2026-12-05-linux-x86_64.json`](../bench/results/compare/2026-12-05-linux-x86_64.json). Generated report: [`bench/results/compare/2026-12-05-linux-x86_64.md`](../bench/results/compare/2026-12-05-linux-x86_64.md).
-
-### Dependency Resolution (5 repeats)
-
-| Workload | Tool | Wall (s) | Peak RSS (MiB) | Packages | Version distance | Status |
-| --- | --- | ---: | ---: | ---: | ---: | --- |
-| small / lower-only | dorn | 0.004 [0.004, 0.005] | 9.75 | 8 | 0 | ok |
-| small / lower-only | conan | 0.331 [0.310, 0.377] | 42.80 | 8 | 0 | ok |
-| small / lower-only | vcpkg | 2.155 [2.034, 2.181] | 21.34 | 8 | 16 | ok |
-| small / lower-only | spack | 16.864 [15.611, 17.723] | 759.24 | 8 | 0 | ok |
-| large / lower-only | dorn | 0.147 [0.088, 0.176] | 14.00 | 64 | 0 | ok |
-| large / lower-only | conan | 1.073 [1.001, 1.247] | 58.07 | 64 | 0 | ok |
-| large / lower-only | vcpkg | 10.239 [10.196, 10.862] | 21.32 | 64 | 448 | ok |
-| large / lower-only | spack | 17.527 [17.210, 18.271] | 850.41 | 64 | 0 | ok |
-| large / bounded | dorn | 0.059 [0.057, 0.079] | 14.00 | 64 | 6 | ok |
-| large / bounded | conan | 0.834 [0.664, 0.918] | 55.12 | — | — | rejected satisfiable graph |
-| large / bounded | vcpkg | — | — | — | — | skipped: no upper bounds |
-| large / bounded | spack | 19.026 [18.601, 20.320] | 874.86 | 64 | 6 | ok |
-
-### Real-Ecosystem Solution Quality (40-package graphs, 5 repeats)
-
-Extracted via seeded BFS from pinned vcpkg (`ce613c41372b`, lower-only) and Conan Center Index (`81d301e3de9c`, bounded) metadata and solved with each tool's production CLI.
-
-| Workload | Tool | Wall (s) | Peak RSS (MiB) | Packages | Version distance | Status |
-| --- | --- | ---: | ---: | ---: | ---: | --- |
-| vcpkg (40 pkgs, lower-only) | **dorn** | **0.007** [0.007, 0.007] | **10.13** | 40 | 0 | ok |
-| vcpkg (40 pkgs, lower-only) | conan | 0.435 [0.374, 0.524] | 45.05 | 40 | 0 | ok |
-| vcpkg (40 pkgs, lower-only) | vcpkg | 7.072 [6.955, 7.884] | 21.32 | 40 | 0 | ok |
-| vcpkg (40 pkgs, lower-only) | spack | 15.990 [15.686, 16.431] | 829.98 | 40 | 0 | ok |
-| conan_center_index (40 pkgs, bounded) | **dorn** | **0.012** [0.011, 0.027] | **11.25** | 40 | 5 | ok |
-| conan_center_index (40 pkgs, bounded) | conan | 0.455 [0.423, 0.520] | 45.05 | — | — | rejected satisfiable graph |
-| conan_center_index (40 pkgs, bounded) | vcpkg | — | — | — | — | skipped: no upper bounds |
-| conan_center_index (40 pkgs, bounded) | spack | 20.886 [19.314, 22.711] | 867.84 | 40 | 5 | ok |
-
-### Real-Package Build, Cache Reuse, Install, and Storage (3 repeats)
-
-Workload: `zlib 1.3.1` + `fmt 11.0.2` + `lz4 1.10.0`, static release build, plus consumer C++ compilation and link.
-
-| Tool | Cold build (s) | Binary reuse (s) | Install/deploy (s) | Cold RSS (MiB) | Cache/store (MiB) | Prefix (MiB) | Consumer compile (s) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **dorn** | **4.168** [3.629, 4.487] | **0.010** [0.009, 0.011] | **0.014** [0.012, 0.022] | 205.61 | **18.20** | **1.24** | 1.005 |
-| conan | 11.174 [10.903, 12.897] | 0.333 [0.314, 0.374] | 0.331 [0.331, 0.457] | 205.66 | 26.02 | 1.39 | 0.997 |
-| vcpkg | 13.508 [13.360, 14.042] | 1.790 [1.607, 1.868] | — | 205.82 | 34.87 | 4.72 | 0.832 |
-| spack | 27.174 [26.597, 28.206] | 1.921 [1.896, 1.989] | 1.239 [1.111, 1.256] | 760.98 | 62.49 | 1.95 | 0.813 |
-
-### Scaled 20-Package Deep-Graph Build, Cache Reuse, Install, and Storage
-
-Workload: 20 real C/C++ packages (`zlib`, `fmt`, `spdlog`, `lz4`, `zstd`, `expat`, `libpng`, `freetype`, `brotli`, `nlohmann-json`, `yaml-cpp`, `pugixml`, `pcre2`, `libuv`, `sqlite3`, `abseil`, `libjpeg-turbo`, `cjson`, `snappy`, `libogg`), including multi-level chains (`freetype -> libpng -> zlib`, `spdlog -> fmt`). Identical pinned versions in Dorn, Conan 2, and Spack; shallow vcpkg uses its `2025.04.09` baseline for the same 20 ports.
-
-| Tool | Builds | Cold build (s) | Binary reuse (s) | Install/deploy (s) | Cold RSS (MiB) | Cache/store (MiB) | Prefix (MiB) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **dorn** | **20** | **54.740** | **0.063** | **0.143** | **397.59** | 255.66 | 28.67 |
-| conan | 23 | 133.581 | 0.468 | 0.556 | 403.44 | 312.97 | 26.81 |
-| vcpkg | 23 | 141.037 | 2.770 | — | 427.51 | 76.97 | 133.79 |
-| spack | 30 | 309.346 | 4.348 | 8.827 | 922.60 | 345.02 | 68.04 |
-
-Per-package Dorn cold compile times (sequential sum `81.107 s`) are recorded in `bench/results/compare/2026-12-05-linux-x86_64.md`.
-
-### Native Git Registry Benchmarks (`dorn-project/registry`, 5 repeats)
-
-Measured 2026-12-06 after PR #72 against local bare mirrors of real unsigned `dorn-project/registry` snapshots (`7f6d2e6` with 834 packages -> `c51c21a` with 836 packages) with `uploadpack.allowFilter=true` (true blobless partial clone), using release `dorn lock` / `dorn --offline lock`. The 20 roots resolve to 28 locked packages.
-
-| Workload | Wall (s) | Peak RSS (MiB) | Locked pkgs | Cache (MiB) |
-| --- | ---: | ---: | ---: | ---: |
-| `cold-clone-1pkg (836-pkg index)` | **0.114** [0.112, 0.120] | **10.38** | 4 | **0.34** |
-| `cold-clone-20pkg (836-pkg index)` | **0.134** [0.131, 0.148] | **10.75** | 28 | **0.35** |
-| `incremental-sync-20pkg (834->836 pkgs)` | **0.078** [0.076, 0.083] | **10.75** | 28 | **0.49** |
-| `offline-lock-20pkg (836-pkg index)` | **0.034** [0.033, 0.040] | **11.00** | 28 | **0.35** |
-
-## Measured Hot-Path Optimizations
-
-1. **CAS `put_bytes` dedup fast-path, 16 KiB `Digest::copy` buffer, and install directory cache** (PR #33, Criterion 50 samples):
-   - `cas/put_bytes/1048576`: `740.8 µs` → `593.3 µs` (-14.5%)
-   - `cas/put_bytes_dedup/4096`: `25.81 µs` → `3.73 µs` (-85.5%)
-   - `cas/put_bytes_dedup/1048576`: `763.4 µs` → `253.1 µs` (-66.6%)
-   - `cas/verify/1048576`: `467.7 µs` → `382.3 µs` (-22.0%)
-   - `install/materialize/copy_50_files`: `3.04 ms` → `2.37 ms` (-17.7%)
-   - `install/verify/50_files`: `1.09 ms` → `871.4 µs` (-14.2%)
-2. **Parallel recipe compilation and independent build-graph waves** (PR #37, `bench/compare/run.py --suite build`):
-   - `dorn` cold build (`zlib` + `fmt` + `lz4`): `9.279 s` → `3.594–4.168 s` (~2.2–2.6× faster).
-3. **Dynamic wave-worker concurrency to prevent large-package starvation** (PR #66, `bench/compare/run.py --suite build-large`):
-   - `dorn` 20-package cold build: `78.399 s` → `54.740 s` (-30.2%).
-4. **Batched Git registry reads and per-wave shard prefetch** (PR #72, `bench/compare/run.py --suite git-registry`, same snapshots as above):
-   - `cold-clone-20pkg`: `0.597 s` → `0.134 s` (-77.6%)
-   - `incremental-sync-20pkg`: `0.229 s` → `0.078 s` (-65.9%)
-   - `offline-lock-20pkg`: `0.138 s` → `0.034 s` (-75.4%)
-   - `cold-clone-1pkg`: `0.163 s` → `0.114 s` (-30.1%)
+```sh
+python3 -B bench/charts/generate.py
+python3 -B -m unittest discover -s bench/charts
+```

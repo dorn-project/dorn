@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 279" role="img" aria-labelledby="title desc">
+<title id="title">Time to proven optimality</title>
+<desc id="desc">17 graphs · 3 trials per graph · 5 s budget · proof trials only</desc>
+<style>
+  svg { font-family: system-ui, sans-serif; }
+  text { fill: #222a34; font-size: 17px; }
+  .title { font-size: 23px; font-weight: 700; }
+  .note, .tick { fill: #505e70; font-size: 15px; }
+  .head { font-weight: 650; }
+  .axis { stroke: #84909e; stroke-opacity: .45; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e8edf2; }
+    .note, .tick { fill: #b4bfcb; }
+    .axis { stroke: #a7b3bf; }
+  }
+</style>
+<text x="16" y="30" class="title" text-anchor="start">Time to proven optimality</text>
+<text x="16" y="54" class="note" text-anchor="start">17 graphs · 3 trials per graph · 5 s budget · proof trials only</text>
+<line class="axis" x1="140" y1="73" x2="140" y2="208"/>
+<text x="140" y="224" class="tick" text-anchor="middle">0.01</text>
+<line class="axis" x1="271" y1="73" x2="271" y2="208"/>
+<text x="271" y="224" class="tick" text-anchor="middle">0.1</text>
+<line class="axis" x1="401" y1="73" x2="401" y2="208"/>
+<text x="401" y="224" class="tick" text-anchor="middle">1</text>
+<line class="axis" x1="532" y1="73" x2="532" y2="208"/>
+<text x="532" y="224" class="tick" text-anchor="middle">10</text>
+<text x="16" y="90" class="" text-anchor="start">Dorn</text>
+<rect x="140" y="78" width="183.17" height="14" fill="#078b83" opacity="1"/>
+<text x="628" y="90" class="" text-anchor="end">0.252</text>
+<text x="16" y="117" class="" text-anchor="start">PubGrub</text>
+<text x="146" y="117" class="note" text-anchor="start">No optimality proof (feasibility solver)</text>
+<text x="16" y="144" class="" text-anchor="start">Resolvo</text>
+<text x="146" y="144" class="note" text-anchor="start">No optimality proof (feasibility solver)</text>
+<text x="16" y="171" class="" text-anchor="start">Clingo</text>
+<rect x="140" y="159" width="272.55" height="14" fill="#626873" opacity="1"/>
+<text x="628" y="171" class="" text-anchor="end">1.219</text>
+<text x="16" y="198" class="" text-anchor="start">RC2</text>
+<rect x="140" y="186" width="256.91" height="14" fill="#8c8c8c" opacity="1"/>
+<text x="628" y="198" class="" text-anchor="end">0.925</text>
+<text x="336" y="242" class="note" text-anchor="middle">Median wall seconds · logarithmic scale</text>
+<text x="16" y="266" class="note" text-anchor="start">Timeouts · Clingo: 18; RC2: 21</text>
+</svg>

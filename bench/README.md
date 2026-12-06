@@ -5,6 +5,11 @@ were produced under the project's former name, Boba. Commands below run from
 the repository root and reproduce the workloads with the current code; use the
 revisions and tool versions recorded in each report for historical timings.
 
+For the public figures and methodology, see [Package Manager Performance](../docs/benchmarks.md)
+and [Solver Performance](../docs/solver.md). Regenerate the checked-in SVG charts
+with `python3 -B bench/charts/generate.py`. Check that regeneration is
+byte-identical with `python3 -B -m unittest discover -s bench/charts`.
+
 ## Suites and methodology
 
 | Suite | What it measures |
@@ -74,3 +79,19 @@ strategy automatically and does not take solver-selection or budget flags.
 [Intermediate research runs](results/solver/research/) preserve independent
 baselines, gap and bounds samples, feature snapshots, and follow-ups on
 neighborhoods, refinement, path DP, LP, fallback, and routing.
+
+## Historical hot-path measurements
+
+- [CAS deduplication, digest buffer and install directory caching](https://github.com/dorn-project/dorn/pull/33),
+  Criterion (50 samples): 1 MiB CAS insertion 740.8 → 593.3 µs; 4 KiB and 1 MiB
+  deduplication 25.81 → 3.73 and 766.4 → 235.6 µs; 1 MiB verification
+  467.7 → 382.3 µs; materializing 50 files 3.04 → 2.37 ms; verifying them
+  1.09 ms → 871.4 µs.
+- [Parallel recipe compilation and independent build waves](https://github.com/dorn-project/dorn/pull/37):
+  cold zlib/fmt/LZ4 build 9.279 → 3.594–4.168 s.
+- [Dynamic wave-worker scheduling](https://github.com/dorn-project/dorn/pull/66):
+  20-package cold build 78.399 → 54.740 s.
+- [Batched Git registry reads and per-wave shard prefetch](https://github.com/dorn-project/dorn/pull/72),
+  measured on the same unsigned snapshots in [PR #77](https://github.com/dorn-project/dorn/pull/77):
+  20-root cold clone 0.597 → 0.134 s; incremental sync 0.229 → 0.078 s;
+  offline lock 0.138 → 0.034 s; 1-root cold clone 0.163 → 0.114 s.
