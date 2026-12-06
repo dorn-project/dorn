@@ -161,7 +161,7 @@ fn conda_forge_scans_both_formats_and_quarantines_ambiguous_sources() {
         &[
             ("tiny-feedstock/recipe/meta.yaml", meta),
             ("other-feedstock/recipe/recipe.yaml", v1),
-            ("split-feedstock/recipe/recipe.yaml", &split),
+            ("zsplit-feedstock/recipe/recipe.yaml", &split),
             ("dynamic-feedstock/recipe/recipe.yaml", &dynamic),
             ("multi-feedstock/recipe/recipe.yaml", &multi),
             ("non-native-feedstock/recipe/meta.yaml", &non_native),
