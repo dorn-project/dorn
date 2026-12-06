@@ -822,7 +822,7 @@ selects `https://github.com/dorn-project/registry`; otherwise the default regist
 is unchanged. Overlays are rejected.
 
 The cache is a bare SHA-256 repository under
-`<cache>/registry/git/<blake3(identity NUL ref)>/`, fetched depth 1 with
+`<cache>/registry/git/<hash of identity, ref, and origin>/`, fetched depth 1 with
 `--filter=blob:none` and explicit refspecs into `refs/dorn/candidate`. After
 manifest validation the head is promoted to `refs/dorn/head` and retained
 under `refs/dorn/seen/<oid>`. Shards and sidecars are read lazily.

@@ -46,7 +46,7 @@ ref = "refs/heads/main"
 ### Caching, snapshot pinning, and offline replay
 
 - Dorn caches each Git registry as a bare SHA-256 repository under
-  `<cache-dir>/registry/git/<blake3(identity NUL ref)>/` using shallow
+  `<cache-dir>/registry/git/<hash of identity, ref, and origin>/` using shallow
   blobless fetches (`--depth=1 --filter=blob:none`).
 - Dorn validates the canonical `git-index/v1/manifest.json` and registry identity
   before accepting a head, and verifies each shard against its manifest digest.

@@ -112,6 +112,30 @@ fn id(name: &str) -> PackageId {
 }
 
 #[test]
+fn offline_heads_are_isolated_by_origin() {
+    let first = Upstream::new();
+    let second = Upstream::new();
+    let cache = tempfile::tempdir().unwrap();
+    first.publish(|_, _| {});
+    second.publish(|_, manifest| manifest.packages.clear());
+    let snapshot = open(&first, cache.path(), false, None).snapshot().unwrap();
+    assert_eq!(
+        open(&first, cache.path(), true, None).snapshot().unwrap(),
+        snapshot
+    );
+    assert!(matches!(
+        open(&second, cache.path(), true, None).snapshot(),
+        Err(Error::Offline(_))
+    ));
+    let second_snapshot = open(&second, cache.path(), false, None).snapshot().unwrap();
+    assert_ne!(second_snapshot, snapshot);
+    assert_eq!(
+        open(&first, cache.path(), true, None).snapshot().unwrap(),
+        snapshot
+    );
+}
+
+#[test]
 fn syncs_incrementally_and_pins_exact_commits() {
     let upstream = Upstream::new();
     let cache = tempfile::tempdir().unwrap();

@@ -70,7 +70,7 @@ impl GitRegistry {
     /// read replays that locked commit; without it, the first read reads the configured head.
     pub fn open(
         source: SourceId,
-        config: GitRegistryConfig,
+        mut config: GitRegistryConfig,
         cache_root: &Path,
         offline: bool,
         pin: Option<GitSnapshot>,
@@ -81,8 +81,23 @@ impl GitRegistry {
                 config.identity
             )));
         }
-        // Git caches are per identity and ref, so projects tracking different refs coexist.
-        let key = Digest::of(format!("{}\0{}", config.identity, config.reference).as_bytes()).hex();
+        config.location = if config.location.contains("://") {
+            url::Url::parse(&config.location).map_err(invalid)?.into()
+        } else {
+            // The mirror need not exist when replaying a cached snapshot offline.
+            std::path::absolute(&config.location)?
+                .to_str()
+                .ok_or_else(|| invalid("Git registry path is not UTF-8"))?
+                .to_owned()
+        };
+        let key = Digest::of(
+            format!(
+                "{}\0{}\0{}",
+                config.identity, config.reference, config.location
+            )
+            .as_bytes(),
+        )
+        .hex();
         Ok(Self {
             source,
             config,
