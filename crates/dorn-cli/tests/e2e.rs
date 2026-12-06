@@ -220,7 +220,7 @@ backend = "msbuild"
             Command::new(env!("CARGO_BIN_EXE_dorn"))
                 .current_dir(root)
                 .env("CC", &clang_cl)
-                .args(["--cache-dir", "cache", "--offline", "lock"]),
+                .args(["--cache-dir", "cache", "--offline", "-v", "lock"]),
         );
         let clang_install = Command::new(env!("CARGO_BIN_EXE_dorn"))
             .current_dir(root)
@@ -1975,7 +1975,9 @@ index = "ports"
     let prefix = root.join("prefix");
     let installed = run(&["install", "--prefix", prefix.to_str().unwrap()]);
     assert!(
-        installed.contains("\ninstalled vcpkg/demo 1.0.0+port.0 -> "),
+        installed
+            .lines()
+            .any(|l| l.starts_with("installed vcpkg/demo 1.0.0+port.0 -> ")),
         "{installed}"
     );
     assert!(prefix.join("include/demo.h").is_file());

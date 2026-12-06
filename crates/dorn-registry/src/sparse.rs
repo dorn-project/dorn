@@ -276,7 +276,10 @@ impl Registry for SparseHttpRegistry {
         let url = self.archive(&entry.archive)?;
         let response = self.get(&url, None)?;
         match response.status().as_u16() {
-            200 => cas.put_reader_expect(response.into_body().into_reader(), expected)?,
+            200 => cas.put_reader_expect(
+                crate::archive_response::reader(response, url.as_str())?,
+                expected,
+            )?,
             404 => return Err(Error::MissingSource(id.clone())),
             _ => return Err(http_error(&url, response.status())),
         }
@@ -368,6 +371,8 @@ mod tests {
                 ("index/ns/pkg.toml", "\"a\"", "304 Not Modified", "", ""),
                 ("index/unknown.toml", "", "404 Not Found", "", ""),
                 ("index/ns/pkg.toml", "\"a\"", "304 Not Modified", "", ""),
+                ("archive.tar.gz", "", "200 OK", "", "<!doctype html>"),
+                ("index/ns/pkg.toml", "\"a\"", "304 Not Modified", "", ""),
                 ("archive.tar.gz", "", "200 OK", "", "wrong"),
                 ("index/ns/pkg.toml", "\"a\"", "304 Not Modified", "", ""),
                 ("archive.tar.gz", "", "200 OK", "", "right"),
@@ -417,6 +422,10 @@ mod tests {
             Err(Error::MissingSource(_))
         ));
         let cas = LocalCas::open(cache.path().join("cas")).unwrap();
+        assert!(matches!(
+            registry.fetch_source(&id, &digest, &cas),
+            Err(Error::UnexpectedArchiveResponse { received, .. }) if received == "HTML"
+        ));
         assert!(matches!(
             registry.fetch_source(&id, &digest, &cas),
             Err(Error::Cas(dorn_cas::Error::DigestMismatch { .. }))

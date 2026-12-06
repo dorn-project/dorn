@@ -1,0 +1,12 @@
+{
+  "pages": [
+    "cli",
+    "manifest",
+    "lockfile",
+    "recipe",
+    "configuration",
+    "registries",
+    "binary-cache",
+    "environment"
+  ]
+}

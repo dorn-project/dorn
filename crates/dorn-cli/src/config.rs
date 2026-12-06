@@ -281,7 +281,8 @@ mod tests {
 
     #[test]
     fn reference_example_covers_user_config() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/configuration.md");
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/configuration.md");
         let reference = std::fs::read_to_string(path).unwrap();
         let (_, section) = reference.split_once("## Supported keys").unwrap();
         let (_, example) = section.split_once("```toml").unwrap();

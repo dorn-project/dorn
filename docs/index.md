@@ -12,7 +12,7 @@ then select the packages and build settings for a particular target.
   Dorn from source.
 - [Getting started](getting-started.md): Lock a project offline, or build and
   link a C library from a local registry.
-- [CLI reference](reference/cli.md), [configuration](configuration.md),
+- [CLI reference](reference/cli/index.md), [configuration](reference/configuration.md),
   and [manifest and lockfile](manifest-and-lock.md): Look up commands, settings,
   and project file formats.
 - [Benchmarks](benchmarks.md), [solver performance](solver.md), and

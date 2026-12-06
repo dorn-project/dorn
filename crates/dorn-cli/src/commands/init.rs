@@ -31,8 +31,11 @@ pub(crate) fn run(path: &Path) -> Result<(), Error> {
                 io_error("create manifest", &manifest, err)
             }
         })?;
-    write!(file, "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n")
-        .map_err(|err| io_error("write manifest", &manifest, err))
+    write!(
+        file,
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[registries.default]\nprotocol = \"git\"\n"
+    )
+    .map_err(|err| io_error("write manifest", &manifest, err))
 }
 
 fn sanitize(name: &str) -> String {

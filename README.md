@@ -108,7 +108,7 @@ See [compatibility](docs/compatibility.md) for tested hosts, packages, and gaps.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md) · [Manifest and lockfile](docs/manifest-and-lock.md) · [Configuration](docs/configuration.md)
+- [Getting started](docs/getting-started.md) · [Manifest and lockfile](docs/manifest-and-lock.md) · [Configuration](docs/reference/configuration.md)
 - [Registries and binary caches](docs/registries.md) · [Migration](docs/migration.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Core concepts](docs/concepts.md) · [Security](docs/security.md) · [Architecture](ARCHITECTURE.md)
 - [Package manager benchmarks](docs/benchmarks.md) · [Solver benchmarks](docs/solver.md)

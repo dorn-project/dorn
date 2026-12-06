@@ -363,25 +363,38 @@ End of search list.
 
         let dir = tempfile::tempdir().unwrap();
         let cc = dir.path().join("aarch64-linux-gnu-gcc");
-        std::fs::write(
-            &cc,
-            format!(
-                "#!/bin/sh\ncase \"$1\" in\n-dumpmachine) echo aarch64-linux-gnu ;;\n-print-sysroot) echo / ;;\n-E) printf '%s' '{VERBOSE}' >&2 ;;\n*) exit 1 ;;\nesac\n"
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let write_compiler = |script: &str| {
+            let staged = cc.with_extension("tmp");
+            std::fs::write(&staged, script).unwrap();
+            std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(staged, &cc).unwrap();
+        };
+        write_compiler(&format!(
+            "#!/bin/sh\ncase \"$1\" in\n-dumpmachine) echo aarch64-linux-gnu ;;\n-print-sysroot) echo / ;;\n-E) printf '%s' '{VERBOSE}' >&2 ;;\n*) exit 1 ;;\nesac\n"
+        ));
+        let probe = |toolchain: &Toolchain, env: &ProbeEnv| {
+            for _ in 0..10 {
+                match probe_compiler(toolchain, env) {
+                    // Another test's fork can briefly retain the staged file's write descriptor.
+                    Err(Error::Io(err)) if err.kind() == io::ErrorKind::ExecutableFileBusy => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    result => return result,
+                }
+            }
+            probe_compiler(toolchain, env)
+        };
         let mut toolchain = gcc("aarch64-linux-gnu");
         toolchain.cc = cc.clone();
         let env = ProbeEnv::default();
-        let info = probe_compiler(&toolchain, &env).unwrap().unwrap();
+        let info = probe(&toolchain, &env).unwrap().unwrap();
         assert_eq!(info.triple, "aarch64-linux-gnu");
         assert_eq!(info.sysroot, Some("/".into()));
         assert_eq!(info.system_includes.len(), 2);
-        std::fs::write(&cc, "#!/bin/sh\nexit 3\n").unwrap();
+        write_compiler("#!/bin/sh\nexit 3\n");
         assert!(matches!(
-            probe_compiler(&toolchain, &env),
-            Err(Error::Io(_))
+            probe(&toolchain, &env),
+            Err(Error::Io(err)) if err.to_string().contains("-dumpmachine failed")
         ));
         toolchain.compiler.family = CompilerFamily::Msvc;
         assert_eq!(probe_compiler(&toolchain, &env).unwrap(), None);

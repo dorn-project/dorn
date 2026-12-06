@@ -1,4 +1,4 @@
-use std::{error::Error as StdError, io, process::ExitCode};
+use std::{error::Error as StdError, io};
 
 use crate::{Error, config::ColorChoice};
 
@@ -7,13 +7,6 @@ pub fn should_use_color(choice: ColorChoice, is_terminal: bool) -> bool {
         ColorChoice::Always => true,
         ColorChoice::Never => false,
         ColorChoice::Auto => is_terminal,
-    }
-}
-
-pub fn exit_code(error: &Error) -> ExitCode {
-    match error {
-        Error::Unimplemented(_) => ExitCode::from(2),
-        _ => ExitCode::FAILURE,
     }
 }
 
@@ -51,7 +44,6 @@ pub fn render_error(error: &Error, color: bool) -> String {
 
 pub fn hint_for(error: &Error) -> Option<String> {
     match error {
-        Error::Unimplemented(_) => Some("run `dorn --help` for available commands".into()),
         Error::ManifestExists(_) => Some(
             "remove the existing dorn.toml or pass another directory to `dorn init <dir>`".into(),
         ),
@@ -189,12 +181,6 @@ mod tests {
         };
         let rendered = render_error(&err, false);
         assert!(rendered.contains("hint: run `dorn init`"));
-    }
-
-    #[test]
-    fn exit_codes_distinguish_unimplemented() {
-        assert_eq!(exit_code(&Error::Unimplemented("stats")), ExitCode::from(2));
-        assert_eq!(exit_code(&Error::MissingCache), ExitCode::FAILURE);
     }
 
     #[test]
