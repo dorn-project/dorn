@@ -220,7 +220,7 @@ fn debian_does_not_attach_the_repacked_orig_hash_to_the_upstream_url() {
 
 #[test]
 fn debian_respects_required_v_prefix_in_watch_pattern() {
-    let watch = include_str!("fixtures/distro/watch").replace(".*/v?(", ".*/v(");
+    let watch = include_str!("fixtures/distro/watch").replace(".*/v?(\\d\\S+)", ".*/v(\\d[^/]+)");
     let (candidates, quarantine) = scan(
         debian::scan_debian,
         &[

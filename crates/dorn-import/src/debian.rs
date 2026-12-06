@@ -241,11 +241,10 @@ fn watch_url(watch: &str, version: &str) -> Result<(String, Option<String>), Str
         let archive = |prefix| {
             format!("https://github.com/{repo}/archive/refs/tags/{prefix}{version}.tar.gz")
         };
-        let tag = pattern.rsplit('/').next().unwrap_or_default();
-        if tag.starts_with("v?(") {
+        if pattern.starts_with("v?(") || pattern.contains("/v?(") {
             return Ok((archive("v"), Some(archive(""))));
         }
-        if tag.starts_with("v(") {
+        if pattern.starts_with("v(") || pattern.contains("/v(") {
             return Ok((archive("v"), None));
         }
     }
