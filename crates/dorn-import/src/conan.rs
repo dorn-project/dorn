@@ -694,11 +694,11 @@ fn extract_static_options(
                     if let Some(v) = eval_static_conan_rhs(rhs, defaults, &assigned) {
                         if indent <= base_indent {
                             assigned.insert((prefix, key.to_owned()), v.clone());
-                            if !key.is_empty() && !key.chars().any(char::is_control) {
-                                opts.insert(format!("cmake.{key}"), v);
-                            }
                         } else {
                             assigned.remove(&(prefix, key.to_owned()));
+                        }
+                        if !key.is_empty() && !key.chars().any(char::is_control) {
+                            opts.insert(format!("cmake.{key}"), v);
                         }
                     }
                 }
