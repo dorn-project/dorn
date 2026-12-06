@@ -1,3 +1,8 @@
+---
+title: Compatibility matrix
+description: Native source-build evidence across Linux, Windows, and macOS.
+---
+
 # Compatibility matrix
 
 These are native source-build tests, not cross-compilation or package support
@@ -95,24 +100,7 @@ escaping, dangling, and cyclic links are rejected. Unix installations and
 private dependency prefixes recreate the links; Windows copies the declared
 targets without requiring symlink privileges. Verification and uninstall do
 not follow installed links, and neither materialization changes CAS content.
-The matrix's Windows and macOS results predate this symlink change.
-
-## Run
-
-Install a native C/C++ toolchain, curl, CMake 3.24 or newer, and Ninja.
-The native Git case also needs Git with SHA-256 repository support.
-Install Meson for inih, Make and a POSIX shell for Unix builds, Perl for
-OpenSSL, and bubblewrap on Linux for sandboxed recipe steps. On Windows, use an
-x64 Visual Studio developer prompt with Strawberry Perl and NASM on PATH.
-The Windows OpenSSL and ICU fixtures explicitly opt out of sandboxing for
-those pinned sources. The suite requires network access to the pinned source
-URLs; missing tools or downloads fail their tests rather than counting as passes.
-
-```sh
-cargo test -p dorn-cli --test compat -- --ignored --test-threads=2 --nocapture
-cargo test -p dorn-cli --test e2e -- --ignored
-cargo test -p dorn-cli --test workflows -- --ignored
-```
+The Windows and macOS matrix runs do not verify this symlink behavior.
 
 The existing ignored suites also passed on this Linux host. They cover a
 synthetic package through the vcpkg filesystem adapter, real fmt through vcpkg

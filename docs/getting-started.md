@@ -1,29 +1,13 @@
+---
+title: Getting started
+description: Lock a dependency graph offline and build and link a C library.
+---
+
 # Getting started
 
-## Prerequisites
-
-- **Rust 1.85+** (only when building Dorn from source).
-- A **C/C++ compiler** (`gcc`, `clang`, or MSVC) for building packages from
-  source. Lock-only and SBOM workflows do not require a C/C++ toolchain.
-- Package build tools (CMake, Meson, Ninja, Autotools, or MSBuild) only when
-  building packages that use those backends.
-
-## Install from source
-
-From the repository root:
-
-```sh
-cargo install --path crates/dorn-cli --locked
-dorn --help
-```
-
-Check your detected compiler toolchains and host ABI:
-
-```sh
-dorn toolchain list
-dorn abi show
-dorn config
-```
+[Install Dorn](installation.md) before starting. Run the offline and C-library
+examples from a checkout of the Dorn repository. The C-library example
+requires a C compiler; the offline lockfile example does not.
 
 ## Offline lockfile quickstart
 
@@ -96,6 +80,7 @@ dorn completions bash > ~/.local/share/bash-completion/completions/dorn
 ## Next steps
 
 - [Core concepts](concepts.md)
+- [CLI reference](reference/cli.md)
 - [Manifest and lockfile reference](manifest-and-lock.md)
 - [Configuration and environment](configuration.md)
 - [Registries and binary caches](registries.md)

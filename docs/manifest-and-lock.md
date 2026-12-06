@@ -1,3 +1,8 @@
+---
+title: Manifest and lockfile reference
+description: The dorn.toml, dorn.lock, and recipe.toml formats.
+---
+
 # Manifest and lockfile reference
 
 ## `dorn.toml`

@@ -1,0 +1,21 @@
+{
+  "pages": [
+    "index",
+    "installation",
+    "getting-started",
+    "concepts",
+    "---Reference---",
+    "reference/cli",
+    "configuration",
+    "manifest-and-lock",
+    "registries",
+    "---Evidence---",
+    "benchmarks",
+    "solver",
+    "compatibility",
+    "---Help---",
+    "security",
+    "migration",
+    "troubleshooting"
+  ]
+}

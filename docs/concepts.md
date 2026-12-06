@@ -1,3 +1,8 @@
+---
+title: Core concepts
+description: Universal locks, content-addressed storage, ABI fingerprints, and package installation.
+---
+
 # Core concepts
 
 Dorn separates **version resolution**, **target planning**, **source building**,

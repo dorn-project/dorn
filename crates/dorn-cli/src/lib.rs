@@ -18,6 +18,9 @@ use clap_complete::Shell;
 use config::ColorChoice;
 use dorn_core::{PackageId, Target};
 
+#[cfg(test)]
+mod reference;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0} is not implemented yet")]

@@ -1,3 +1,8 @@
+---
+title: Troubleshooting
+description: Diagnose configuration, registry, build, cache, and installation failures.
+---
+
 # Troubleshooting
 
 Dorn prints actionable diagnostics with `error:`, optional `caused by:` lines,

@@ -1,3 +1,8 @@
+---
+title: Configuration and environment
+description: User configuration, environment variables, and their precedence.
+---
+
 # Configuration and environment
 
 Dorn supports an optional per-user TOML configuration file for CLI defaults
