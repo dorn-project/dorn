@@ -18,6 +18,7 @@ dorn-core.workspace = true
 dorn-index.workspace = true
 dorn-recipe.workspace = true
 flate2.workspace = true
+percent-encoding.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

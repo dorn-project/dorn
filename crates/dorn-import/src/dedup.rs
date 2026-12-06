@@ -63,21 +63,47 @@ impl Canonicalizer {
         let mut slug_to_name: BTreeMap<String, PackageName> = BTreeMap::new();
         let mut upstream_to_name: BTreeMap<(Ecosystem, String), PackageName> = BTreeMap::new();
 
+        let alias_for = |candidate: &RawCandidate| {
+            explicit
+                .get(&format!(
+                    "{}:{}",
+                    candidate.ecosystem.as_str(),
+                    candidate.upstream_name
+                ))
+                .or_else(|| explicit.get(&candidate.upstream_name))
+                .cloned()
+        };
+        let mut project_to_name = BTreeMap::new();
+        for &i in &sorted_indices {
+            let candidate = &candidates[i];
+            if let (Some(project), Some(alias)) =
+                (&candidate.repology_project, alias_for(candidate))
+            {
+                project_to_name.entry(project).or_insert(alias);
+            }
+        }
+
         for &i in &sorted_indices {
             let c = &candidates[i];
-            let eco_key = format!("{}:{}", c.ecosystem.as_str(), c.upstream_name);
-            let explicit_name = explicit
-                .get(&eco_key)
-                .or_else(|| explicit.get(&c.upstream_name))
-                .cloned();
-
             let slug = c
-                .homepage
+                .repo_url
                 .as_deref()
                 .and_then(github_slug)
+                .or_else(|| c.homepage.as_deref().and_then(github_slug))
                 .or_else(|| github_slug(&c.source_url));
 
-            let chosen = if let Some(name) = explicit_name {
+            let named = alias_for(c).or_else(|| {
+                let project = c.repology_project.as_ref()?;
+                project_to_name.get(project).cloned().or_else(|| {
+                    let name = sanitize_segment(&project.replace([':', '/'], "-"))
+                        .or_else(|| sanitize_segment(&c.upstream_name))?
+                        .parse::<PackageName>()
+                        .ok()?;
+                    project_to_name.insert(project, name.clone());
+                    Some(name)
+                })
+            });
+            let chosen = if let Some(name) = named {
                 if let Some(ref s) = slug {
                     slug_to_name
                         .entry(s.clone())

@@ -1,0 +1,14 @@
+{
+  "requests": [],
+  "names": {
+    "conancenter": {
+      "demo-cpp": {"checked_at": 1, "value": "demo"}
+    },
+    "vcpkg": {
+      "libdemo": {"checked_at": 1, "value": "demo"}
+    }
+  },
+  "versions": {
+    "demo": {"checked_at": 1, "value": ["1.2.0", "not-semver"]}
+  }
+}

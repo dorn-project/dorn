@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, fs, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
-use dorn_import::{ImportConfig, RunOptions, run_import, validate_registry_dir};
+use dorn_import::{ImportConfig, RunOptions, repology, run_import, validate_registry_dir};
 
 #[derive(Parser)]
 #[command(
@@ -26,7 +26,16 @@ enum Command {
         /// Optional persistent archive verification cache JSON.
         #[arg(long)]
         cache: Option<PathBuf>,
-        /// Skip network archive fetching (only use pre-populated cache entries).
+        /// Enable Repology enrichment using a JSON cache in this directory.
+        #[arg(long)]
+        repology_cache: Option<PathBuf>,
+        /// Maximum Repology HTTP requests for this run, including project lookups.
+        #[arg(long, default_value_t = repology::DEFAULT_BUDGET)]
+        repology_budget: u32,
+        /// Read Repology signals only from cache.
+        #[arg(long, requires = "repology_cache")]
+        repology_offline: bool,
+        /// Skip network archive and Repology fetching (only use pre-populated caches).
         #[arg(long)]
         offline: bool,
         /// Parallel archive download/verification threads.
@@ -57,6 +66,9 @@ fn main() -> ExitCode {
             config,
             output,
             cache,
+            repology_cache,
+            repology_budget,
+            repology_offline,
             offline,
             jobs,
             limit,
@@ -83,6 +95,11 @@ fn main() -> ExitCode {
                 limit_packages: limit,
                 only_packages: only.into_iter().collect::<BTreeSet<_>>(),
                 cache_path: cache,
+                repology: repology_cache.map(|cache_dir| repology::Options {
+                    cache_dir,
+                    budget: repology_budget,
+                    offline: offline || repology_offline,
+                }),
                 authoring_only,
             };
             match run_import(&cfg, &output, &opts) {

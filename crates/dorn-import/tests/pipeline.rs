@@ -347,6 +347,7 @@ patches:
         only_packages: Default::default(),
         cache_path: Some(cache_path.clone()),
         authoring_only: false,
+        repology: None,
     };
 
     let stats = run_import(&cfg, &out, &opts).unwrap();
@@ -448,6 +449,7 @@ fn quarantines_archive_with_no_root_build_files() {
         only_packages: Default::default(),
         cache_path: Some(cache_path),
         authoring_only: true,
+        repology: None,
     };
     let stats = run_import(&cfg, &out, &opts).unwrap();
     assert_eq!(stats.published_packages, 0);
