@@ -46,7 +46,7 @@ predicates = "3"
 pubgrub = "=0.3.0"
 reflink-copy = "=0.1.34"
 resolvo = "=0.12.2"
-microlp = "=0.2.11"
+microlp = "=0.9.0"
 rustix = { version = "1", features = ["fs"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
