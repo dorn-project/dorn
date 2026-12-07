@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Cursor, Read},
+    net::IpAddr,
     path::Path,
     time::Duration,
 };
@@ -19,6 +20,14 @@ use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256, Sha512};
 use tar::Archive;
+use ureq::{
+    config::Config,
+    http::Uri,
+    unversioned::{
+        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+        transport::{DefaultConnector, NextTimeout},
+    },
+};
 use zip::ZipArchive;
 
 /// Verified properties of a remote source archive.
@@ -133,19 +142,67 @@ impl ArchiveCache {
     }
 }
 
+#[derive(Debug)]
+struct PublicArchiveResolver;
+
+impl Resolver for PublicArchiveResolver {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let addresses = DefaultResolver::default().resolve(uri, config, timeout)?;
+        if addresses
+            .iter()
+            .any(|address| private_destination(address.ip()))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("private destination: {}", uri.host().unwrap_or_default()),
+            )
+            .into());
+        }
+        Ok(addresses)
+    }
+}
+
+fn private_destination(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            ip.is_unspecified() || ip.is_loopback() || ip.is_private() || ip.is_link_local()
+        }
+        IpAddr::V6(ip) => {
+            ip.is_unspecified()
+                || ip.is_loopback()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|ip| private_destination(ip.into()))
+        }
+    }
+}
+
+fn archive_agent() -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .https_only(true)
+        // A proxy could resolve the archive host without consulting our resolver.
+        .proxy(None)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_body(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_secs(45)))
+        .build();
+    ureq::Agent::with_parts(config, DefaultConnector::default(), PublicArchiveResolver)
+}
+
 /// Download an archive over HTTPS, verify expected hashes, and inspect its layout.
 pub fn fetch_and_verify(
     url: &str,
     fallback: Option<&str>,
     expected: ExpectedHashes<'_>,
 ) -> Result<VerifiedArchive, String> {
-    let agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_body(Some(Duration::from_secs(30)))
-        .timeout_global(Some(Duration::from_secs(45)))
-        .build()
-        .new_agent();
+    let agent = archive_agent();
     verify_with_fallback(url, fallback, expected, |url| download(&agent, url))
 }
 
@@ -450,6 +507,35 @@ pub(crate) fn archive_stem(filename: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_agent_refuses_private_destinations_before_connecting() {
+        for host in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "[::]",
+            "[::1]",
+            "[fc00::1]",
+            "[fe80::1]",
+            "[::ffff:127.0.0.1]",
+        ] {
+            let error = archive_agent()
+                .get(format!("https://{host}/archive.tar.gz"))
+                .call()
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("private destination"),
+                "{host}: {error}"
+            );
+        }
+        for public in ["1.1.1.1", "2606:4700:4700::1111", "::ffff:1.1.1.1"] {
+            assert!(!private_destination(public.parse().unwrap()));
+        }
+    }
     use flate2::{Compression, write::GzEncoder};
 
     fn make_tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
