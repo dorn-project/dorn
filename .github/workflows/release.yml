@@ -73,6 +73,19 @@ jobs:
           sh install.sh --version "$VERSION" --from-dir dist-out --prefix "$RUNNER_TEMP/dorn-install"
           "$RUNNER_TEMP/dorn-install/bin/dorn" --version
 
+      - name: Verify macOS system library dependencies
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -o pipefail
+          otool -L "$RUNNER_TEMP/dorn-install/bin/dorn" | awk '
+            NR > 1 && $1 !~ /^\/(usr\/lib|System)\// {
+              print "error: non-system macOS dependency: " $0 > "/dev/stderr"
+              failed = 1
+            }
+            END { exit failed }
+          '
+
       - name: Verify Linux glibc requirement (<= 2.35)
         if: runner.os == 'Linux'
         shell: bash
