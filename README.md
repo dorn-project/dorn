@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/dorn-project/dorn/actions/workflows/ci.yml/badge.svg)](https://github.com/dorn-project/dorn/actions/workflows/ci.yml)
 [![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
-[![Release](https://img.shields.io/github/v/release/dorn-project/dorn?include_prereleases)](https://github.com/dorn-project/dorn/releases)
+[![Release](https://img.shields.io/github/v/release/dorn-project/dorn)](https://github.com/dorn-project/dorn/releases/latest)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-informational)](#platform-support)
 
 [Website](https://dorn-project.github.io/) · [Documentation](https://dorn-project.github.io/docs/) · [Package-manager benchmarks](docs/performance/benchmarks.md) · [Registry](https://github.com/dorn-project/registry)
@@ -41,19 +41,10 @@ and reproduction instructions.
 
 ## Installation
 
-Before 0.1.0 is published, build from a checkout with Rust 1.85 or newer:
+Dorn is available on [GitHub Releases](https://github.com/dorn-project/dorn/releases/latest)
+as prebuilt x64 and ARM64 binaries for Linux, macOS, and Windows. You don't
+need Rust to install a binary.
 
-```sh
-git clone https://github.com/dorn-project/dorn
-cd dorn
-cargo install --path crates/dorn-cli --locked
-dorn --help
-```
-
-Building packages from source also needs a C/C++ toolchain and the package's
-build tools.
-
-The following GitHub Release installers will work after 0.1.0 is published.
 On Linux or macOS:
 
 ```sh
@@ -65,6 +56,15 @@ On Windows, in PowerShell:
 ```powershell
 irm https://github.com/dorn-project/dorn/releases/latest/download/install.ps1 | iex
 ```
+
+You can also install with Homebrew:
+
+```sh
+brew install dorn-project/tap/dorn
+```
+
+See the [installation guide](docs/getting-started/installation.md) for Scoop,
+manual downloads, and building Dorn from source.
 
 ## Quick start
 
