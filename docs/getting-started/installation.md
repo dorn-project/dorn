@@ -1,11 +1,53 @@
 ---
 title: Installation
-description: Build Dorn from source now or use an installer after the 0.1.0 release.
+description: Install a prebuilt Dorn binary or build Dorn from source.
 ---
 
 # Installation
 
-Dorn 0.1.0 isn't published yet. Build Dorn from source to start using it now.
+Dorn is available for Linux, macOS, and Windows on x64 and ARM64. You
+don't need Rust to install a prebuilt binary.
+
+## Installer scripts
+
+On Linux or macOS:
+
+```sh
+curl -fsSL https://github.com/dorn-project/dorn/releases/latest/download/install.sh | sh
+```
+
+On Windows, use PowerShell:
+
+```powershell
+irm https://github.com/dorn-project/dorn/releases/latest/download/install.ps1 | iex
+```
+
+Add the bin directory printed by the installer to your `PATH`, then run
+`dorn --version`.
+
+## Homebrew
+
+```sh
+brew install dorn-project/tap/dorn
+```
+
+## Scoop
+
+Install directly from the release manifest; Dorn isn't listed in a Scoop bucket.
+
+```powershell
+scoop install https://github.com/dorn-project/dorn/releases/latest/download/dorn.json
+```
+
+Dorn isn't available through crates.io or WinGet yet.
+
+## Manual download
+
+Download the archive for your system and `SHA256SUMS.txt` from the
+[latest GitHub release](https://github.com/dorn-project/dorn/releases/latest).
+On macOS, choose x64 for Intel or ARM64 for Apple silicon. Verify the
+archive against the checksum, extract it, and put `dorn` (or `dorn.exe`)
+on your `PATH`.
 
 ## Build from source
 
@@ -40,35 +82,10 @@ The default is `$HOME/.cargo/bin` on Linux and macOS and
 - On **Windows**, add the Cargo bin directory to your user `Path` in
   **Environment Variables**, then open a new PowerShell window.
 
-You also need a C or C++ compiler and the build tools your dependencies use.
-See [platforms and toolchains](platforms.md) before you build packages.
+## Build dependencies
 
-## Install after the 0.1.0 release
-
-After the Dorn project publishes 0.1.0, get a prebuilt binary from
-[GitHub Releases](https://github.com/dorn-project/dorn/releases).
-The release includes x64 and ARM64 binaries for Linux, macOS, and Windows.
-On macOS, choose x64 for Intel or ARM64 for Apple silicon. You don't need
-Rust to use a prebuilt binary.
-
-Once the release includes the installer scripts, run the following on Linux
-or macOS:
-
-```sh
-curl -fsSL https://github.com/dorn-project/dorn/releases/latest/download/install.sh | sh
-```
-
-On Windows, use PowerShell:
-
-```powershell
-irm https://github.com/dorn-project/dorn/releases/latest/download/install.ps1 | iex
-```
-
-Add the bin directory printed by the installer to your `PATH`, then run
-`dorn --version`.
-
-For crates.io, the `dorn-project/homebrew-tap` Homebrew tap, Scoop, and
-WinGet, wait until the Dorn project publishes the package to that channel.
+To build packages from source, you need a C or C++ compiler and the build
+tools your dependencies use. See [platforms and toolchains](platforms.md).
 
 ## Shell completions
 
