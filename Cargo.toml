@@ -31,7 +31,7 @@ dorn-build = { path = "crates/dorn-build", version = "0.1.0" }
 dorn-install = { path = "crates/dorn-install", version = "0.1.0" }
 dorn-migrate = { path = "crates/dorn-migrate", version = "0.1.0" }
 assert_cmd = "2"
-base64 = "0.22"
+base64 = "0.23"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
