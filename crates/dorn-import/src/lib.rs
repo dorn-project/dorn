@@ -679,11 +679,19 @@ pub fn run_import(
     if let Some(limit) = opts.limit_packages {
         pkg_list.truncate(limit);
     }
+    let pkg_list = pkg_list
+        .into_iter()
+        .map(|(name, candidates)| {
+            let dir = output_dir.join("packages").join(name.to_string());
+            let options = read_import_options(&dir.join("import.toml"))?;
+            Ok((name, candidates, dir.join("index.json"), options))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
 
     // Flatten tasks for parallel archive verification.
     let mut verify_targets = Vec::new();
     let mut seen_keys: BTreeSet<String> = BTreeSet::new();
-    for (_, list) in &pkg_list {
+    for (_, list, _, _) in &pkg_list {
         for sc in list {
             let key = archive_key(&sc.winner);
             let cache_fresh = cache
@@ -756,8 +764,7 @@ pub fn run_import(
         .map_err(|e| format!("invalid IMPORTER_VERSION: {e}"))?;
 
     // Assemble, validate, and write PackageIndex authoring inputs + shards + sidecars + provenance.
-    for (pkg_name, candidates_for_pkg) in pkg_list {
-        let authoring_path = output_dir.join(format!("packages/{pkg_name}/index.json"));
+    for (pkg_name, candidates_for_pkg, authoring_path, import_options) in pkg_list {
         let shard_rel = package_index_path(&pkg_name);
         let shard_path = output_dir.join(&shard_rel);
 
@@ -787,7 +794,6 @@ pub fn run_import(
         };
 
         let mut sidecars_to_write: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-        let import_options = read_import_options(&authoring_path.with_file_name("import.toml"))?;
 
         for mut sc in candidates_for_pkg {
             let ver_str = sc.winner.version.to_string();

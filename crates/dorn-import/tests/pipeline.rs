@@ -795,6 +795,32 @@ fn registry_import_options_only_override_new_releases() {
     let options =
         "[build.options]\n\"cmake.BUILD_TESTING\" = \"ON\"\n\"cmake.DEMO_TEST\" = \"OFF\"\n";
     fs::write(&options_path, options).unwrap();
+    let second = out.join("packages/zebra");
+    fs::create_dir_all(&second).unwrap();
+    fs::write(
+        second.join("import.toml"),
+        "[build.options]\ninvalid = false\n",
+    )
+    .unwrap();
+    fs::write(
+        &manifest,
+        format!(
+            ": 1\n{}{}{}",
+            entry("1.0"),
+            entry("2.0"),
+            entry("2.0").replace("name: demo", "name: zebra"),
+        ),
+    )
+    .unwrap();
+    let err = run_import(&cfg, &out, &opts).unwrap_err();
+    assert!(
+        err.contains("zebra") && err.contains("expected a string"),
+        "{err}"
+    );
+    assert_eq!(fs::read(&index_path).unwrap(), before);
+    assert!(!second.join("index.json").exists());
+
+    fs::write(&manifest, format!(": 1\n{}{}", entry("1.0"), entry("2.0"))).unwrap();
     let stats = run_import(&cfg, &out, &opts).unwrap();
     assert_eq!(
         (stats.preserved_existing_releases, stats.published_releases),
