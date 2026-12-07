@@ -40,6 +40,9 @@
 //! release, then continue. Skip unrelated packages; return `Err` for source-wide
 //! failures (e.g. a missing input root). New adapters import metadata only, not
 //! patches or build scripts.
+//!
+//! Registry maintainers can set string-valued `[build.options]` in
+//! `packages/<name>/import.toml` to override options on newly imported releases.
 
 pub mod alpine;
 pub mod arch;
@@ -93,6 +96,38 @@ use crate::{
 };
 
 pub const IMPORTER_VERSION: &str = "0.1.0";
+
+fn read_import_options(path: &Path) -> Result<BTreeMap<String, String>, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ImportOptions {
+        build: BuildOptions,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct BuildOptions {
+        options: BTreeMap<String, String>,
+    }
+
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(err) => return Err(format!("read {}: {err}", path.display())),
+    };
+    let config: ImportOptions =
+        toml::from_str(&text).map_err(|err| format!("parse {}: {err}", path.display()))?;
+    let options = config.build.options;
+    if options.iter().any(|(key, value)| {
+        key.is_empty() || key.chars().any(char::is_control) || value.contains('\0')
+    }) {
+        return Err(format!(
+            "{}: invalid build option key or value",
+            path.display()
+        ));
+    }
+    Ok(options)
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ImportConfig {
@@ -752,6 +787,7 @@ pub fn run_import(
         };
 
         let mut sidecars_to_write: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+        let import_options = read_import_options(&authoring_path.with_file_name("import.toml"))?;
 
         for mut sc in candidates_for_pkg {
             let ver_str = sc.winner.version.to_string();
@@ -905,6 +941,7 @@ pub fn run_import(
                     .entry("cmake.CMAKE_POLICY_VERSION_MINIMUM".to_owned())
                     .or_insert_with(|| "3.5".to_owned());
             }
+            build_options.extend(import_options.clone());
 
             let release = Release {
                 version: sc.winner.version.clone(),

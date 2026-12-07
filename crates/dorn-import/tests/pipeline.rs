@@ -738,6 +738,81 @@ fn incremental_import_corroborates_from_an_unchanged_source() {
 }
 
 #[test]
+fn registry_import_options_only_override_new_releases() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = root.path().join("packages.manifest");
+    let url = "https://example.org/demo.tar.gz";
+    let entry = |version| {
+        format!(":\nname: demo\nversion: {version}\nlanguage: c++\nlicense: MIT\nsrc-url: {url}\n")
+    };
+    fs::write(&manifest, format!(": 1\n{}", entry("1.0"))).unwrap();
+    let cfg = ImportConfig {
+        sources: vec![SourceConfig {
+            ecosystem: Ecosystem::Build2,
+            path: manifest.clone(),
+            upstream_url: "https://pkg.cppget.org/1/stable".into(),
+            upstream_revision: "fixture".into(),
+            enabled: true,
+        }],
+        allowed_licenses: ["MIT".into()].into(),
+        ..toml::from_str("").unwrap()
+    };
+    let cache_path = root.path().join("archives.json");
+    let mut cache = ArchiveCache::default();
+    for version in ["1.0.0", "2.0.0"] {
+        let (bytes, hash, _) = make_tar_gz(&format!("demo-{version}"));
+        cache.entries.insert(
+            format!("{url}|||computed:{version}"),
+            verify_archive_bytes(&bytes, Some(&hash), None).unwrap(),
+        );
+    }
+    cache.save(&cache_path).unwrap();
+    let opts = RunOptions {
+        verify_archives: false,
+        cache_path: Some(cache_path),
+        ..RunOptions::default()
+    };
+    let out = root.path().join("registry");
+    let index_path = out.join("packages/demo/index.json");
+    let options_path = index_path.with_file_name("import.toml");
+    run_import(&cfg, &out, &opts).unwrap();
+    let before = fs::read(&index_path).unwrap();
+    let old = dorn_index::PackageIndex::parse(&before).unwrap();
+    fs::write(&manifest, format!(": 1\n{}{}", entry("1.0"), entry("2.0"))).unwrap();
+
+    fs::write(
+        &options_path,
+        "[build.options]\n\"cmake.DEMO_TEST\" = false\n",
+    )
+    .unwrap();
+    let err = run_import(&cfg, &out, &opts).unwrap_err();
+    assert!(
+        err.contains("import.toml") && err.contains("expected a string"),
+        "{err}"
+    );
+    assert_eq!(fs::read(&index_path).unwrap(), before);
+
+    let options =
+        "[build.options]\n\"cmake.BUILD_TESTING\" = \"ON\"\n\"cmake.DEMO_TEST\" = \"OFF\"\n";
+    fs::write(&options_path, options).unwrap();
+    let stats = run_import(&cfg, &out, &opts).unwrap();
+    assert_eq!(
+        (stats.preserved_existing_releases, stats.published_releases),
+        (1, 2)
+    );
+    let new = dorn_index::PackageIndex::parse(&fs::read(&index_path).unwrap()).unwrap();
+    assert_eq!(new.versions[0], old.versions[0]);
+    assert_eq!(new.versions[1].version.to_string(), "2.0.0");
+    assert_eq!(new.versions[1].build.options["cmake.BUILD_TESTING"], "ON");
+    assert_eq!(new.versions[1].build.options["cmake.DEMO_TEST"], "OFF");
+    assert_eq!(
+        new.versions[1].build.options["cmake.BUILD_SHARED_LIBS"],
+        "OFF"
+    );
+    assert_eq!(fs::read_to_string(options_path).unwrap(), options);
+}
+
+#[test]
 fn cppget_original_archive_requires_a_supported_root_backend() {
     let root = tempfile::tempdir().unwrap();
     let manifest = root.path().join("packages.manifest");
