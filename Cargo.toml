@@ -35,7 +35,7 @@ base64 = "0.22"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
-criterion = { version = "0.7", default-features = false }
+criterion = { version = "0.8", default-features = false }
 ed25519-dalek = "=3.0.0"
 flate2 = "1"
 bzip2 = "0.6"
