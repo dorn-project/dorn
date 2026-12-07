@@ -40,6 +40,9 @@
 //! release, then continue. Skip unrelated packages; return `Err` for source-wide
 //! failures (e.g. a missing input root). New adapters import metadata only, not
 //! patches or build scripts.
+//!
+//! Registry maintainers can set string-valued `[build.options]` in
+//! `packages/<name>/import.toml` to override options on newly imported releases.
 
 pub mod alpine;
 pub mod arch;
@@ -93,6 +96,38 @@ use crate::{
 };
 
 pub const IMPORTER_VERSION: &str = "0.1.0";
+
+fn read_import_options(path: &Path) -> Result<BTreeMap<String, String>, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ImportOptions {
+        build: BuildOptions,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct BuildOptions {
+        options: BTreeMap<String, String>,
+    }
+
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(err) => return Err(format!("read {}: {err}", path.display())),
+    };
+    let config: ImportOptions =
+        toml::from_str(&text).map_err(|err| format!("parse {}: {err}", path.display()))?;
+    let options = config.build.options;
+    if options.iter().any(|(key, value)| {
+        key.is_empty() || key.chars().any(char::is_control) || value.contains('\0')
+    }) {
+        return Err(format!(
+            "{}: invalid build option key or value",
+            path.display()
+        ));
+    }
+    Ok(options)
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ImportConfig {
@@ -644,11 +679,19 @@ pub fn run_import(
     if let Some(limit) = opts.limit_packages {
         pkg_list.truncate(limit);
     }
+    let pkg_list = pkg_list
+        .into_iter()
+        .map(|(name, candidates)| {
+            let dir = output_dir.join("packages").join(name.to_string());
+            let options = read_import_options(&dir.join("import.toml"))?;
+            Ok((name, candidates, dir.join("index.json"), options))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
 
     // Flatten tasks for parallel archive verification.
     let mut verify_targets = Vec::new();
     let mut seen_keys: BTreeSet<String> = BTreeSet::new();
-    for (_, list) in &pkg_list {
+    for (_, list, _, _) in &pkg_list {
         for sc in list {
             let key = archive_key(&sc.winner);
             let cache_fresh = cache
@@ -721,8 +764,7 @@ pub fn run_import(
         .map_err(|e| format!("invalid IMPORTER_VERSION: {e}"))?;
 
     // Assemble, validate, and write PackageIndex authoring inputs + shards + sidecars + provenance.
-    for (pkg_name, candidates_for_pkg) in pkg_list {
-        let authoring_path = output_dir.join(format!("packages/{pkg_name}/index.json"));
+    for (pkg_name, candidates_for_pkg, authoring_path, import_options) in pkg_list {
         let shard_rel = package_index_path(&pkg_name);
         let shard_path = output_dir.join(&shard_rel);
 
@@ -905,6 +947,7 @@ pub fn run_import(
                     .entry("cmake.CMAKE_POLICY_VERSION_MINIMUM".to_owned())
                     .or_insert_with(|| "3.5".to_owned());
             }
+            build_options.extend(import_options.clone());
 
             let release = Release {
                 version: sc.winner.version.clone(),
