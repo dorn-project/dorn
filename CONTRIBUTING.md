@@ -6,7 +6,7 @@ Install stable Rust and the MSRV toolchain with rustup. Add rustfmt and Clippy t
 stable, and install cargo-deny:
 
 ```sh
-rustup toolchain install stable 1.85
+rustup toolchain install stable 1.100
 rustup component add rustfmt clippy --toolchain stable
 cargo install cargo-deny --locked
 ```
@@ -39,14 +39,14 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check
 cargo test --workspace
-cargo +1.85 check --workspace --locked
+cargo +1.100 check --workspace --locked
 cargo bench --workspace --no-run --locked
 cargo bench --workspace --locked
 ```
 
 The no-run benchmark command compiles targets; the last command measures them.
 Run the same Cargo commands on Ubuntu, Windows, and macOS with native toolchains.
-Use Rust 1.85 as the minimum supported version and keep `Cargo.lock` committed.
+Use Rust 1.100 as the minimum supported version and keep `Cargo.lock` committed.
 Run the ignored integration suites on the relevant native platforms and record
 host OS, architecture, compiler, and any skipped cases in the pull request.
 Cross-builds and cross-platform unit fixtures do not count as native verification.
