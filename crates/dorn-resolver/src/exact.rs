@@ -1,5 +1,5 @@
 use dorn_abi::AbiProfile;
-use microlp::{ComparisonOp, OptimizationDirection, Problem, Variable};
+use microlp::{ComparisonOp, OptimizationDirection, Problem, Solution, SolutionStatus, Variable};
 
 use super::*;
 
@@ -821,8 +821,7 @@ impl ExactSolver<'_> {
                 value as f64,
             );
         }
-        let solution = problem
-            .solve()
+        let solution = solve_optimal(&problem)
             .map_err(|error| Error::Conflict(format!("{target}: {error}")))?;
         let selection = collect_selection(
             target,
@@ -1258,6 +1257,17 @@ impl<'a> CandidateGraph<'a> {
     }
 }
 
+fn solve_optimal(problem: &Problem) -> Result<Solution, microlp::Error> {
+    let outcome = problem.solve()?;
+    let reason = outcome.termination_reason();
+    match outcome.into_solution() {
+        Ok(solution) if solution.status() == SolutionStatus::Optimal => Ok(solution),
+        _ => Err(microlp::Error::InternalError(format!(
+            "exact solver did not prove optimality: {reason:?}"
+        ))),
+    }
+}
+
 fn reachable_issue(
     mut problem: Problem,
     roots: BTreeSet<PackageKey>,
@@ -1300,7 +1310,7 @@ fn reachable_issue(
     for balance in balances.into_values() {
         problem.add_constraint(balance, ComparisonOp::Eq, 0.0);
     }
-    match problem.solve() {
+    match solve_optimal(&problem) {
         Ok(solution) => {
             Ok((0..sinks.len())
                 .max_by(|&a, &b| solution[sinks[a].0].total_cmp(&solution[sinks[b].0])))
