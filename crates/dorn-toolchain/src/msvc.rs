@@ -299,10 +299,10 @@ mod discovery {
         ) {
             let default = default.trim_start_matches('\u{feff}').trim();
             let path = tools.join(default);
-            if let Ok(version) = default.parse() {
-                if path.is_dir() {
-                    return Some((version, path));
-                }
+            if let Ok(version) = default.parse()
+                && path.is_dir()
+            {
+                return Some((version, path));
             }
         }
         fs::read_dir(tools)

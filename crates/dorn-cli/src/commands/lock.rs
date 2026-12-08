@@ -464,10 +464,10 @@ fn optimize(
                 (fallback.clone(), prepared),
                 |lock, _| {
                     validate(lock, "hybrid")?;
-                    if started.elapsed() < SOLVE_BUDGET {
-                        if let Ok(mut progress) = report.lock() {
-                            progress.checkpoint = Some(lock.clone());
-                        }
+                    if started.elapsed() < SOLVE_BUDGET
+                        && let Ok(mut progress) = report.lock()
+                    {
+                        progress.checkpoint = Some(lock.clone());
                     }
                     Ok(())
                 },
@@ -822,20 +822,20 @@ pub(super) fn load_project(
         });
     }
     let default = SourceId::default_registry();
-    if let Some(paths) = paths {
-        if let std::collections::btree_map::Entry::Vacant(entry) = adapters.entry(default) {
-            let adapter = SparseHttpRegistry::open(
-                dorn_core::DEFAULT_REGISTRY_URL,
-                entry.key().clone(),
-                &paths.root.join("registry"),
-                offline,
-            )?;
-            entry.insert(Box::new(if memoize_indexes {
-                adapter.memoize_indexes()
-            } else {
-                adapter
-            }));
-        }
+    if let Some(paths) = paths
+        && let std::collections::btree_map::Entry::Vacant(entry) = adapters.entry(default)
+    {
+        let adapter = SparseHttpRegistry::open(
+            dorn_core::DEFAULT_REGISTRY_URL,
+            entry.key().clone(),
+            &paths.root.join("registry"),
+            offline,
+        )?;
+        entry.insert(Box::new(if memoize_indexes {
+            adapter.memoize_indexes()
+        } else {
+            adapter
+        }));
     }
     Ok(Project {
         registries: adapters,

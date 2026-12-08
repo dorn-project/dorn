@@ -265,14 +265,13 @@ fn configure_args(
             continue;
         };
         let (variable, _) = name.split_once(':').unwrap_or((name, ""));
-        if let Some((arch, _)) = darwin {
-            if variable.starts_with("CMAKE_")
-                && variable
-                    .split_once("_FLAGS")
-                    .is_some_and(|(_, suffix)| suffix.is_empty() || suffix.starts_with('_'))
-            {
-                check_darwin_arch_flags(key, value, arch)?;
-            }
+        if let Some((arch, _)) = darwin
+            && variable.starts_with("CMAKE_")
+            && variable
+                .split_once("_FLAGS")
+                .is_some_and(|(_, suffix)| suffix.is_empty() || suffix.starts_with('_'))
+        {
+            check_darwin_arch_flags(key, value, arch)?;
         }
         let selected = match variable {
             "CMAKE_SYSTEM_VERSION" => windows_sdk.map(OsStr::new),

@@ -51,7 +51,7 @@ on your `PATH`.
 
 ## Build from source
 
-Install Git with SHA-256 repository support, Rust 1.85 or later with Cargo,
+Install Git with SHA-256 repository support, Rust 1.100 or later with Cargo,
 and the linker for your platform. Then clone the repository and install Dorn
 from the checkout:
 

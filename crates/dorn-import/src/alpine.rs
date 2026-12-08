@@ -54,7 +54,9 @@ pub(crate) fn parse_alpine(text: &str) -> Result<Recipe, String> {
         return Err("multiple source archives".into());
     }
     let hashes: Vec<_> = sums
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter(|pair| pair[1] == filename)
         .collect();
     let [hash] = hashes.as_slice() else {

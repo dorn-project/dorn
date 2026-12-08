@@ -197,14 +197,13 @@ impl SparseHttpRegistry {
     }
 
     fn exact(&self, id: &PackageId) -> Result<Entry, Error> {
-        if id.source == self.source {
-            if let Some(entry) = self
+        if id.source == self.source
+            && let Some(entry) = self
                 .entries(&id.name)?
                 .into_iter()
                 .find(|entry| entry.version == id.version)
-            {
-                return Ok(entry);
-            }
+        {
+            return Ok(entry);
         }
         Err(Error::MissingSource(id.clone()))
     }
@@ -392,10 +391,10 @@ mod tests {
                     if line == "\r\n" {
                         break;
                     }
-                    if let Some((key, value)) = line.split_once(':') {
-                        if key.eq_ignore_ascii_case("if-none-match") {
-                            found = value.trim().into();
-                        }
+                    if let Some((key, value)) = line.split_once(':')
+                        && key.eq_ignore_ascii_case("if-none-match")
+                    {
+                        found = value.trim().into();
                     }
                 }
                 assert_eq!(found, tag);

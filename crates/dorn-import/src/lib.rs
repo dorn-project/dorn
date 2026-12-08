@@ -740,7 +740,7 @@ pub fn run_import(
                         }
                         let mut c = done_counter.lock().unwrap();
                         *c += 1;
-                        if *c % 50 == 0 || *c == total {
+                        if (*c).is_multiple_of(50) || *c == total {
                             eprintln!("[dorn-import] verified {}/{} archives", *c, total);
                         }
                     }
@@ -911,10 +911,10 @@ pub fn run_import(
                 let mut mapped_enables = Vec::new();
                 for item in enables {
                     if let Some(up) = item.strip_prefix("dep:") {
-                        if let Some(canon) = dep_name_map.get(up) {
-                            if optional_dep_names.contains(canon) {
-                                mapped_enables.push(format!("dep:{canon}"));
-                            }
+                        if let Some(canon) = dep_name_map.get(up)
+                            && optional_dep_names.contains(canon)
+                        {
+                            mapped_enables.push(format!("dep:{canon}"));
                         }
                     } else if item == "default" || sc.winner.features.contains_key(item) {
                         mapped_enables.push(item.clone());

@@ -212,7 +212,7 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
           git -c http.extraHeader="Authorization: Basic ${auth}" fetch --depth=1 origin "$GITHUB_REF"
           git checkout --detach FETCH_HEAD
-      - uses: dtolnay/rust-toolchain@1.85
+      - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --locked
 

@@ -62,10 +62,10 @@ impl BuildBackend for MesonBackend {
             }
             if cross.is_some() {
                 command.env_remove("PKG_CONFIG_PATH");
-                if !ctx.env.vars.contains_key("PKG_CONFIG_PATH_FOR_BUILD") {
-                    if let Some(path) = ctx.env.vars.get("PKG_CONFIG_PATH") {
-                        command.env("PKG_CONFIG_PATH_FOR_BUILD", path);
-                    }
+                if !ctx.env.vars.contains_key("PKG_CONFIG_PATH_FOR_BUILD")
+                    && let Some(path) = ctx.env.vars.get("PKG_CONFIG_PATH")
+                {
+                    command.env("PKG_CONFIG_PATH_FOR_BUILD", path);
                 }
             } else {
                 command.env(
@@ -567,17 +567,18 @@ fn checked_darwin_flags(
             }
             _ => continue,
         };
-        if joined.is_none() && matches!(name, "-arch" | "-isysroot" | "--sysroot") {
-            if let Some(value) = actual {
-                validated.push(value.to_owned());
-            }
+        if joined.is_none()
+            && matches!(name, "-arch" | "-isysroot" | "--sysroot")
+            && let Some(value) = actual
+        {
+            validated.push(value.to_owned());
         }
-        if let Some(selected) = selected {
-            if actual.map(OsStr::new) != Some(selected) {
-                return Err(invalid(format!(
-                    "package argument {name} has value {actual:?}, but the toolchain selected {selected:?}"
-                )));
-            }
+        if let Some(selected) = selected
+            && actual.map(OsStr::new) != Some(selected)
+        {
+            return Err(invalid(format!(
+                "package argument {name} has value {actual:?}, but the toolchain selected {selected:?}"
+            )));
         }
     }
     Ok(validated)

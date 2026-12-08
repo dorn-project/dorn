@@ -161,18 +161,17 @@ fn parse_xmake_lua(
             backend = Some(Backend::Autotools);
         }
         // Extract static table.insert(configs, "-DFOO=BAR") for cmake
-        if trimmed.contains("table.insert(configs,") {
-            if let Some(arg) = trimmed
+        if trimmed.contains("table.insert(configs,")
+            && let Some(arg) = trimmed
                 .split_once("table.insert(configs,")
                 .and_then(|(_, rest)| rest.trim().strip_suffix(')'))
                 .and_then(lua_str_lit)
-            {
-                if let Some((k, v)) = arg.strip_prefix("-D").and_then(|s| s.split_once('=')) {
-                    if !k.is_empty() && !k.contains('$') && !v.contains('$') {
-                        options.insert(format!("cmake.{k}"), v.to_owned());
-                    }
-                }
-            }
+            && let Some((k, v)) = arg.strip_prefix("-D").and_then(|s| s.split_once('='))
+            && !k.is_empty()
+            && !k.contains('$')
+            && !v.contains('$')
+        {
+            options.insert(format!("cmake.{k}"), v.to_owned());
         }
     }
 

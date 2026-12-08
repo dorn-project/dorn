@@ -209,10 +209,8 @@ fn parse_wrap_ini(text: &str) -> BTreeMap<String, String> {
             in_wrap_file = trimmed == "[wrap-file]";
             continue;
         }
-        if in_wrap_file {
-            if let Some((k, v)) = trimmed.split_once('=') {
-                map.insert(k.trim().to_owned(), v.trim().to_owned());
-            }
+        if in_wrap_file && let Some((k, v)) = trimmed.split_once('=') {
+            map.insert(k.trim().to_owned(), v.trim().to_owned());
         }
     }
     map

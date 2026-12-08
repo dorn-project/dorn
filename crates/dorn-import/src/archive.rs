@@ -316,19 +316,19 @@ fn verify_hashes(bytes: &[u8], expected: ExpectedHashes<'_>) -> Result<VerifiedA
     let actual_sha256 = hex_lower(&Sha256::digest(bytes));
     let actual_sha512 = hex_lower(&Sha512::digest(bytes));
 
-    if let Some(exp) = expected.sha256 {
-        if !actual_sha256.eq_ignore_ascii_case(exp) {
-            return Err(format!(
-                "SHA-256 mismatch: expected {exp}, got {actual_sha256}"
-            ));
-        }
+    if let Some(exp) = expected.sha256
+        && !actual_sha256.eq_ignore_ascii_case(exp)
+    {
+        return Err(format!(
+            "SHA-256 mismatch: expected {exp}, got {actual_sha256}"
+        ));
     }
-    if let Some(exp) = expected.sha512 {
-        if !actual_sha512.eq_ignore_ascii_case(exp) {
-            return Err(format!(
-                "SHA-512 mismatch: expected {exp}, got {actual_sha512}"
-            ));
-        }
+    if let Some(exp) = expected.sha512
+        && !actual_sha512.eq_ignore_ascii_case(exp)
+    {
+        return Err(format!(
+            "SHA-512 mismatch: expected {exp}, got {actual_sha512}"
+        ));
     }
 
     let (strip_components, root_files) = inspect_archive_layout(bytes)?;
@@ -434,10 +434,12 @@ fn inspect_tar_with_limit(source: impl Read, limit: u64) -> Result<ArchiveLayout
         let is_entry_dir = entry.header().entry_type().is_dir();
         let is_dir = second.is_some() || is_entry_dir;
         tops.insert((first.to_owned(), is_dir));
-        if let Some(f) = second {
-            if third.is_none() && !is_entry_dir && is_build_marker(f) {
-                depth1.insert(f.to_owned());
-            }
+        if let Some(f) = second
+            && third.is_none()
+            && !is_entry_dir
+            && is_build_marker(f)
+        {
+            depth1.insert(f.to_owned());
         }
     }
     let mut source = archive.into_inner();
@@ -474,10 +476,12 @@ fn inspect_zip(bytes: &[u8]) -> Result<ArchiveLayout, String> {
         let third = parts.next();
         let is_dir = second.is_some() || is_entry_dir;
         tops.insert((first.to_owned(), is_dir));
-        if let Some(f) = second {
-            if third.is_none() && !is_entry_dir && is_build_marker(f) {
-                depth1.insert(f.to_owned());
-            }
+        if let Some(f) = second
+            && third.is_none()
+            && !is_entry_dir
+            && is_build_marker(f)
+        {
+            depth1.insert(f.to_owned());
         }
     }
     Ok((tops, depth1))

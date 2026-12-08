@@ -432,15 +432,14 @@ fn convert_port(
                 };
                 let url = arg_after(args, "URLS").map(sub);
                 let sum = arg_after(args, "SHA512").filter(|s| is_hex(s, 128));
-                if let Some((u, s)) = url.zip(sum) {
-                    if !u.contains('$')
-                        && validate_https_url(&u).is_some()
-                        && has_supported_archive_ext(&u)
-                        && source_url.is_none()
-                    {
-                        source_url = Some(u);
-                        sha512 = Some(s.to_ascii_lowercase());
-                    }
+                if let Some((u, s)) = url.zip(sum)
+                    && !u.contains('$')
+                    && validate_https_url(&u).is_some()
+                    && has_supported_archive_ext(&u)
+                    && source_url.is_none()
+                {
+                    source_url = Some(u);
+                    sha512 = Some(s.to_ascii_lowercase());
                 }
             }
             "vcpkg_cmake_configure" => {
@@ -451,14 +450,14 @@ fn convert_port(
                         "portfile configures multiple build backends".into(),
                     ));
                 }
-                if let Some(sp) = arg_after(args, "SOURCE_PATH") {
-                    if source_var.as_deref().is_some_and(|sv| sp != sv) {
-                        return Err((
-                            Some(raw_version.to_owned()),
-                            "custom_source_path".into(),
-                            format!("vcpkg_cmake_configure uses non-root SOURCE_PATH {sp:?}"),
-                        ));
-                    }
+                if let Some(sp) = arg_after(args, "SOURCE_PATH")
+                    && source_var.as_deref().is_some_and(|sv| sp != sv)
+                {
+                    return Err((
+                        Some(raw_version.to_owned()),
+                        "custom_source_path".into(),
+                        format!("vcpkg_cmake_configure uses non-root SOURCE_PATH {sp:?}"),
+                    ));
                 }
                 if has_nontrivial_profile_options(args) {
                     return Err((
@@ -604,13 +603,11 @@ fn convert_port(
     for dep in meta.dependencies {
         if let Some(d) = parse_vcpkg_dep(dep, false)
             .map_err(|r| (Some(raw_version.to_owned()), "invalid_dependency".into(), r))?
-        {
-            if !dependencies
+            && !dependencies
                 .iter()
                 .any(|x: &RawDependency| x.upstream_name == d.upstream_name && x.cfg == d.cfg)
-            {
-                dependencies.push(d);
-            }
+        {
+            dependencies.push(d);
         }
     }
 
@@ -801,18 +798,18 @@ fn parse_vcpkg_check_features(
                 i += 1;
             }
             _ => {
-                if let Some(inverted) = mode {
-                    if i + 1 < args.len() {
-                        let feat = &args[i];
-                        let opt = &args[i + 1];
-                        let enabled = default_features.contains(feat);
-                        let val = if enabled ^ inverted { "ON" } else { "OFF" };
-                        if !opt.is_empty() && !opt.chars().any(char::is_control) {
-                            out.insert(format!("cmake.{opt}"), val.to_owned());
-                        }
-                        i += 2;
-                        continue;
+                if let Some(inverted) = mode
+                    && i + 1 < args.len()
+                {
+                    let feat = &args[i];
+                    let opt = &args[i + 1];
+                    let enabled = default_features.contains(feat);
+                    let val = if enabled ^ inverted { "ON" } else { "OFF" };
+                    if !opt.is_empty() && !opt.chars().any(char::is_control) {
+                        out.insert(format!("cmake.{opt}"), val.to_owned());
                     }
+                    i += 2;
+                    continue;
                 }
                 i += 1;
             }
@@ -892,11 +889,13 @@ fn extract_cmake_options(
         if expanded.contains('$') {
             return Err(format!("dynamic option {opt:?}"));
         }
-        if let Some((k, v)) = expanded.strip_prefix("-D").and_then(|s| s.split_once('=')) {
-            if !k.is_empty() && !k.chars().any(char::is_control) && !v.contains('\0') {
-                out.insert(format!("{prefix}.{k}"), v.to_owned());
-                continue;
-            }
+        if let Some((k, v)) = expanded.strip_prefix("-D").and_then(|s| s.split_once('='))
+            && !k.is_empty()
+            && !k.chars().any(char::is_control)
+            && !v.contains('\0')
+        {
+            out.insert(format!("{prefix}.{k}"), v.to_owned());
+            continue;
         }
         return Err(format!("untranslated {prefix} option {opt:?}"));
     }

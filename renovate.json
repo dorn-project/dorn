@@ -80,7 +80,7 @@
       "matchPackageNames": [
         "dtolnay/rust-toolchain"
       ],
-      "matchCurrentValue": "1.85",
+      "matchCurrentValue": "1.100",
       "enabled": false
     }
   ]

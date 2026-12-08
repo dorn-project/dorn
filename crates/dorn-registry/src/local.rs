@@ -345,14 +345,13 @@ impl LocalRegistry {
     }
 
     fn exact(&self, id: &PackageId) -> Result<Entry, Error> {
-        if id.source == self.source {
-            if let Some(entry) = self
+        if id.source == self.source
+            && let Some(entry) = self
                 .entries(&id.name)?
                 .into_iter()
                 .find(|entry| entry.version == id.version)
-            {
-                return Ok(entry);
-            }
+        {
+            return Ok(entry);
         }
         Err(Error::MissingSource(id.clone()))
     }
