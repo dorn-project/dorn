@@ -377,10 +377,10 @@ fn discover(
             }
         }
     }
-    if found.is_empty() {
-        if let Some(error) = first_error {
-            return Err(error);
-        }
+    if found.is_empty()
+        && let Some(error) = first_error
+    {
+        return Err(error);
     }
     Ok(found)
 }

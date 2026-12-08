@@ -322,10 +322,10 @@ fn parse_spack_version(rest: &str) -> Option<(String, String)> {
     let ver = py_str(parts.next()?.trim())?;
     for part in parts {
         let p = part.trim();
-        if let Some(rhs) = p.strip_prefix("sha256=") {
-            if let Some(sha) = py_str(rhs.trim()).filter(|s| is_hex(s, 64)) {
-                return Some((ver.to_owned(), sha.to_ascii_lowercase()));
-            }
+        if let Some(rhs) = p.strip_prefix("sha256=")
+            && let Some(sha) = py_str(rhs.trim()).filter(|s| is_hex(s, 64))
+        {
+            return Some((ver.to_owned(), sha.to_ascii_lowercase()));
         }
     }
     None

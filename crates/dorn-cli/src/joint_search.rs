@@ -255,15 +255,15 @@ pub fn auto_hybrid(
                 }
             );
         }
-        if let Ok(Some(mut refined)) = refined {
-            if Instant::now() < deadline {
-                refined.variants.extend(fixed_variants);
-                return Ok(AutoHybrid {
-                    lock: refined.lock,
-                    variants: refined.variants,
-                    proven: true,
-                });
-            }
+        if let Ok(Some(mut refined)) = refined
+            && Instant::now() < deadline
+        {
+            refined.variants.extend(fixed_variants);
+            return Ok(AutoHybrid {
+                lock: refined.lock,
+                variants: refined.variants,
+                proven: true,
+            });
         }
     }
     Ok(AutoHybrid {

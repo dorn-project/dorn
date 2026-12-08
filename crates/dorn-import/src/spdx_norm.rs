@@ -57,11 +57,11 @@ pub fn normalize_license(raw: &str) -> Option<String> {
             .split(sep.0)
             .map(|p| normalize_single(p.trim()))
             .collect();
-        if let Some(parts) = parts {
-            if !parts.is_empty() {
-                let expr = parts.join(sep.1);
-                return validate(&expr);
-            }
+        if let Some(parts) = parts
+            && !parts.is_empty()
+        {
+            let expr = parts.join(sep.1);
+            return validate(&expr);
         }
     }
 

@@ -297,13 +297,13 @@ fn parse_folder(port: &str, dir: &Path) -> Result<ParsedFolder, (String, String)
     let data: ConanData = serde_yaml_ng::from_str(&data_text)
         .map_err(|e| ("parse_error".into(), format!("parse conandata.yml: {e}")))?;
 
-    if let Some(name) = extract_class_attr(&text, "name") {
-        if name != port {
-            return Err((
-                "name_mismatch".into(),
-                format!("conanfile.py name {name:?} != folder {port:?}"),
-            ));
-        }
+    if let Some(name) = extract_class_attr(&text, "name")
+        && name != port
+    {
+        return Err((
+            "name_mismatch".into(),
+            format!("conanfile.py name {name:?} != folder {port:?}"),
+        ));
     }
 
     let license = extract_license(&text).unwrap_or_default();
@@ -359,12 +359,12 @@ fn extract_class_attr(text: &str, key: &str) -> Option<String> {
         if indent == 0 || indent > 8 || trimmed.starts_with('#') {
             continue;
         }
-        if let Some((lhs, rhs)) = trimmed.split_once('=') {
-            if lhs.trim() == key {
-                let val = strip_python_comment(rhs.trim());
-                if let Some(lit) = python_string_literal(val) {
-                    return Some(lit.to_owned());
-                }
+        if let Some((lhs, rhs)) = trimmed.split_once('=')
+            && lhs.trim() == key
+        {
+            let val = strip_python_comment(rhs.trim());
+            if let Some(lit) = python_string_literal(val) {
+                return Some(lit.to_owned());
             }
         }
     }
@@ -382,25 +382,25 @@ fn extract_license(text: &str) -> Option<String> {
         if indent == 0 || indent > 8 || trimmed.starts_with('#') {
             continue;
         }
-        if let Some((lhs, rhs)) = trimmed.split_once('=') {
-            if lhs.trim() == "license" {
-                let val = strip_python_comment(rhs.trim());
-                if let Some(inner) = val
-                    .strip_prefix('(')
-                    .and_then(|s| s.strip_suffix(')'))
-                    .or_else(|| val.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
+        if let Some((lhs, rhs)) = trimmed.split_once('=')
+            && lhs.trim() == "license"
+        {
+            let val = strip_python_comment(rhs.trim());
+            if let Some(inner) = val
+                .strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .or_else(|| val.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
+            {
+                let parts: Option<Vec<&str>> = inner
+                    .split(',')
+                    .map(|p| p.trim())
+                    .filter(|p| !p.is_empty())
+                    .map(python_string_literal)
+                    .collect();
+                if let Some(parts) = parts
+                    && !parts.is_empty()
                 {
-                    let parts: Option<Vec<&str>> = inner
-                        .split(',')
-                        .map(|p| p.trim())
-                        .filter(|p| !p.is_empty())
-                        .map(python_string_literal)
-                        .collect();
-                    if let Some(parts) = parts {
-                        if !parts.is_empty() {
-                            return Some(parts.join(" OR "));
-                        }
-                    }
+                    return Some(parts.join(" OR "));
                 }
             }
         }
@@ -465,10 +465,10 @@ fn extract_default_options(text: &str) -> BTreeMap<String, String> {
                         map.insert(k.to_owned(), "OFF".to_owned());
                     }
                     _ => {
-                        if let Some(lit) = python_string_literal(v) {
-                            if lit != "auto" {
-                                map.insert(k.to_owned(), lit.to_owned());
-                            }
+                        if let Some(lit) = python_string_literal(v)
+                            && lit != "auto"
+                        {
+                            map.insert(k.to_owned(), lit.to_owned());
                         }
                     }
                 }
@@ -496,10 +496,10 @@ fn eval_static_conan_rhs(
         return Some("OFF".to_owned());
     }
     for prefix in ["tc.cache_variables[", "tc.variables["] {
-        if let Some(inner) = rhs.strip_prefix(prefix).and_then(|s| s.strip_suffix(']')) {
-            if let Some(k) = python_string_literal(inner.trim()) {
-                return assigned.get(&(prefix, k.to_owned())).cloned();
-            }
+        if let Some(inner) = rhs.strip_prefix(prefix).and_then(|s| s.strip_suffix(']'))
+            && let Some(k) = python_string_literal(inner.trim())
+        {
+            return assigned.get(&(prefix, k.to_owned())).cloned();
         }
     }
     if let Some(lit) = python_string_literal(rhs) {
@@ -609,46 +609,43 @@ fn check_untranslatable_python(
         }
     }
     // Check if generate() sets dynamic toolchain variables beyond simple static booleans.
-    if backend == Backend::Cmake {
-        if let Some(gen_body) = extract_method_body(text, "generate") {
-            let base_indent = gen_body
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .map(|l| l.len() - l.trim_start().len())
-                .unwrap_or(0);
-            let mut assigned: BTreeMap<(&'static str, String), String> = BTreeMap::new();
-            for line in gen_body.lines() {
-                let trimmed = line.trim();
-                let indent = line.len() - line.trim_start().len();
-                let (prefix, rest) = if let Some(r) = trimmed.strip_prefix("tc.cache_variables[") {
-                    ("tc.cache_variables[", r)
-                } else if let Some(r) = trimmed.strip_prefix("tc.variables[") {
-                    ("tc.variables[", r)
-                } else {
-                    continue;
-                };
-                if let Some((key_part, rhs)) =
-                    rest.split_once("]=").or_else(|| rest.split_once("] ="))
-                {
-                    match eval_static_conan_rhs(rhs, defaults, &assigned) {
-                        Some(val) => {
-                            if let Some(k) = python_string_literal(key_part.trim()) {
-                                if indent <= base_indent {
-                                    assigned.insert((prefix, k.to_owned()), val);
-                                } else {
-                                    assigned.remove(&(prefix, k.to_owned()));
-                                }
+    if backend == Backend::Cmake
+        && let Some(gen_body) = extract_method_body(text, "generate")
+    {
+        let base_indent = gen_body
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.len() - l.trim_start().len())
+            .unwrap_or(0);
+        let mut assigned: BTreeMap<(&'static str, String), String> = BTreeMap::new();
+        for line in gen_body.lines() {
+            let trimmed = line.trim();
+            let indent = line.len() - line.trim_start().len();
+            let (prefix, rest) = if let Some(r) = trimmed.strip_prefix("tc.cache_variables[") {
+                ("tc.cache_variables[", r)
+            } else if let Some(r) = trimmed.strip_prefix("tc.variables[") {
+                ("tc.variables[", r)
+            } else {
+                continue;
+            };
+            if let Some((key_part, rhs)) = rest.split_once("]=").or_else(|| rest.split_once("] ="))
+            {
+                match eval_static_conan_rhs(rhs, defaults, &assigned) {
+                    Some(val) => {
+                        if let Some(k) = python_string_literal(key_part.trim()) {
+                            if indent <= base_indent {
+                                assigned.insert((prefix, k.to_owned()), val);
+                            } else {
+                                assigned.remove(&(prefix, k.to_owned()));
                             }
                         }
-                        None => {
-                            return Some(format!(
-                                "generate() sets dynamic CMake variable: {trimmed}"
-                            ));
-                        }
                     }
-                } else {
-                    return Some(format!("generate() sets dynamic CMake variable: {trimmed}"));
+                    None => {
+                        return Some(format!("generate() sets dynamic CMake variable: {trimmed}"));
+                    }
                 }
+            } else {
+                return Some(format!("generate() sets dynamic CMake variable: {trimmed}"));
             }
         }
     }
@@ -662,38 +659,37 @@ fn extract_static_options(
 ) -> BTreeMap<String, String> {
     let mut opts = BTreeMap::new();
     let mut assigned: BTreeMap<(&'static str, String), String> = BTreeMap::new();
-    if backend == Backend::Cmake {
-        if let Some(gen_body) = extract_method_body(text, "generate") {
-            let base_indent = gen_body
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .map(|l| l.len() - l.trim_start().len())
-                .unwrap_or(0);
-            for line in gen_body.lines() {
-                let trimmed = line.trim();
-                let indent = line.len() - line.trim_start().len();
-                let (prefix, rest) = if let Some(r) = trimmed.strip_prefix("tc.cache_variables[") {
-                    ("tc.cache_variables[", r)
-                } else if let Some(r) = trimmed.strip_prefix("tc.variables[") {
-                    ("tc.variables[", r)
-                } else {
+    if backend == Backend::Cmake
+        && let Some(gen_body) = extract_method_body(text, "generate")
+    {
+        let base_indent = gen_body
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.len() - l.trim_start().len())
+            .unwrap_or(0);
+        for line in gen_body.lines() {
+            let trimmed = line.trim();
+            let indent = line.len() - line.trim_start().len();
+            let (prefix, rest) = if let Some(r) = trimmed.strip_prefix("tc.cache_variables[") {
+                ("tc.cache_variables[", r)
+            } else if let Some(r) = trimmed.strip_prefix("tc.variables[") {
+                ("tc.variables[", r)
+            } else {
+                continue;
+            };
+            if let Some((key_part, rhs)) = rest.split_once("]=").or_else(|| rest.split_once("] ="))
+            {
+                let Some(key) = python_string_literal(key_part.trim()) else {
                     continue;
                 };
-                if let Some((key_part, rhs)) =
-                    rest.split_once("]=").or_else(|| rest.split_once("] ="))
-                {
-                    let Some(key) = python_string_literal(key_part.trim()) else {
-                        continue;
-                    };
-                    if let Some(v) = eval_static_conan_rhs(rhs, defaults, &assigned) {
-                        if indent <= base_indent {
-                            assigned.insert((prefix, key.to_owned()), v.clone());
-                        } else {
-                            assigned.remove(&(prefix, key.to_owned()));
-                        }
-                        if !key.is_empty() && !key.chars().any(char::is_control) {
-                            opts.insert(format!("cmake.{key}"), v);
-                        }
+                if let Some(v) = eval_static_conan_rhs(rhs, defaults, &assigned) {
+                    if indent <= base_indent {
+                        assigned.insert((prefix, key.to_owned()), v.clone());
+                    } else {
+                        assigned.remove(&(prefix, key.to_owned()));
+                    }
+                    if !key.is_empty() && !key.chars().any(char::is_control) {
+                        opts.insert(format!("cmake.{key}"), v);
                     }
                 }
             }
@@ -717,15 +713,15 @@ fn extract_dependencies(text: &str) -> Result<ExtractedDeps, (String, String)> {
                 continue;
             }
             let indent = line.len() - line.trim_start().len();
-            if let Some((_, if_indent)) = &current_opt_feature {
-                if indent <= *if_indent {
-                    current_opt_feature = None;
-                }
+            if let Some((_, if_indent)) = &current_opt_feature
+                && indent <= *if_indent
+            {
+                current_opt_feature = None;
             }
-            if let Some((_, if_indent)) = &current_cfg {
-                if indent <= *if_indent {
-                    current_cfg = None;
-                }
+            if let Some((_, if_indent)) = &current_cfg
+                && indent <= *if_indent
+            {
+                current_cfg = None;
             }
             // Handle simple `if self.options.with_foo:`, `if self.options.get_safe("with_foo"):`,
             // and `if self.settings.os == "Linux":` / `in ["Linux", "FreeBSD"]`.
@@ -745,14 +741,12 @@ fn extract_dependencies(text: &str) -> Result<ExtractedDeps, (String, String)> {
                 if let Some(arg) = cond
                     .strip_prefix("self.options.get_safe(")
                     .and_then(|s| s.strip_suffix(')'))
-                {
-                    if let Some(opt_name) = python_string_literal(arg.trim())
+                    && let Some(opt_name) = python_string_literal(arg.trim())
                         .filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
-                    {
-                        let feat = opt_name.replace('_', "-");
-                        current_opt_feature = Some((feat, indent));
-                        continue;
-                    }
+                {
+                    let feat = opt_name.replace('_', "-");
+                    current_opt_feature = Some((feat, indent));
+                    continue;
                 }
                 if let Some(cfg_expr) = parse_conan_os_cond(cond) {
                     current_cfg = Some((cfg_expr, indent));

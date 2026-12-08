@@ -498,14 +498,14 @@ impl ExactSolver<'_> {
         }
         result.cost_spread = highest.saturating_sub(lowest);
         result.component_variables.sort_unstable();
-        if let [model] = prepared.as_slice() {
-            if let Some(path) = model.graph.linear_path(model.target) {
-                result.path_transitions = Some(
-                    path.windows(2)
-                        .map(|pair| pair[0].1.saturating_mul(pair[1].1))
-                        .fold(0, usize::saturating_add),
-                );
-            }
+        if let [model] = prepared.as_slice()
+            && let Some(path) = model.graph.linear_path(model.target)
+        {
+            result.path_transitions = Some(
+                path.windows(2)
+                    .map(|pair| pair[0].1.saturating_mul(pair[1].1))
+                    .fold(0, usize::saturating_add),
+            );
         }
         Ok(PreparedExact {
             request: req,

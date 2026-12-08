@@ -121,10 +121,11 @@ impl LocalCas {
                 let Some(suffix) = name.to_str().filter(|name| name.len() == 62) else {
                     continue;
                 };
-                if let Ok(digest) = format!("blake3:{prefix}{suffix}").parse() {
-                    if self.path(&digest) == entry.path() && entry.file_type()?.is_file() {
-                        objects.push((digest, entry.metadata()?));
-                    }
+                if let Ok(digest) = format!("blake3:{prefix}{suffix}").parse()
+                    && self.path(&digest) == entry.path()
+                    && entry.file_type()?.is_file()
+                {
+                    objects.push((digest, entry.metadata()?));
                 }
             }
         }
@@ -165,13 +166,13 @@ impl LocalCas {
     fn ingest(&self, reader: impl Read, expected: Option<Digest>) -> Result<Digest, Error> {
         let mut temp = tempfile::NamedTempFile::new_in(self.root.join("tmp"))?;
         let digest = Digest::copy(reader, &mut temp)?;
-        if let Some(expected) = expected {
-            if expected != digest {
-                return Err(Error::DigestMismatch {
-                    expected,
-                    actual: digest,
-                });
-            }
+        if let Some(expected) = expected
+            && expected != digest
+        {
+            return Err(Error::DigestMismatch {
+                expected,
+                actual: digest,
+            });
         }
         self.publish(temp, digest)
     }

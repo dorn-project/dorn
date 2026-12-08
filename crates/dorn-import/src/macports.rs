@@ -131,24 +131,29 @@ fn convert(
             "port uses custom distfile or extraction settings",
         ));
     }
-    let checksum = scalar(text, "checksums")
-        .and_then(|line| {
-            let terms: Vec<_> = line.split_whitespace().collect();
-            if terms.len() % 2 != 0
-                || terms
-                    .chunks_exact(2)
-                    .any(|pair| !matches!(pair[0], "rmd160" | "sha1" | "sha256" | "size" | "md5"))
-            {
-                return None;
-            }
-            let mut hashes = terms.chunks_exact(2).filter(|pair| pair[0] == "sha256");
-            let hash = hashes.next()?[1];
-            (hashes.next().is_none() && is_hex(hash, 64)).then_some(hash)
-        })
-        .ok_or((
-            "missing_source",
-            "checksums does not pin one default distfile with SHA-256",
-        ))?;
+    let checksum =
+        scalar(text, "checksums")
+            .and_then(|line| {
+                let terms: Vec<_> = line.split_whitespace().collect();
+                if terms.len() % 2 != 0
+                    || terms.as_chunks::<2>().0.iter().any(|pair| {
+                        !matches!(pair[0], "rmd160" | "sha1" | "sha256" | "size" | "md5")
+                    })
+                {
+                    return None;
+                }
+                let mut hashes = terms
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .filter(|pair| pair[0] == "sha256");
+                let hash = hashes.next()?[1];
+                (hashes.next().is_none() && is_hex(hash, 64)).then_some(hash)
+            })
+            .ok_or((
+                "missing_source",
+                "checksums does not pin one default distfile with SHA-256",
+            ))?;
     let mut repo_url = None;
     let homepage = scalar(text, "homepage").and_then(normalize_homepage);
     let url = if groups.contains(&"github") {

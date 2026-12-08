@@ -175,10 +175,12 @@ fn parse_cget_recipe(
                 i += 2;
             }
             tok if tok.starts_with("-D") => {
-                if let Some((k, v)) = tok[2..].split_once('=') {
-                    if !k.is_empty() && !k.contains('$') && !v.contains('$') {
-                        options.insert(format!("cmake.{k}"), v.to_owned());
-                    }
+                if let Some((k, v)) = tok[2..].split_once('=')
+                    && !k.is_empty()
+                    && !k.contains('$')
+                    && !v.contains('$')
+                {
+                    options.insert(format!("cmake.{k}"), v.to_owned());
                 }
                 i += 1;
             }

@@ -211,13 +211,12 @@ impl DependencyProvider for Provider<'_> {
         self.catalog.with_versions(key, |versions| {
             let allowed =
                 |version: &Version| range.contains(version) && versions.contains_key(version);
-            if let VersionPolicy::PreferVersions(preferred) = &self.req.policy {
-                if let Some(version) = preferred
+            if let VersionPolicy::PreferVersions(preferred) = &self.req.policy
+                && let Some(version) = preferred
                     .get(key)
                     .and_then(|versions| versions.iter().rev().find(|version| allowed(version)))
-                {
-                    return Some(version.clone());
-                }
+            {
+                return Some(version.clone());
             }
             if let Some(locked) = self.locked.get(key).filter(|version| allowed(version)) {
                 return Some(locked.clone());
@@ -421,21 +420,20 @@ fn solve_catalog(
 
     for (index, target) in targets.iter().enumerate() {
         let mut locked = Selection::new();
-        if req.policy == VersionPolicy::PreferLocked {
-            if let Some(lock) = req
+        if req.policy == VersionPolicy::PreferLocked
+            && let Some(lock) = req
                 .locked
                 .as_ref()
                 .filter(|lock| lock.targets.contains(target))
-            {
-                for package in lock.graph_for(target)?.packages {
-                    locked.insert(
-                        PackageKey {
-                            source: package.source.clone(),
-                            name: package.name.clone(),
-                        },
-                        package.version.clone(),
-                    );
-                }
+        {
+            for package in lock.graph_for(target)?.packages {
+                locked.insert(
+                    PackageKey {
+                        source: package.source.clone(),
+                        name: package.name.clone(),
+                    },
+                    package.version.clone(),
+                );
             }
         }
         let provider = Provider {

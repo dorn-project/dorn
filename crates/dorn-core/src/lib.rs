@@ -186,24 +186,23 @@ impl FromStr for SourceId {
         if let Some((protocol, url)) = value
             .strip_prefix("registry+")
             .and_then(|rest| rest.split_once('+'))
+            && valid(url)
         {
-            if valid(url) {
-                return Ok(Self::Registry {
-                    protocol: protocol.parse()?,
-                    url: url.into(),
-                });
-            }
+            return Ok(Self::Registry {
+                protocol: protocol.parse()?,
+                url: url.into(),
+            });
         }
         if let Some((url, rev)) = value
             .strip_prefix("git+")
             .and_then(|rest| rest.rsplit_once('#'))
+            && valid(url)
+            && valid(rev)
         {
-            if valid(url) && valid(rev) {
-                return Ok(Self::Git {
-                    url: url.into(),
-                    rev: rev.into(),
-                });
-            }
+            return Ok(Self::Git {
+                url: url.into(),
+                rev: rev.into(),
+            });
         }
         Err(Error::SourceId(value.into()))
     }

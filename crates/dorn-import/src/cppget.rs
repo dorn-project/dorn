@@ -232,17 +232,17 @@ fn parse_cppget_block(
 
     let mut deps: Vec<RawDependency> = Vec::new();
     for dep_line in block.all("depends") {
-        if let Some(dep_name) = parse_cppget_dep(dep_line) {
-            if !deps.iter().any(|d| d.upstream_name == dep_name) {
-                deps.push(RawDependency {
-                    upstream_name: dep_name,
-                    req: VersionReq::STAR,
-                    cfg: None,
-                    features: Vec::new(),
-                    optional: false,
-                    default_features: true,
-                });
-            }
+        if let Some(dep_name) = parse_cppget_dep(dep_line)
+            && !deps.iter().any(|d| d.upstream_name == dep_name)
+        {
+            deps.push(RawDependency {
+                upstream_name: dep_name,
+                req: VersionReq::STAR,
+                cfg: None,
+                features: Vec::new(),
+                optional: false,
+                default_features: true,
+            });
         }
     }
 

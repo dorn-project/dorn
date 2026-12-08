@@ -139,21 +139,20 @@ impl Canonicalizer {
             }
         }
         for &c in &candidates {
-            if let Some(name) = published_for(c) {
-                if let Some(slug) = slug_for(c) {
-                    slug_to_name.entry(slug).or_insert(name);
-                }
+            if let Some(name) = published_for(c)
+                && let Some(slug) = slug_for(c)
+            {
+                slug_to_name.entry(slug).or_insert(name);
             }
         }
         let preferred_slug = slug_to_name.clone();
         for &c in &candidates {
-            if let Some(project) = &c.repology_project {
-                if let Some(name) = slug_for(c)
+            if let Some(project) = &c.repology_project
+                && let Some(name) = slug_for(c)
                     .and_then(|slug| preferred_slug.get(&slug).cloned())
                     .or_else(|| published_for(c))
-                {
-                    project_to_name.entry(project).or_insert(name);
-                }
+            {
+                project_to_name.entry(project).or_insert(name);
             }
         }
         let fallback =

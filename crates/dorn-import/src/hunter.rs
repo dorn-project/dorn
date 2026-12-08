@@ -127,10 +127,10 @@ fn parse_hunter_cmake(
     for (func, args) in calls {
         match func.as_str() {
             "hunter_pick_scheme" => {
-                if let Some(pos) = args.iter().position(|a| a == "DEFAULT") {
-                    if let Some(s) = args.get(pos + 1) {
-                        scheme = Some(s.clone());
-                    }
+                if let Some(pos) = args.iter().position(|a| a == "DEFAULT")
+                    && let Some(s) = args.get(pos + 1)
+                {
+                    scheme = Some(s.clone());
                 }
             }
             "hunter_add_version" => {
@@ -139,33 +139,31 @@ fn parse_hunter_cmake(
                 }
             }
             "hunter_add_package" => {
-                if let Some(dep) = args.first() {
-                    if !dep.is_empty()
-                        && !dep.contains('$')
-                        && !deps.iter().any(|d| d.upstream_name == *dep)
-                    {
-                        deps.push(RawDependency {
-                            upstream_name: dep.clone(),
-                            req: VersionReq::STAR,
-                            cfg: None,
-                            features: Vec::new(),
-                            optional: false,
-                            default_features: true,
-                        });
-                    }
+                if let Some(dep) = args.first()
+                    && !dep.is_empty()
+                    && !dep.contains('$')
+                    && !deps.iter().any(|d| d.upstream_name == *dep)
+                {
+                    deps.push(RawDependency {
+                        upstream_name: dep.clone(),
+                        req: VersionReq::STAR,
+                        cfg: None,
+                        features: Vec::new(),
+                        optional: false,
+                        default_features: true,
+                    });
                 }
             }
             "hunter_cmake_args" => {
                 if let Some(pos) = args.iter().position(|a| a == "CMAKE_ARGS") {
                     for arg in &args[pos + 1..] {
-                        if let Some((k, v)) = arg.split_once('=') {
-                            if !k.is_empty()
-                                && !k.contains('$')
-                                && !v.contains('$')
-                                && !matches!(k, "DEPENDS_ON_PACKAGES" | "PKGCONFIG_EXPORT_TARGETS")
-                            {
-                                options.insert(format!("cmake.{k}"), v.to_owned());
-                            }
+                        if let Some((k, v)) = arg.split_once('=')
+                            && !k.is_empty()
+                            && !k.contains('$')
+                            && !v.contains('$')
+                            && !matches!(k, "DEPENDS_ON_PACKAGES" | "PKGCONFIG_EXPORT_TARGETS")
+                        {
+                            options.insert(format!("cmake.{k}"), v.to_owned());
                         }
                     }
                 }
@@ -356,10 +354,9 @@ fn read_hunter_doc_homepage(docs_dir: &Path, pkg_name: &str) -> Option<String> {
             .map(|(_, r)| r)
             .and_then(|r| r.split_once('>'))
             .map(|(u, _)| u)
+            && let Some(hp) = normalize_homepage(rest)
         {
-            if let Some(hp) = normalize_homepage(rest) {
-                return Some(hp);
-            }
+            return Some(hp);
         }
     }
     None

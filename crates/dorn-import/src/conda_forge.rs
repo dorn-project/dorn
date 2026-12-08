@@ -77,13 +77,11 @@ fn parse_conda_forge(text: &str, v1: bool) -> Result<Recipe, String> {
             if let Some((key, value)) = (line != trimmed)
                 .then_some(trimmed)
                 .and_then(|s| s.split_once(':'))
-            {
-                if vars
+                && vars
                     .insert(key.trim(), literal(value).unwrap_or(""))
                     .is_some()
-                {
-                    return Err("duplicate recipe.yaml context value".into());
-                }
+            {
+                return Err("duplicate recipe.yaml context value".into());
             }
             continue;
         }

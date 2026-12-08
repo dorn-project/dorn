@@ -389,14 +389,13 @@ impl Extraction {
 
     fn finish_links(&self, stripped: Option<&str>) -> Result<(), Error> {
         for link in &self.links {
-            if let Some(prefix) = stripped {
-                if !link
+            if let Some(prefix) = stripped
+                && !link
                     .target
                     .strip_prefix(prefix)
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-                {
-                    return Err(Error::Entry(link.path.clone()));
-                }
+            {
+                return Err(Error::Entry(link.path.clone()));
             }
         }
         for link in self.links.iter().filter(|link| link.hard) {
